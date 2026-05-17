@@ -1,0 +1,27 @@
+# sentry_description
+
+机器人描述与 `robot_state_publisher` 启动包。
+
+## 作用
+
+- 输入：机器人几何与 xacro 参数。
+- 输出：`robot_description`、静态几何 TF、`robot_state_publisher` 启动入口。
+- 不负责：感知、定位、导航、串口或动态 TF 生成。
+
+## 关键 frame
+
+- `fake_yaw_base`：导航主 base 的上游接口帧。
+- `big_yaw_link`：速度语义帧。
+- `small_yaw_link`、`mid360_frame`：静态挂载帧。
+- `chassis_link`：推荐的机械底盘帧。
+- `base_link`：兼容帧，父节点是 `chassis_link`。
+
+`sentry_description` 只提供模型结构；`fake_yaw_base -> big_yaw_link` 的 runtime TF owner 是 `sentry_frame_adapter/frame_publisher_node`，不是本包，也不是 `robot_state_publisher`。
+
+## 启动
+
+```bash
+ros2 launch sentry_description robot_state_publisher.launch.py
+```
+
+`robot_state_publisher` 会发布 `base_link`，因为它是 `chassis_link` 的固定子帧。需要它的通常是 RViz、旧版第三方插件或硬编码 `base_link` 的包。

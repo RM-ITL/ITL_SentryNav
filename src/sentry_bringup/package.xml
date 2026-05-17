@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>sentry_bringup</name>
+  <version>0.1.0</version>
+  <description>Temporary buildable bringup shell for sentry navigation</description>
+  <maintainer email="nav@example.invalid">ITL_SentryNav maintainers</maintainer>
+  <license>Apache License 2.0</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+
+  <depend>sentry_interfaces</depend>
+  <depend>sentry_description</depend>
+  <depend>sentry_frame_adapter</depend>
+  <depend>sentry_bridge</depend>
+  <depend>sentry_sensor_pipeline</depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

@@ -1,0 +1,123 @@
+# pyright: reportMissingImports=false, reportAttributeAccessIssue=false
+
+"""Nav2 lifecycle nodes for sisyphus_nav.
+
+Starts controller_server, planner_server, behavior_server, bt_navigator,
+smoother_server, waypoint_follower, velocity_smoother, and the navigation
+lifecycle manager.
+
+Controller output is remapped: /cmd_vel -> /cmd_vel_nav2_result per the
+ITL_SentryNav interface contract (sentry_frame_adapter consumes
+cmd_vel_nav2_result downstream).
+"""
+
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
+from launch_ros.actions import Node
+from launch_ros.substitutions import FindPackageShare
+
+LIFECYCLE_NODES = [
+    "controller_server",
+    "planner_server",
+    "behavior_server",
+    "bt_navigator",
+    "smoother_server",
+    "waypoint_follower",
+    "velocity_smoother",
+]
+
+
+def generate_launch_description() -> LaunchDescription:
+    use_sim_time = LaunchConfiguration("use_sim_time")
+    params_file = LaunchConfiguration("params_file")
+
+    return LaunchDescription([
+        # ── Launch arguments ──────────────────────────────────────────
+        DeclareLaunchArgument(
+            "use_sim_time",
+            default_value="false",
+            description="Use simulation (Gazebo) clock if true.",
+        ),
+        DeclareLaunchArgument(
+            "map",
+            default_value="",
+            description="Full path to map YAML file (unused by navigation "
+                        "nodes directly; forwarded for consistency).",
+        ),
+        DeclareLaunchArgument(
+            "params_file",
+            default_value=PathJoinSubstitution([
+                FindPackageShare("sisyphus_nav"),
+                "config",
+                "nav2_params.yaml",
+            ]),
+            description="Full path to the Nav2 parameters YAML file.",
+        ),
+
+        # ── Nav2 lifecycle nodes ─────────────────────────────────────
+        Node(
+            package="nav2_controller",
+            executable="controller_server",
+            name="controller_server",
+            output="screen",
+            parameters=[params_file, {"use_sim_time": use_sim_time}],
+            remappings=[("cmd_vel", "cmd_vel_nav2_result")],
+        ),
+        Node(
+            package="nav2_planner",
+            executable="planner_server",
+            name="planner_server",
+            output="screen",
+            parameters=[params_file, {"use_sim_time": use_sim_time}],
+        ),
+        Node(
+            package="nav2_behaviors",
+            executable="behavior_server",
+            name="behavior_server",
+            output="screen",
+            parameters=[params_file, {"use_sim_time": use_sim_time}],
+            remappings=[("cmd_vel", "cmd_vel_nav2_result")],
+        ),
+        Node(
+            package="nav2_bt_navigator",
+            executable="bt_navigator",
+            name="bt_navigator",
+            output="screen",
+            parameters=[params_file, {"use_sim_time": use_sim_time}],
+        ),
+        Node(
+            package="nav2_smoother",
+            executable="smoother_server",
+            name="smoother_server",
+            output="screen",
+            parameters=[params_file, {"use_sim_time": use_sim_time}],
+        ),
+        Node(
+            package="nav2_waypoint_follower",
+            executable="waypoint_follower",
+            name="waypoint_follower",
+            output="screen",
+            parameters=[params_file, {"use_sim_time": use_sim_time}],
+        ),
+        Node(
+            package="nav2_velocity_smoother",
+            executable="velocity_smoother",
+            name="velocity_smoother",
+            output="screen",
+            parameters=[params_file, {"use_sim_time": use_sim_time}],
+        ),
+
+        # ── Lifecycle manager ────────────────────────────────────────
+        Node(
+            package="nav2_lifecycle_manager",
+            executable="lifecycle_manager",
+            name="lifecycle_manager_navigation",
+            output="screen",
+            parameters=[{
+                "autostart": True,
+                "node_names": LIFECYCLE_NODES,
+                "use_sim_time": use_sim_time,
+            }],
+        ),
+    ])

@@ -1,0 +1,90 @@
+# ITL_SentryNav MANIFEST
+
+本文是 `ITL_SentryNav` 仓库的真源码 / 符号链接 / opt-in 分类的真源。任何包的新增、搬移、淘汰必须**先**改本文，再改实现。
+
+## 真源码
+
+- `src/sentry_interfaces/` — 跨包消息接口（新建于 sentry_nav_ws，S1 阶段迁入本仓）
+- `src/sentry_description/` — URDF/xacro + robot_state_publisher launch（同上）
+- `src/sentry_frame_adapter/` — `fake_yaw_base ↔ big_yaw_link` TF + 速度旋转 + `cmd_spin` 注入（同上）
+- `src/sentry_sensor_pipeline/` — 传感器抽象层（同上，当前 mock 库，S2 真实化）
+- `src/sentry_localization/` — `map → odom` owner 契约（同上，当前契约函数，S2 真实化）
+- `src/sentry_bridge/` — 比赛串口唯一 owner（同上，当前 mock 节点，S2 真实化）
+- `src/sentry_bringup/` — launch 编排入口（同上）
+- `src/sisyphus_nav/` — Nav2 配置（MPPI + SmacPlanner2D + 完整 Recovery BT）+ `odom_bridge`（新建于 sisyphus_nav_ws，S1 阶段迁入本仓）
+
+### 已淘汰
+
+- `sentry_nav2/`（曾在 sentry_nav_ws 中）— 阶段 1 弱 Nav2 配置（DWB + Navfn + 无恢复），由 `sisyphus_nav` 完全取代。**S1 阶段未迁入本仓**，旧文件留在 sentry_nav_ws 归档目录作历史。
+
+## opt-in 真源码（默认 COLCON_IGNORE 排除）
+
+- `src/sentry_diagnostics/` — 健康监控 / TF 时间审计 / 降级触发器骨架；S5 起逐步真实化
+- `src/sentry_odin_overlay/` — Odin O1 适配层占位；S4 起真实化
+
+## 上游通用符号链接
+
+| Target | Source | 记录 commit hash | 默认构建 |
+|---|---|---|---|
+| `src/livox_ros_driver2` | `ITL_SentryUpstream/src/pb2025_sentry_nav/livox_ros_driver2` | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 |
+| `src/point_lio` | `ITL_SentryUpstream/src/pb2025_sentry_nav/point_lio` | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 |
+| `src/small_gicp_relocalization` | `ITL_SentryUpstream/src/pb2025_sentry_nav/small_gicp_relocalization` | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 |
+| `src/pb_nav2_plugins` | `ITL_SentryUpstream/src/pb2025_sentry_nav/pb_nav2_plugins` | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 |
+| `src/pb2025_robot_description` | `ITL_SentryUpstream/src/pb2025_robot_description` | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 |
+
+修改规则：只读参考。需要改动时先迁入新源码（从 symlink 升级为真源码），并在本文记录搬迁原因 + 新 commit hash。
+
+## 过渡迁移符号链接
+
+| Target | Source | 记录 commit hash | 默认构建 | 修改规则 |
+|---|---|---|---|---|
+| `src/Messages` | `ITL_AutoAim/src/Messages` | `eda7d88cfc1f0b395a4b5031d3df5f9cb839330c` | 默认 | 不在本仓修改；字段变更前必须通知导航组并更新本表 hash |
+| `src/sentry_decision` | `ITL_SentryUpstream/src/pb2025_sentry_nav/sentry_decision` | `e327af97a57bb00560e990938e9b73c09d0630d9` | 默认可见但 launch 默认关闭 | S5 前不修复旧 bug；S6 阶段由新建 `src/sentry_bt` 重写后归档；不创建 `sentry_decision_interface` |
+
+### Messages drift 追踪
+
+- 上一代 sentry_nav_ws 记录 hash：`2e75f22535ca06ccf52b292d422a7fb0875ab0e8`
+- 本仓采纳 hash：`eda7d88cfc1f0b395a4b5031d3df5f9cb839330c`（2026-05-15 S1 阶段采集）
+- 期间 .msg 变化范围（`git -C ITL_AutoAim diff 2e75f225 eda7d88c -- src/Messages/msg/` 实测）：
+  - **仅** `Debug.msg` 追加 8 个字段（`pitch_vel`, `yaw_acc`, `pitch_acc`, `yaw_vel_gimbal`, `pitch_vel_gimbal`, `yaw_acc_gimbal`, `pitch_acc_gimbal`）
+  - 向后兼容（仅追加，无删除/重命名/类型修改）
+  - 影响面：`Debug.msg` 是调试用消息，不在 sentry_bridge / sentry_interfaces / sentry_decision 关键依赖路径上
+- **本次升级安全**，无需破坏性处理
+
+## 迁移来源表
+
+| 当前位置 | 上一代位置 | 类型 | Source 当前 commit | 默认构建 | 修改规则 |
+|---|---|---|---|---|---|
+| `src/sentry_interfaces/` | `sentry_nav_ws/src/sentry_interfaces/` | 真源码 | N/A | 默认 | 可在本仓修改；接口变更需同步更新 docs 与验证 |
+| `src/sentry_description/` | `sentry_nav_ws/src/sentry_description/` | 真源码 | N/A | 默认 | 可在本仓修改；frame owner 变化必须先更新 `docs/reference/NAVIGATION_INTERFACE.md` |
+| `src/sentry_frame_adapter/` | `sentry_nav_ws/src/sentry_frame_adapter/` | 真源码 | N/A | 默认 | 可在本仓修改；保持速度旋转唯一 owner |
+| `src/sentry_sensor_pipeline/` | `sentry_nav_ws/src/sentry_sensor_pipeline/` | 真源码 | N/A | 默认 | 可在本仓修改；Mid360 为默认主链，Odin 不得成为默认依赖 |
+| `src/sentry_localization/` | `sentry_nav_ws/src/sentry_localization/` | 真源码 | N/A | 默认 | 可在本仓修改；保持 `map → odom` owner 契约 |
+| `src/sentry_bridge/` | `sentry_nav_ws/src/sentry_bridge/` | 真源码 | N/A | 默认 | 可在本仓修改；保持比赛串口 owner，不新增速度旋转 |
+| `src/sentry_bringup/` | `sentry_nav_ws/src/sentry_bringup/` | 真源码 | N/A | 默认 | 可在本仓修改；启动入口只编排，不放业务逻辑 |
+| `src/sentry_diagnostics/` | `sentry_nav_ws/src/sentry_diagnostics/` | opt-in 真源码 | N/A | 默认 `COLCON_IGNORE` 排除 | 仅显式 full/diagnostics 流程启用，不得污染默认依赖图 |
+| `src/sentry_odin_overlay/` | `sentry_nav_ws/src/sentry_odin_overlay/` | opt-in 真源码 | N/A | 默认 `COLCON_IGNORE` 排除 | Odin 适配保持可选，默认启动和默认构建均关闭 |
+| `src/sisyphus_nav/` | `sisyphus_nav_ws/src/sisyphus_nav/` | 真源码 | N/A | 默认 | 可在本仓修改；Nav2 主 base 维持 `fake_yaw_base`；cmd_vel 输出必须 remap 到 `cmd_vel_nav2_result` |
+| `src/Messages` | `sentry_nav_ws/src/Messages` symlink | 过渡符号链接 | `eda7d88cfc1f0b395a4b5031d3df5f9cb839330c` | 默认 | 不在本仓修改；字段变更前先通知导航组并更新本表 |
+| `src/sentry_decision` | `sentry_nav_ws/src/sentry_decision` symlink | 过渡符号链接 | `e327af97a57bb00560e990938e9b73c09d0630d9` | 默认可见 launch 默认关闭 | S5 前不修复；S6 由 sentry_bt 重写后归档 |
+| `src/livox_ros_driver2` | `sentry_nav_ws/src/livox_ros_driver2` symlink | 上游通用符号链接 | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 | 旧上游只读参考 |
+| `src/point_lio` | `sentry_nav_ws/src/point_lio` symlink | 上游通用符号链接 | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 | 旧上游只读参考；定位策略改动应先进入 `sentry_localization` 契约 |
+| `src/small_gicp_relocalization` | `sentry_nav_ws/src/small_gicp_relocalization` symlink | 上游通用符号链接 | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 | 旧上游只读参考；重定位行为变化需同步定位健康契约 |
+| `src/pb_nav2_plugins` | `sentry_nav_ws/src/pb_nav2_plugins` symlink | 上游通用符号链接 | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 | 旧上游只读参考；Nav2 行为变更需同步 `sisyphus_nav` 配置 |
+| `src/pb2025_robot_description` | `sentry_nav_ws/src/pb2025_robot_description` symlink | 上游通用符号链接 | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 | 旧上游只读参考；新 frame 契约以 `sentry_description` 为准 |
+
+## opt-in 包默认排除原因
+
+- `src/sentry_diagnostics/COLCON_IGNORE` — 监控/审计/降级触发器，S5 起按 `enable_diagnostics:=true` 显式启用
+- `src/sentry_odin_overlay/COLCON_IGNORE` — Odin O1 SDK 依赖封闭在此包，按 `sensor_chain:=dual` 显式启用
+
+## sentry_decision 过渡依赖图
+
+- 直接依赖：`rclcpp`、`rclcpp_action`、`rclcpp_components`、`std_msgs`、`geometry_msgs`、`nav2_msgs`、`example_interfaces`、`autoaim_msgs`、`tf2`
+- 组件入口：`launch/sentry_decision_launch.py` 生成 `sentry_decision_node`，从 `config/*/decision.yaml` 读取模式参数
+- 过渡说明：当前仅记录旧 `sentry_decision` 依赖图和启动入口，**不新增** `sentry_decision_interface`
+- 作用域：`sentry_bringup` 仅暴露 `start_legacy_decision` 阶段 1 开关；S6 阶段由新 `sentry_bt` 包重写
+
+## 历史变更记录
+
+- 2026-05-15：S1 阶段从 `sentry_nav_ws` + `sisyphus_nav_ws` 迁入本仓；淘汰 `sentry_nav2`；Messages hash 升级到 `eda7d88c`

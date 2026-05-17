@@ -1,0 +1,61 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="sentry">
+  <xacro:macro name="box_link" params="name length width height r g b">
+    <link name="${name}">
+      <visual>
+        <geometry>
+          <box size="${length} ${width} ${height}" />
+        </geometry>
+        <material name="${name}_material">
+          <color rgba="${r} ${g} ${b} 1.0" />
+        </material>
+      </visual>
+      <collision>
+        <geometry>
+          <box size="${length} ${width} ${height}" />
+        </geometry>
+      </collision>
+    </link>
+  </xacro:macro>
+
+  <link name="fake_yaw_base" />
+
+  <xacro:box_link name="big_yaw_link" length="0.18" width="0.18" height="0.08" r="0.75" g="0.25" b="0.25" />
+  <xacro:box_link name="small_yaw_link" length="0.12" width="0.12" height="0.06" r="0.25" g="0.55" b="0.80" />
+  <xacro:box_link name="mid360_frame" length="0.08" width="0.08" height="0.05" r="0.20" g="0.70" b="0.35" />
+  <xacro:box_link name="chassis_link" length="0.42" width="0.30" height="0.12" r="0.35" g="0.35" b="0.35" />
+  <xacro:box_link name="base_link" length="0.20" width="0.16" height="0.08" r="0.60" g="0.60" b="0.60" />
+
+  <!-- Model structure only: runtime ownership of fake_yaw_base -> big_yaw_link belongs to
+       sentry_frame_adapter/frame_publisher_node, not sentry_description. -->
+  <joint name="big_yaw_joint" type="continuous">
+    <parent link="fake_yaw_base" />
+    <child link="big_yaw_link" />
+    <origin xyz="0 0 0.20" rpy="0 0 0" />
+    <axis xyz="0 0 1" />
+  </joint>
+
+  <joint name="big_yaw_link_to_small_yaw_link" type="fixed">
+    <parent link="big_yaw_link" />
+    <child link="small_yaw_link" />
+    <origin xyz="0 0 0.05" rpy="0 0 0" />
+  </joint>
+
+  <joint name="big_yaw_link_to_mid360_frame" type="fixed">
+    <parent link="big_yaw_link" />
+    <child link="mid360_frame" />
+    <origin xyz="0.08 0 0.04" rpy="0 0 0" />
+  </joint>
+
+  <joint name="fake_yaw_base_to_chassis_link" type="fixed">
+    <parent link="fake_yaw_base" />
+    <child link="chassis_link" />
+    <origin xyz="0 0 -0.10" rpy="0 0 0" />
+  </joint>
+
+  <joint name="chassis_link_to_base_link" type="fixed">
+    <parent link="chassis_link" />
+    <child link="base_link" />
+    <origin xyz="0 0 0" rpy="0 0 0" />
+  </joint>
+</robot>

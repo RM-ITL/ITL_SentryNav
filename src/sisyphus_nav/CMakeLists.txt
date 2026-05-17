@@ -1,0 +1,36 @@
+cmake_minimum_required(VERSION 3.10)
+project(sisyphus_nav)
+
+find_package(ament_cmake REQUIRED)
+find_package(rclcpp REQUIRED)
+find_package(nav_msgs REQUIRED)
+find_package(geometry_msgs REQUIRED)
+find_package(tf2_ros REQUIRED)
+
+add_executable(odom_bridge src/odom_bridge.cpp)
+target_include_directories(odom_bridge PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+ament_target_dependencies(odom_bridge rclcpp nav_msgs geometry_msgs tf2_ros)
+install(TARGETS odom_bridge DESTINATION lib/${PROJECT_NAME})
+
+install(DIRECTORY
+  config
+  behavior_trees
+  DESTINATION share/${PROJECT_NAME}
+)
+
+install(DIRECTORY
+  launch
+  DESTINATION share/${PROJECT_NAME}
+)
+
+install(PROGRAMS
+  scripts/verify_params.sh
+  DESTINATION lib/${PROJECT_NAME}
+)
+
+install(FILES
+  docs/TUNING_GUIDE.md
+  DESTINATION share/${PROJECT_NAME}/docs
+)
+
+ament_package()

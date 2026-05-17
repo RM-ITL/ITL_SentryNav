@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Sentry navigation behavior tree with full progressive recovery.
+
+  Structure:
+    RecoveryNode (3 retries)
+    ├── PipelineSequence (navigation)
+    │   ├── RateController 1 Hz → ComputePathToPose
+    │   └── RateController 30 Hz → FollowPath
+    └── ReactiveFallback (recovery — tries each until one succeeds)
+        ├── GoalUpdated (bail out if goal changed)
+        ├── ClearEntireCostmap (global)
+        ├── Spin (π/2 rad)
+        ├── ClearEntireCostmap (local)
+        ├── BackUp (BackUpFreeSpace plugin, 0.15 m @ 0.15 m/s)
+        └── Wait (2 s)
+
+  Notes:
+    - BackUp node uses pb_nav2_behaviors/BackUpFreeSpace plugin;
+      the plugin mapping is configured in bt_navigator parameters, not in this XML.
+    - ReactiveFallback replaces RoundRobin: each recovery is tried in order,
+      and the first success short-circuits the remaining actions.
+    - Recovery escalation: clear stale data → spin → clear local → back up → wait.
+-->
+<root BTCPP_format="3" main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <RecoveryNode number_of_retries="3" name="NavigateRecovery">
+      <PipelineSequence name="NavigateWithReplanning">
+        <RateController hz="1.0">
+          <ComputePathToPose goal="{goal}" path="{path}" planner_id="GridBased"/>
+        </RateController>
+        <RateController hz="30.0">
+          <FollowPath path="{path}" controller_id="FollowPath"/>
+        </RateController>
+      </PipelineSequence>
+      <ReactiveFallback name="RecoveryFallback">
+        <GoalUpdated/>
+        <ClearEntireCostmap name="ClearGlobalCostmap"
+                            service_name="global_costmap/clear_entirely_global_costmap"/>
+        <Spin spin_dist="1.57"/>
+        <ClearEntireCostmap name="ClearLocalCostmap"
+                            service_name="local_costmap/clear_entirely_local_costmap"/>
+        <BackUp backup_dist="0.15" backup_speed="0.15"/>
+        <Wait wait_duration="2.0"/>
+      </ReactiveFallback>
+    </RecoveryNode>
+  </BehaviorTree>
+</root>
