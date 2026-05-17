@@ -33,6 +33,10 @@ install(TARGETS
 
 install(DIRECTORY include/ DESTINATION include)
 install(FILES README.md DESTINATION share/${PROJECT_NAME})
+install(DIRECTORY launch config maps pcd
+  DESTINATION share/${PROJECT_NAME}
+  OPTIONAL
+)
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)

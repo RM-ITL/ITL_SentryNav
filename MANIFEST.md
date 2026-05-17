@@ -12,6 +12,7 @@
 - `src/sentry_bridge/` — 比赛串口唯一 owner（同上，当前 mock 节点，S2 真实化）
 - `src/sentry_bringup/` — launch 编排入口（同上）
 - `src/sisyphus_nav/` — Nav2 配置（MPPI + SmacPlanner2D + 完整 Recovery BT）+ `odom_bridge`（新建于 sisyphus_nav_ws，S1 阶段迁入本仓）
+- `src/small_gicp_relocalization/` — GICP 重定位（S2.B fork 自 ITL_SentryUpstream @ e327af97，加 `tf_publish_with_odom_stamp` 参数修复 P0 时间戳）
 
 ### 已淘汰
 
@@ -28,7 +29,6 @@
 |---|---|---|---|
 | `src/livox_ros_driver2` | `ITL_SentryUpstream/src/pb2025_sentry_nav/livox_ros_driver2` | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 |
 | `src/point_lio` | `ITL_SentryUpstream/src/pb2025_sentry_nav/point_lio` | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 |
-| `src/small_gicp_relocalization` | `ITL_SentryUpstream/src/pb2025_sentry_nav/small_gicp_relocalization` | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 |
 | `src/pb_nav2_plugins` | `ITL_SentryUpstream/src/pb2025_sentry_nav/pb_nav2_plugins` | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 |
 | `src/pb2025_robot_description` | `ITL_SentryUpstream/src/pb2025_robot_description` | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 |
 
@@ -69,7 +69,7 @@
 | `src/sentry_decision` | `sentry_nav_ws/src/sentry_decision` symlink | 过渡符号链接 | `e327af97a57bb00560e990938e9b73c09d0630d9` | 默认可见 launch 默认关闭 | S5 前不修复；S6 由 sentry_bt 重写后归档 |
 | `src/livox_ros_driver2` | `sentry_nav_ws/src/livox_ros_driver2` symlink | 上游通用符号链接 | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 | 旧上游只读参考 |
 | `src/point_lio` | `sentry_nav_ws/src/point_lio` symlink | 上游通用符号链接 | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 | 旧上游只读参考；定位策略改动应先进入 `sentry_localization` 契约 |
-| `src/small_gicp_relocalization` | `sentry_nav_ws/src/small_gicp_relocalization` symlink | 上游通用符号链接 | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 | 旧上游只读参考；重定位行为变化需同步定位健康契约 |
+| `src/small_gicp_relocalization` | `sentry_nav_ws/src/small_gicp_relocalization` symlink → S2.B fork | 真源码（已升级） | `e327af97a57bb00560e990938e9b73c09d0630d9`（fork 起点） | 默认 | S2.B fork 加 `tf_publish_with_odom_stamp` 参数修复 P0；上游有更新时手动 cherry-pick |
 | `src/pb_nav2_plugins` | `sentry_nav_ws/src/pb_nav2_plugins` symlink | 上游通用符号链接 | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 | 旧上游只读参考；Nav2 行为变更需同步 `sisyphus_nav` 配置 |
 | `src/pb2025_robot_description` | `sentry_nav_ws/src/pb2025_robot_description` symlink | 上游通用符号链接 | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 | 旧上游只读参考；新 frame 契约以 `sentry_description` 为准 |
 
@@ -88,3 +88,4 @@
 ## 历史变更记录
 
 - 2026-05-15：S1 阶段从 `sentry_nav_ws` + `sisyphus_nav_ws` 迁入本仓；淘汰 `sentry_nav2`；Messages hash 升级到 `eda7d88c`
+- 2026-05-17：S2.B 把 `small_gicp_relocalization` 从上游通用 symlink 升级为本仓真源码（fork 自 `e327af97`），原因：S2.B.3 需要改源码修复 P0 时间戳红线（让 publishTransform 的 TF stamp 追 last_scan_time_，与 Point-LIO odom 同源），symlink 只读不可改
