@@ -23,3 +23,4 @@
 | `sentry_nav_ws` | 5/10–11 探索性工作空间 | 接口契约（`NAVIGATION_INTERFACE.md` 等）来源，将在 S1 阶段整合并归档 |
 | `cod_upstream_ws/cod_navigation` | COD 战队 RM2026 RMUL 开源 | 零件参考（MPPI 调参、GoalApproachController、waypoint_editor、STVL） |
 | `odin_ws` | Odin O1 ROS 驱动工作空间 | S4+ 阶段通过 `sentry_odin_overlay` opt-in 包接入 |
+# ITL_SentryNav
