@@ -6,16 +6,29 @@ if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 endif()
 
 find_package(ament_cmake REQUIRED)
+find_package(rclcpp REQUIRED)
+find_package(nav_msgs REQUIRED)
+find_package(geometry_msgs REQUIRED)
 find_package(sentry_interfaces REQUIRED)
 find_package(std_msgs REQUIRED)
+find_package(tf2 REQUIRED)
+find_package(tf2_ros REQUIRED)
+find_package(tf2_geometry_msgs REQUIRED)
 
 set(dependencies
+  rclcpp
+  nav_msgs
+  geometry_msgs
   sentry_interfaces
   std_msgs
+  tf2
+  tf2_ros
+  tf2_geometry_msgs
 )
 
 add_library(${PROJECT_NAME}_core
   src/localization_contract.cpp
+  src/pose_adapter_math.cpp
 )
 target_include_directories(${PROJECT_NAME}_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -24,10 +37,21 @@ target_include_directories(${PROJECT_NAME}_core PUBLIC
 target_compile_features(${PROJECT_NAME}_core PUBLIC cxx_std_17)
 ament_target_dependencies(${PROJECT_NAME}_core ${dependencies})
 
+add_executable(pose_adapter_node
+  src/pose_adapter_node.cpp
+  src/pose_adapter_main.cpp
+)
+target_link_libraries(pose_adapter_node ${PROJECT_NAME}_core)
+ament_target_dependencies(pose_adapter_node ${dependencies})
+
 install(TARGETS
   ${PROJECT_NAME}_core
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
+  RUNTIME DESTINATION lib/${PROJECT_NAME}
+)
+
+install(TARGETS pose_adapter_node
   RUNTIME DESTINATION lib/${PROJECT_NAME}
 )
 
@@ -40,10 +64,17 @@ install(DIRECTORY launch config maps pcd
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
+  find_package(ament_cmake_pytest REQUIRED)
 
   ament_add_gtest(localization_contract test/localization_contract_test.cpp)
   target_link_libraries(localization_contract ${PROJECT_NAME}_core)
   ament_target_dependencies(localization_contract ${dependencies})
+
+  ament_add_gtest(pose_adapter_test test/pose_adapter_test.cpp)
+  target_link_libraries(pose_adapter_test ${PROJECT_NAME}_core)
+  ament_target_dependencies(pose_adapter_test nav_msgs tf2)
+
+  ament_add_pytest_test(localization_launch test/localization_launch_test.py)
 endif()
 
 ament_export_include_directories(include)

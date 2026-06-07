@@ -12,8 +12,8 @@
         runtime_pos_log_enable: False                       # Option: True
 
         common:
-            lid_topic: "/sensor/mid360/cloud"
-            imu_topic: "/sensor/mid360/imu"
+            lid_topic: "/livox/lidar"
+            imu_topic: "/livox/imu"
             con_frame: False                                # True: if you need to combine several LiDAR frames into one
             con_frame_num: 1                                # the number of frames combined
             cut_frame: False                                # True: if you need to cut one LiDAR frame into several subframes
@@ -65,7 +65,7 @@
             path_en: True                                   # False: close the path output
             scan_publish_en: True                           # False: close all the point cloud output
             scan_bodyframe_pub_en: False                    # True: output the point cloud scans in IMU-body-frame
-            tf_send_en: True                                # True: send transform from 'camera_init' to 'aft_mapped'
+            tf_send_en: False                               # V1: pose_adapter owns runtime TF; disable Point-LIO native TF
 
         pcd_save:
             pcd_save_en: True

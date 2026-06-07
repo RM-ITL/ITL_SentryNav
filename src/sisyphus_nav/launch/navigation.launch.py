@@ -3,8 +3,7 @@
 """Nav2 lifecycle nodes for sisyphus_nav.
 
 Starts controller_server, planner_server, behavior_server, bt_navigator,
-smoother_server, waypoint_follower, velocity_smoother, and the navigation
-lifecycle manager.
+smoother_server, waypoint_follower, and the navigation lifecycle manager.
 
 Controller output is remapped: /cmd_vel -> /cmd_vel_nav2_result per the
 ITL_SentryNav interface contract (sentry_frame_adapter consumes
@@ -24,7 +23,6 @@ LIFECYCLE_NODES = [
     "bt_navigator",
     "smoother_server",
     "waypoint_follower",
-    "velocity_smoother",
 ]
 
 
@@ -100,14 +98,6 @@ def generate_launch_description() -> LaunchDescription:
             output="screen",
             parameters=[params_file, {"use_sim_time": use_sim_time}],
         ),
-        Node(
-            package="nav2_velocity_smoother",
-            executable="velocity_smoother",
-            name="velocity_smoother",
-            output="screen",
-            parameters=[params_file, {"use_sim_time": use_sim_time}],
-        ),
-
         # ── Lifecycle manager ────────────────────────────────────────
         Node(
             package="nav2_lifecycle_manager",

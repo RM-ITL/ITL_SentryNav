@@ -1,13 +1,13 @@
-"""Launch sentry_localization: Point-LIO + small_gicp + odom_bridge.
+"""Launch sentry_localization: Point-LIO + pose_adapter + small_gicp.
 
 启动序列：
-1. Point-LIO node（订阅 /sensor/mid360/cloud + /sensor/mid360/imu，发布 /aft_mapped_to_init + odom→aft_mapped TF）
-2. odom_bridge node（订阅 /aft_mapped_to_init，发布 odom→fake_yaw_base TF + 重命名 Odometry）
+1. Point-LIO node（订阅 /livox/lidar + /livox/imu，发布 /aft_mapped_to_init；原生 TF 由配置关闭）
+2. pose_adapter node（订阅 /aft_mapped_to_init，同源发布 odom→fake_yaw_base 与 fake_yaw_base→big_yaw_link）
 3. small_gicp_relocalization node（订阅累积点云 + PCD 先验地图，发布 map→odom TF，已 fork 修复 P0 时间戳）
 
 接口契约：
 - `map → odom` owner = small_gicp_relocalization
-- `odom → fake_yaw_base` owner = odom_bridge（由 sentry_localization 启动，复用 sisyphus_nav 已有实现）
+- `odom → fake_yaw_base` 与 `fake_yaw_base → big_yaw_link` owner = pose_adapter
 - 所有 TF 时间戳追 Point-LIO 的 lidar_end_time（修复 P0）
 """
 # pyright: reportMissingImports=false, reportAttributeAccessIssue=false
@@ -15,7 +15,7 @@
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
-from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution, PythonExpression
 from launch_ros.actions import Node
 
 
@@ -49,6 +49,11 @@ def generate_launch_description() -> LaunchDescription:
         default_value="mid360_frame",
         description="LiDAR 原生 frame；与 sentry_description URDF 一致。",
     )
+    declare_big_yaw_frame = DeclareLaunchArgument(
+        "big_yaw_frame",
+        default_value="big_yaw_link",
+        description="大 yaw 刚体 frame；pose_adapter 发布 fake_yaw_base→big_yaw_link。",
+    )
     declare_input_cloud_topic = DeclareLaunchArgument(
         "input_cloud_topic",
         default_value="cloud_registered",
@@ -67,10 +72,13 @@ def generate_launch_description() -> LaunchDescription:
     odom_frame = LaunchConfiguration("odom_frame")
     base_frame = LaunchConfiguration("base_frame")
     lidar_frame = LaunchConfiguration("lidar_frame")
+    big_yaw_frame = LaunchConfiguration("big_yaw_frame")
     input_cloud_topic = LaunchConfiguration("input_cloud_topic")
     input_odom_topic = LaunchConfiguration("input_odom_topic")
 
-    prior_pcd = PathJoinSubstitution([pkg_share, "pcd", mode, [world, ".pcd"]])
+    prior_pcd = PathJoinSubstitution(
+        [pkg_share, "pcd", mode, PythonExpression(["'", world, ".pcd'"])]
+    )
 
     remappings = [("/tf", "tf"), ("/tf_static", "tf_static")]
 
@@ -83,15 +91,23 @@ def generate_launch_description() -> LaunchDescription:
         remappings=remappings,
     )
 
-    odom_bridge_node = Node(
-        package="sisyphus_nav",
-        executable="odom_bridge",
-        name="odom_bridge",
+    pose_adapter_node = Node(
+        package="sentry_localization",
+        executable="pose_adapter_node",
+        name="pose_adapter",
         output="screen",
-        remappings=[
-            *remappings,
-            ("~/input_odom", input_odom_topic),
-            ("~/output_odom", "/odom/lidar"),
+        remappings=remappings,
+        parameters=[
+            {
+                "input_odom_topic": input_odom_topic,
+                "output_odom_topic": "/odom",
+                "health_topic": "/localization/status",
+                "odom_frame": odom_frame,
+                "fake_base_frame": base_frame,
+                "big_yaw_frame": big_yaw_frame,
+                "lio_body_frame": lidar_frame,
+                "z_offset": 0.20,
+            }
         ],
     )
 
@@ -129,10 +145,11 @@ def generate_launch_description() -> LaunchDescription:
             declare_odom_frame,
             declare_base_frame,
             declare_lidar_frame,
+            declare_big_yaw_frame,
             declare_input_cloud_topic,
             declare_input_odom_topic,
             point_lio_node,
-            odom_bridge_node,
+            pose_adapter_node,
             gicp_node,
         ]
     )

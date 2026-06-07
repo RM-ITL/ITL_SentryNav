@@ -1,12 +1,12 @@
-"""S2 阶段 competition.launch.py：mid360 单链全栈编排。
+"""S2.5 V1 competition.launch.py：mid360 单链全栈编排。
 
 启动序列（默认）：
 1. RSP（sentry_description）—— URDF TF
-2. sentry_frame_adapter（frame_publisher + twist_transformer）—— fake_yaw_base ↔ big_yaw_link
+2. sentry_frame_adapter.cmd_vel_adapter —— fake_yaw_base 速度旋转到 big_yaw_link
 3. livox_ros_driver2 —— Mid360 驱动（slam=False 默认开；slam=True 也要点云源）
 4. sentry_sensor_pipeline.mid360_pipeline —— 规范化 + 健康监控
-5. sentry_localization.localization —— Point-LIO + odom_bridge + small_gicp（仅 slam=false）
-6. sisyphus_nav.sisyphus_bringup —— Nav2 lifecycle（仅 slam=false）
+5. sentry_localization.localization —— Point-LIO + pose_adapter + small_gicp（仅 slam=false）
+6. sisyphus_nav.sisyphus_bringup —— Nav2 lifecycle（仅 slam=false，内部 localization/odom_bridge/RSP 禁用）
 7. sentry_bridge —— 比赛串口（默认 mock）
 
 slam=true 时省略 5+6，启用 slam_toolbox 同步建图（S2.F 阶段补，本 launch 当前 placeholder）。
@@ -54,18 +54,12 @@ def generate_launch_description() -> LaunchDescription:
         )
     )
 
-    frame_publisher = Node(
-        package="sentry_frame_adapter",
-        executable="frame_publisher_node",
-        name="frame_publisher",
-        output="screen",
-    )
-
-    twist_transformer = Node(
-        package="sentry_frame_adapter",
-        executable="twist_transformer_node",
-        name="twist_transformer",
-        output="screen",
+    cmd_vel_adapter = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            PathJoinSubstitution(
+                [FindPackageShare("sentry_frame_adapter"), "launch", "cmd_vel_adapter.launch.py"]
+            )
+        )
     )
 
     sensor_pipeline = IncludeLaunchDescription(
@@ -77,6 +71,14 @@ def generate_launch_description() -> LaunchDescription:
         launch_arguments={
             "input_cloud_topic": LaunchConfiguration("livox_topic"),
         }.items(),
+    )
+
+    livox_driver = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            PathJoinSubstitution(
+                [FindPackageShare("sentry_sensor_pipeline"), "launch", "livox_driver.launch.py"]
+            )
+        ),
     )
 
     localization_group = GroupAction(
@@ -105,7 +107,12 @@ def generate_launch_description() -> LaunchDescription:
                         [FindPackageShare("sisyphus_nav"), "launch", "sisyphus_bringup.launch.py"]
                     )
                 ),
-                launch_arguments={"use_rviz": use_rviz}.items(),
+                launch_arguments={
+                    "use_rviz": use_rviz,
+                    "start_localization": "false",
+                    "start_odom_bridge": "false",
+                    "start_robot_state_publisher": "false",
+                }.items(),
             ),
         ],
     )
@@ -143,8 +150,8 @@ def generate_launch_description() -> LaunchDescription:
         [
             *args,
             rsp_launch,
-            frame_publisher,
-            twist_transformer,
+            cmd_vel_adapter,
+            livox_driver,
             sensor_pipeline,
             localization_group,
             nav2_group,

@@ -30,4 +30,13 @@ geometry_msgs::msg::Twist makeAdapterOutput(
   return rotateLinearVelocity(input, state.yaw, state.cmd_spin);
 }
 
+geometry_msgs::msg::Twist makeCmdVelAdapterOutput(
+  const geometry_msgs::msg::Twist & input, const CmdVelAdapterInputState & state)
+{
+  if (!state.has_valid_tf || !state.has_fresh_tf || !state.has_fresh_cmd_vel) {
+    return zeroTwist();
+  }
+  return rotateLinearVelocity(input, state.yaw, state.cmd_spin);
+}
+
 }  // namespace sentry_frame_adapter

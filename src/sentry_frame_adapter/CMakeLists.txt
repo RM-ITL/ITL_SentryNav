@@ -39,6 +39,7 @@ target_compile_features(${PROJECT_NAME}_core PUBLIC cxx_std_17)
 ament_target_dependencies(${PROJECT_NAME}_core geometry_msgs)
 
 add_library(${PROJECT_NAME}_nodes
+  src/cmd_vel_adapter_node.cpp
   src/frame_publisher_node.cpp
   src/twist_transformer_node.cpp
 )
@@ -58,9 +59,14 @@ add_executable(twist_transformer_node src/twist_transformer_main.cpp)
 target_link_libraries(twist_transformer_node ${PROJECT_NAME}_nodes)
 ament_target_dependencies(twist_transformer_node ${dependencies})
 
+add_executable(cmd_vel_adapter_node src/cmd_vel_adapter_main.cpp)
+target_link_libraries(cmd_vel_adapter_node ${PROJECT_NAME}_nodes)
+ament_target_dependencies(cmd_vel_adapter_node ${dependencies})
+
 install(TARGETS
   ${PROJECT_NAME}_core
   ${PROJECT_NAME}_nodes
+  cmd_vel_adapter_node
   frame_publisher_node
   twist_transformer_node
   ARCHIVE DESTINATION lib
@@ -82,6 +88,10 @@ if(BUILD_TESTING)
   ament_add_gtest(angular_z_cmd_spin_only test/angular_z_cmd_spin_only_test.cpp)
   target_link_libraries(angular_z_cmd_spin_only ${PROJECT_NAME}_core)
   ament_target_dependencies(angular_z_cmd_spin_only geometry_msgs)
+
+  ament_add_gtest(cmd_vel_adapter test/cmd_vel_adapter_test.cpp)
+  target_link_libraries(cmd_vel_adapter ${PROJECT_NAME}_core)
+  ament_target_dependencies(cmd_vel_adapter geometry_msgs)
 
   ament_add_gtest(missing_joint_state_outputs_zero test/missing_joint_state_outputs_zero_test.cpp)
   target_link_libraries(missing_joint_state_outputs_zero ${PROJECT_NAME}_core)

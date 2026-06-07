@@ -20,6 +20,10 @@ from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
 
 
+def _is_enabled(value: str) -> bool:
+    return value.lower() not in ("false", "0", "no", "off", "")
+
+
 def _resolve_rviz_config(rviz_config_raw: str) -> str:
     if rviz_config_raw:
         return rviz_config_raw
@@ -35,6 +39,11 @@ def _launch_setup(context, *args, **kwargs):
     map_str = context.launch_configurations.get("map", "")
     use_rviz_str = context.launch_configurations.get("use_rviz", "false")
     rviz_config_str = context.launch_configurations.get("rviz_config", "")
+    start_localization_str = context.launch_configurations.get("start_localization", "true")
+    start_odom_bridge_str = context.launch_configurations.get("start_odom_bridge", "true")
+    start_robot_state_publisher_str = context.launch_configurations.get(
+        "start_robot_state_publisher", "true"
+    )
 
     sisyphus_nav_dir = get_package_share_directory("sisyphus_nav")
     params_file = os.path.join(sisyphus_nav_dir, "config", "nav2_params.yaml")
@@ -99,7 +108,14 @@ def _launch_setup(context, *args, **kwargs):
     )
 
     # ── RViz (optional) ──────────────────────────────────────────
-    actions = [localization, navigation, odom_bridge_node, robot_state_publisher]
+    actions = []
+    if _is_enabled(start_localization_str):
+        actions.append(localization)
+    actions.append(navigation)
+    if _is_enabled(start_odom_bridge_str):
+        actions.append(odom_bridge_node)
+    if _is_enabled(start_robot_state_publisher_str):
+        actions.append(robot_state_publisher)
 
     if use_rviz_str.lower() in ("true", "1"):
         rviz_config = _resolve_rviz_config(rviz_config_str)
@@ -138,6 +154,21 @@ def generate_launch_description() -> LaunchDescription:
             default_value="",
             description="Full path to RViz config file.  Auto-detected if "
                         "empty (tries sentry_nav2 then nav2_bringup default).",
+        ),
+        DeclareLaunchArgument(
+            "start_localization",
+            default_value="true",
+            description="Start sisyphus_nav AMCL/map_server localization. Set false when an external localization owner publishes map->odom.",
+        ),
+        DeclareLaunchArgument(
+            "start_odom_bridge",
+            default_value="true",
+            description="Start sisyphus_nav odom_bridge. Set false when sentry_localization pose_adapter owns odom->fake_yaw_base.",
+        ),
+        DeclareLaunchArgument(
+            "start_robot_state_publisher",
+            default_value="true",
+            description="Start sentry_description RSP from sisyphus_nav. Set false when bringup already starts RSP.",
         ),
         OpaqueFunction(function=_launch_setup),
     ])

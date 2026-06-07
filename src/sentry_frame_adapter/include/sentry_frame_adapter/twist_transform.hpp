@@ -14,6 +14,15 @@ struct AdapterInputState
   double cmd_spin{0.0};
 };
 
+struct CmdVelAdapterInputState
+{
+  bool has_valid_tf{false};
+  bool has_fresh_tf{true};
+  bool has_fresh_cmd_vel{false};
+  double yaw{0.0};
+  double cmd_spin{0.0};
+};
+
 geometry_msgs::msg::Twist zeroTwist();
 
 geometry_msgs::msg::Twist rotateLinearVelocity(
@@ -21,6 +30,9 @@ geometry_msgs::msg::Twist rotateLinearVelocity(
 
 geometry_msgs::msg::Twist makeAdapterOutput(
   const geometry_msgs::msg::Twist & input, const AdapterInputState & state);
+
+geometry_msgs::msg::Twist makeCmdVelAdapterOutput(
+  const geometry_msgs::msg::Twist & input, const CmdVelAdapterInputState & state);
 
 }  // namespace sentry_frame_adapter
 

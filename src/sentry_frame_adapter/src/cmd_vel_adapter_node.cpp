@@ -1,0 +1,142 @@
+#include "sentry_frame_adapter/cmd_vel_adapter_node.hpp"
+
+#include <chrono>
+
+#include "sentry_frame_adapter/twist_transform.hpp"
+#include "tf2/LinearMath/Matrix3x3.h"
+#include "tf2/LinearMath/Quaternion.h"
+#include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
+
+namespace sentry_frame_adapter
+{
+namespace
+{
+
+bool isFresh(const rclcpp::Time & stamp, const rclcpp::Time & now, double timeout_s)
+{
+  return stamp.nanoseconds() > 0 && (now - stamp).seconds() <= timeout_s;
+}
+
+}  // namespace
+
+CmdVelAdapterNode::CmdVelAdapterNode(const rclcpp::NodeOptions & options)
+: Node("cmd_vel_adapter_node", options)
+{
+  source_frame_ = declare_parameter<std::string>("source_frame", "fake_yaw_base");
+  target_frame_ = declare_parameter<std::string>("target_frame", "big_yaw_link");
+  cmd_vel_timeout_s_ = declare_parameter<double>("cmd_vel_timeout_s", 0.5);
+  spin_timeout_s_ = declare_parameter<double>("spin_timeout_s", 0.2);
+  tf_timeout_s_ = declare_parameter<double>("tf_timeout_s", 0.5);
+  const double publish_rate_hz = declare_parameter<double>("publish_rate_hz", 50.0);
+
+  last_cmd_vel_time_ = rclcpp::Time(0, 0, get_clock()->get_clock_type());
+  last_cmd_spin_time_ = rclcpp::Time(0, 0, get_clock()->get_clock_type());
+
+  tf_buffer_ = std::make_unique<tf2_ros::Buffer>(get_clock());
+  tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
+
+  cmd_vel_pub_ = create_publisher<geometry_msgs::msg::Twist>("cmd_vel", 10);
+  status_pub_ = create_publisher<sentry_interfaces::msg::TfContractStatus>(
+    "sentry_frame_adapter/status", 10);
+
+  cmd_vel_sub_ = create_subscription<geometry_msgs::msg::Twist>(
+    "cmd_vel_nav2_result", 10,
+    [this](const geometry_msgs::msg::Twist::SharedPtr msg) { cmdVelCallback(msg); });
+  cmd_spin_sub_ = create_subscription<std_msgs::msg::Float64>(
+    "cmd_spin", 10, [this](const std_msgs::msg::Float64::SharedPtr msg) { cmdSpinCallback(msg); });
+
+  const auto period = std::chrono::duration<double>(1.0 / publish_rate_hz);
+  timer_ = create_wall_timer(
+    std::chrono::duration_cast<std::chrono::nanoseconds>(period),
+    [this]() { publishCurrentCommand(); });
+
+  RCLCPP_INFO(
+    get_logger(),
+    "cmd_vel_adapter started: source=%s target=%s cmd_vel_timeout=%.3f spin_timeout=%.3f tf_timeout=%.3f",
+    source_frame_.c_str(), target_frame_.c_str(), cmd_vel_timeout_s_, spin_timeout_s_, tf_timeout_s_);
+}
+
+void CmdVelAdapterNode::cmdVelCallback(const geometry_msgs::msg::Twist::SharedPtr msg)
+{
+  latest_cmd_vel_ = *msg;
+  last_cmd_vel_time_ = now();
+  publishCurrentCommand();
+}
+
+void CmdVelAdapterNode::cmdSpinCallback(const std_msgs::msg::Float64::SharedPtr msg)
+{
+  cmd_spin_rad_s_ = msg->data;
+  last_cmd_spin_time_ = now();
+  publishCurrentCommand();
+}
+
+bool CmdVelAdapterNode::lookupYaw(double & yaw_rad, rclcpp::Time & tf_stamp)
+{
+  try {
+    const auto transform = tf_buffer_->lookupTransform(source_frame_, target_frame_, tf2::TimePointZero);
+    tf_stamp = rclcpp::Time(transform.header.stamp, get_clock()->get_clock_type());
+    tf2::Quaternion q;
+    tf2::fromMsg(transform.transform.rotation, q);
+    double roll = 0.0;
+    double pitch = 0.0;
+    tf2::Matrix3x3(q).getRPY(roll, pitch, yaw_rad);
+    return true;
+  } catch (const tf2::TransformException & ex) {
+    RCLCPP_WARN_THROTTLE(
+      get_logger(), *get_clock(), 2000, "Waiting TF %s <- %s: %s", source_frame_.c_str(),
+      target_frame_.c_str(), ex.what());
+    return false;
+  }
+}
+
+void CmdVelAdapterNode::publishCurrentCommand()
+{
+  const auto stamp_now = now();
+  const bool cmd_vel_fresh = isFresh(last_cmd_vel_time_, stamp_now, cmd_vel_timeout_s_);
+  const bool spin_fresh = isFresh(last_cmd_spin_time_, stamp_now, spin_timeout_s_);
+
+  double yaw_rad = 0.0;
+  rclcpp::Time tf_stamp(0, 0, get_clock()->get_clock_type());
+  const bool tf_available = lookupYaw(yaw_rad, tf_stamp);
+  const bool tf_fresh = tf_available && isFresh(tf_stamp, stamp_now, tf_timeout_s_);
+  if (tf_available && !tf_fresh) {
+    RCLCPP_WARN_THROTTLE(
+      get_logger(), *get_clock(), 2000, "TF %s <- %s is stale", source_frame_.c_str(),
+      target_frame_.c_str());
+  }
+
+  CmdVelAdapterInputState state;
+  state.has_valid_tf = tf_available;
+  state.has_fresh_tf = tf_fresh;
+  state.has_fresh_cmd_vel = cmd_vel_fresh;
+  state.yaw = yaw_rad;
+  state.cmd_spin = spin_fresh ? cmd_spin_rad_s_ : 0.0;
+
+  const auto input = cmd_vel_fresh ? latest_cmd_vel_ : zeroTwist();
+  cmd_vel_pub_->publish(makeCmdVelAdapterOutput(input, state));
+  publishStatus(tf_available, tf_fresh, cmd_vel_fresh);
+}
+
+void CmdVelAdapterNode::publishStatus(bool tf_available, bool tf_fresh, bool cmd_vel_fresh)
+{
+  sentry_interfaces::msg::TfContractStatus status;
+  status.header.stamp = now();
+  status.source_frame = source_frame_;
+  status.target_frame = target_frame_;
+  status.healthy = tf_available && tf_fresh && cmd_vel_fresh;
+  status.missing = !tf_available;
+  status.duplicate = false;
+  status.stale = (tf_available && !tf_fresh) || !cmd_vel_fresh;
+  if (!tf_available) {
+    status.diagnostic = "tf_unavailable";
+  } else if (!tf_fresh) {
+    status.diagnostic = "tf_stale";
+  } else if (!cmd_vel_fresh) {
+    status.diagnostic = "cmd_vel_stale";
+  } else {
+    status.diagnostic = "fresh";
+  }
+  status_pub_->publish(status);
+}
+
+}  // namespace sentry_frame_adapter

@@ -8,9 +8,10 @@ set -euo pipefail
 
 # ======================== 配置区 ========================
 NUC_USER="shaobing"
-NUC_HOST="10.170.171.13"
+NUC_HOST="192.168.8.107"
 NUC_WS="~/ros_ws/ITL_SentryNav"
 NUC_ROS_SETUP="/opt/ros/humble/setup.bash"
+NUC_SMALL_GICP_DIR="~/small_gicp"  # NUC 离线环境：small_gicp 本地副本（CMake FetchContent 走本地）
 LAPTOP_WS="$(cd "$(dirname "$0")" && pwd)"
 
 # 地图组织：sentry_localization 包内
@@ -115,10 +116,10 @@ cmd_sync_code() {
     info "同步代码: 笔记本 → NUC"
     info "目标: ${NUC}:${NUC_WS}/"
     remote_shell "mkdir -p ${NUC_WS}"
-    rsync -avz --delete \
+    rsync -avz --delete --copy-unsafe-links \
         --exclude='build/' --exclude='install/' --exclude='log/' \
-        --exclude='.git/' --exclude='outputs/' --exclude='docs/' \
-        --exclude="${REALITY_MAP_DIR}/" --exclude="${REALITY_PCD_DIR}/" \
+        --exclude='.git/' --exclude='/outputs/' --exclude='/docs/' \
+        --exclude="/${REALITY_MAP_DIR}/" --exclude="/${REALITY_PCD_DIR}/" \
         --include='src/***' --include='scripts/***' \
         --include='nav.sh' --include='README.md' --include='MANIFEST.md' \
         --include='.gitignore' --exclude='*' \
@@ -128,7 +129,8 @@ cmd_sync_code() {
 
 cmd_build() {
     info "在 NUC 上远程编译 ITL_SentryNav..."
-    remote_ros_shell "cd ${NUC_WS} && colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release"
+    info "small_gicp FetchContent 走本地副本: ${NUC_SMALL_GICP_DIR}"
+    remote_ros_shell "cd ${NUC_WS} && colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release -DFETCHCONTENT_SOURCE_DIR_SMALL_GICP=${NUC_SMALL_GICP_DIR}"
 }
 
 cmd_pull_slam() {

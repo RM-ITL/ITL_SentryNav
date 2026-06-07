@@ -89,3 +89,7 @@
 
 - 2026-05-15：S1 阶段从 `sentry_nav_ws` + `sisyphus_nav_ws` 迁入本仓；淘汰 `sentry_nav2`；Messages hash 升级到 `eda7d88c`
 - 2026-05-17：S2.B 把 `small_gicp_relocalization` 从上游通用 symlink 升级为本仓真源码（fork 自 `e327af97`），原因：S2.B.3 需要改源码修复 P0 时间戳红线（让 publishTransform 的 TF stamp 追 last_scan_time_，与 Point-LIO odom 同源），symlink 只读不可改
+- 2026-05-20：S2.F.0 现场实测发现两处缺漏，纯软件补丁（不动 symlink）：
+  - **competition.launch.py 漏启动 livox driver**：S2.D 注释提及但代码未启动。补 `IncludeLaunchDescription` 启动 livox_ros_driver2，sensor_pipeline 前置。
+  - **现场雷达 IP 是 192.168.1.3 不是出厂 .146**：pb2025 上游有 `MID360_config_local.json` 但仅作参考。新增本仓自有 livox config `src/sentry_sensor_pipeline/config/mid360_livox.json`（lidar IP=.3，host IP=.50 适配本 NUC enp114s0 网卡）+ `launch/livox_driver.launch.py`（frame_id=mid360_frame 对齐 sentry_description URDF）。本仓 livox driver 启动**不依赖**上游 _local.json
+  - `sentry_sensor_pipeline/CMakeLists.txt` 追加 `install(DIRECTORY config ...)`；`package.xml` 追加 `<exec_depend>livox_ros_driver2</exec_depend>`
