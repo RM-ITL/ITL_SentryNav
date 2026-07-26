@@ -45,10 +45,16 @@ def _select_params_file(
     params_file_raw: str,
     start_terrain_obstacles_raw: str,
     start_map_server_raw: str = "false",
+    use_sim_time_raw: str = "false",
 ) -> str:
     if params_file_raw:
         return params_file_raw
-    if _is_enabled(start_map_server_raw):
+    # 仿真优先于其它分支：仿真 profile 由 terrain profile 派生（同一套障碍链与高度门），
+    # 只额外把 use_sim_time 打开。若不在这里分流，仿真会拿到 use_sim_time: false 的
+    # 实车 profile，所有节点用墙钟而 /clock 是仿真时钟，TF 立刻全部超出容差。
+    if _is_enabled(use_sim_time_raw):
+        profile = "nav2_params_simulation.yaml"
+    elif _is_enabled(start_map_server_raw):
         profile = "nav2_params_terrain_static.yaml"
     elif _is_enabled(start_terrain_obstacles_raw):
         profile = "nav2_params_terrain.yaml"
@@ -83,6 +89,7 @@ def _launch_setup(context, *args, **kwargs):
         params_file_raw,
         start_terrain_obstacles_str,
         start_map_server_str,
+        use_sim_time_str,
     )
     terrain_params = ParameterFile(params_file, allow_substs=True)
 

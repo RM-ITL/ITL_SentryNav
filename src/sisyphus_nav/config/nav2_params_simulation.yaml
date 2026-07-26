@@ -1,0 +1,465 @@
+# Sisyphus Nav2 Parameters — Ignition Gazebo 仿真 profile
+#
+# 由 nav2_params_terrain.yaml 派生，差异**仅限**下面列出的几项。刻意保持派生关系而不
+# 另写一份：仿真存在的目的是验证实车配置，两份配置一旦独立漂移，仿真结论就失去意义。
+# 由 sisyphus_nav 的测试断言"除白名单项外与 terrain profile 逐键一致"。
+#
+# 与 nav2_params_terrain.yaml 的差异：
+#   1. use_sim_time: true（全部节点）
+#   2. Point-LIO 的 lid_topic / lidar_type / timestamp_unit：仿真出不了 Livox
+#      CustomMsg，改走 PointCloud2 (VELO16) 分支，per-point time 由
+#      sentry_simulation 的 sim_cloud_adapter 补齐，单位是秒。
+#
+# 高度门相关参数（min/max_obstacle_height、origin_z、z_resolution、loam_interface 的
+# base_frame/lidar_frame）**必须**与实车 profile 完全一致——那正是本仿真要验证的对象。
+
+amcl:
+  ros__parameters:
+    use_sim_time: true
+    alpha_filter: 0.2
+    base_frame_id: fake_yaw_base
+    beam_skip_distance: 0.5
+    beam_skip_error_threshold: 0.9
+    beam_skip_threshold: 0.3
+    do_beams_skip: false
+    global_frame_id: map
+    lambda_short: 0.1
+    laser_likelihood_max_dist: 2.0
+    laser_max_range: 100.0
+    laser_min_range: 0.12
+    laser_model_type: likelihood_field
+    max_beams: 360
+    max_particles: 3000
+    min_particles: 500
+    odom_frame_id: odom
+    pf_err: 0.05
+    pf_z: 0.99
+    recovery_alpha_slow: 0.001
+    recovery_alpha_fast: 0.1
+    resample_interval: 1
+    robot_model_type: "nav2_amcl::DifferentialMotionModel"
+    save_pose_rate: 0.5
+    scan_topic: scan
+    sigma_hit: 0.2
+    tf_broadcast: true
+    transform_tolerance: 0.5
+    update_min_d: 0.1
+    update_min_a: 0.1
+    z_hit: 0.5
+    z_max: 0.05
+    z_rand: 0.5
+    z_short: 0.05
+    set_initial_pose: true
+    initial_pose:
+      x: 0.0
+      y: 0.0
+      z: 0.0
+      yaw: 0.0
+    initial_cov_x: 0.25
+    initial_cov_y: 0.25
+    initial_cov_yaw: 0.0685
+
+bt_navigator:
+  ros__parameters:
+    use_sim_time: true
+    global_frame: map
+    robot_base_frame: fake_yaw_base
+    odom_topic: odom
+    bt_loop_duration: 10
+    default_server_timeout: 20
+    default_nav_to_pose_bt_xml: $(find-pkg-share sisyphus_nav)/behavior_trees/navigate_w_recovery.xml
+    # through_poses 用独立的 ComputePathThroughPoses/{goals} 树。此前这里错指单目标
+    # 的 navigate_w_recovery.xml：那棵树读 {goal} 而 NavigateThroughPoses action 填的
+    # 是 {goals} 数组，二者不匹配。新树同样去掉了 V1 下结构性无效的 Spin recovery。
+    default_nav_through_poses_bt_xml: $(find-pkg-share sisyphus_nav)/behavior_trees/navigate_through_poses_w_recovery.xml
+    enable_groot_monitoring: false
+    plugin_lib_names:
+      - nav2_compute_path_through_poses_action_bt_node
+      - nav2_compute_path_to_pose_action_bt_node
+      - nav2_follow_path_action_bt_node
+      - nav2_back_up_action_bt_node
+      - nav2_spin_action_bt_node
+      - nav2_wait_action_bt_node
+      - nav2_drive_on_heading_bt_node
+      - nav2_clear_costmap_service_bt_node
+      - nav2_is_stuck_condition_bt_node
+      - nav2_goal_reached_condition_bt_node
+      - nav2_goal_updated_condition_bt_node
+      - nav2_is_path_valid_condition_bt_node
+      - nav2_initial_pose_received_condition_bt_node
+      - nav2_reinitialize_global_localization_service_bt_node
+      - nav2_rate_controller_bt_node
+      - nav2_distance_controller_bt_node
+      - nav2_speed_controller_bt_node
+      - nav2_truncate_path_action_bt_node
+      - nav2_truncate_path_local_action_bt_node
+      - nav2_goal_updater_node_bt_node
+      - nav2_recovery_node_bt_node
+      - nav2_pipeline_sequence_bt_node
+      - nav2_round_robin_node_bt_node
+      - nav2_transform_available_condition_bt_node
+      - nav2_time_expired_condition_bt_node
+      - nav2_path_expiring_timer_condition
+      - nav2_distance_traveled_condition_bt_node
+      - nav2_single_trigger_bt_node
+      - nav2_is_battery_low_condition_bt_node
+      - nav2_navigate_through_poses_action_bt_node
+      - nav2_navigate_to_pose_action_bt_node
+      - nav2_remove_passed_goals_action_bt_node
+      - nav2_planner_selector_bt_node
+      - nav2_controller_selector_bt_node
+      - nav2_smoother_selector_bt_node
+      - nav2_goal_checker_selector_bt_node
+      # 注：BackUpFreeSpace 是 behavior 插件（behavior_server 加载），BT 侧用标准
+      # nav2_back_up_action_bt_node 调用即可；pb_nav2_plugins 不提供专属 BT node 库，
+      # 故此处不列其 bt_node（CV-11，列了会致 .so 加载失败拖垮 bt_navigator）。
+
+controller_server:
+  ros__parameters:
+    use_sim_time: true
+    odom_topic: odom
+    controller_frequency: 30.0
+    min_x_velocity_threshold: 0.001
+    min_y_velocity_threshold: 0.001
+    min_theta_velocity_threshold: 0.001
+    progress_checker_plugin: progress_checker
+    goal_checker_plugins: [general_goal_checker]
+    controller_plugins: [FollowPath]
+
+    progress_checker:
+      plugin: nav2_controller::SimpleProgressChecker
+      required_movement_radius: 0.5
+      movement_time_allowance: 10.0
+
+    general_goal_checker:
+      # V1 架构下底盘 yaw 不由 Nav2 控制：fake_yaw_base 的 yaw 在 pose_adapter 启动时
+      # 锁定，MPPI 的 wz_max/wz_min 均为 0，旋转由 /cmd_spin 独立拥有。因此任何与锁定
+      # yaw 不一致的目标朝向都物理上无法消除，严格 yaw 容差会让位置已到达的 Goal 永远
+      # 判不了成功。语义上应使用 PositionGoalChecker，但 NUC 现场实测其 Humble
+      # nav2_controller 未注册该插件（见 nav2_legacy_validation_overrides.yaml 注释），
+      # 故沿用已实测可用的做法：SimpleGoalChecker + 大于 pi 的 yaw 容差 = 只检查 XY。
+      plugin: nav2_controller::SimpleGoalChecker
+      xy_goal_tolerance: 0.15
+      yaw_goal_tolerance: 6.30
+      stateful: true
+
+    FollowPath:
+      plugin: nav2_mppi_controller::MPPIController
+      iteration_count: 3
+      lookahead_dist: 1.5
+      batch_size: 500
+      time_steps: 40
+      model_dt: 0.05
+      vx_max: 1.5
+      vx_min: -0.5
+      vy_max: 0.8
+      vy_min: -0.8
+      wz_max: 0.0
+      wz_min: 0.0
+      temperature: 0.3
+      gamma: 0.015
+      motion_model: Omni
+      transform_tolerance: 0.2
+      critics: [ConstraintCritic, GoalCritic, PathAlignCritic, PathFollowCritic, ObstaclesCritic]
+      ConstraintCritic:
+        cost_power: 1
+        cost_weight: 4.0
+      GoalCritic:
+        cost_power: 1
+        cost_weight: 5.0
+        threshold_to_consider: 0.5
+      PathAlignCritic:
+        cost_power: 1
+        cost_weight: 10.0
+        threshold_to_consider: 0.5
+      PathFollowCritic:
+        cost_power: 1
+        cost_weight: 5.0
+        threshold_to_consider: 1.5
+      ObstaclesCritic:
+        cost_power: 1
+        cost_weight: 100.0
+        repulsion_weight: 1.5
+        critical_weight: 20.0
+        # 必须为 false：本仓 costmap 用 robot_radius 而非 polygon footprint，
+        # 而 MPPI 的 ObstaclesCritic 在 consider_footprint: true 时要求 costmap 提供
+        # 多边形 footprint。不匹配会让 controller_server 在 activate 阶段抛
+        # "Considering footprint in collision checking but no robot footprint provided
+        # in the costmap"，进而整个 Nav2 lifecycle bringup abort——现象是"节点起了但
+        # 全都不 active"。上游 pb2025 同样用 robot_radius，且不设此项（默认 false）。
+        # 若将来要开启，必须先把两个 costmap 的 robot_radius 换成 footprint 多边形。
+        consider_footprint: false
+        collision_cost: 100000.0
+        collision_margin_distance: 0.1
+        near_goal_distance: 0.3
+
+planner_server:
+  ros__parameters:
+    use_sim_time: true
+    expected_planner_frequency: 5.0
+    planner_plugins: [GridBased]
+
+    GridBased:
+      plugin: nav2_smac_planner/SmacPlanner2D
+      tolerance: 0.25
+      # Terrain profile opt-in 后，若 terrain_map 尚未首帧 current，Humble SmacPlanner2D
+      # 的 downsample 路径会在 NUC dry-run 中触发 planner_server SIGSEGV。正式障碍链
+      # 先以全分辨率规划换稳定性；terrain 链 current 后再复测是否可恢复 true。
+      downsample_costmap: false
+      downsampling_factor: 2
+      allow_unknown: true
+      max_iterations: 1000000
+      max_on_approach_iterations: 500
+      max_planning_time: 2.0
+      cost_travel_multiplier: 2.0
+      use_final_approach_orientation: false
+      analytic_expansion_ratio: 3.5
+      analytic_expansion_max_length: 3.0
+      analytic_expansion_max_cost: 200.0
+      analytic_expansion_max_cost_override: true
+
+loam_interface:
+  ros__parameters:
+    use_sim_time: true
+    state_estimation_topic: aft_mapped_to_init
+    registered_scan_topic: cloud_registered
+    odom_frame: odom
+    # loam_interface 把 TF(base_frame <- lidar_frame) 左乘到 Point-LIO 的世界点云与
+    # odom 上。这里必须是"纯竖直平移 +0.49690"，原因是下游 costmap 按**绝对 z**
+    # 过滤障碍（pb_nav2_plugins/src/layers/intensity_voxel_layer.cpp:147 直接比较
+    # 点的 z 与 min/max_obstacle_height），而 terrain_analysis 输出的点也保留绝对 z
+    # （terrain_analysis/src/terrainAnalysis.cpp:566，只把 intensity 换成离地高度）。
+    #
+    # Point-LIO 做重力对齐（IMU_Processing.cpp:Set_init），camera_init 的 z 轴已竖直，
+    # 但原点在 IMU 处 —— 离地 0.49690 m。若前缀取单位变换，odom 原点就停在 IMU 高度，
+    # 地面点的 z 落在 -0.49690 附近，全部被 min_obstacle_height=0.0 提前丢弃，local
+    # 障碍层只剩离地 0.497~0.500 m 这 3 mm 切片，近乎恒空，MPPI 实际看不到障碍。
+    #
+    # 上游 pb2025 用 base_frame: base_footprint 达到同一目的，但它的 gravity 配成
+    # [0, 0.5305, -0.8384]（含安装倾角），靠这次左乘同时掰正倾角并落地。本仓 gravity
+    # 是竖直的 [0, 0, -9.81]，姿态无需修正，只差落地平移，所以取一对同姿态 frame：
+    #   mid360_imu_ground_frame ← mid360_imu_level_frame = 纯平移 [0, 0, 0.49690]
+    # 不能用 mid360_imu_frame 当 lidar_frame：它带 roll -58.0645°，会把整幅点云倾斜
+    # 58°（即 D1 修掉的问题）；也不能两者同取一个 frame，那退回单位变换。
+    base_frame: mid360_imu_ground_frame
+    lidar_frame: mid360_imu_level_frame
+
+terrain_analysis:
+  ros__parameters:
+    use_sim_time: true
+    scanVoxelSize: 0.05
+    decayTime: 0.5
+    noDecayDis: 0.0
+    clearingDis: 6.0
+    useSorting: false
+    quantileZ: 0.2
+    considerDrop: false
+    limitGroundLift: false
+    maxGroundLift: 0.3
+    clearDyObs: true
+    minDyObsDis: 0.3
+    minDyObsAngle: 0.0
+    minDyObsRelZ: -0.3
+    absDyObsRelZThre: 0.2
+    minDyObsVFOV: -28.0
+    maxDyObsVFOV: 33.0
+    minDyObsPointNum: 1
+    noDataObstacle: false
+    noDataBlockSkipNum: 0
+    minBlockPointNum: 10
+    vehicleHeight: 0.5
+    voxelPointUpdateThre: 100
+    voxelTimeUpdateThre: 1.0
+    minRelZ: -1.5
+    maxRelZ: 0.5
+    disRatioZ: 0.2
+
+terrain_analysis_ext:
+  ros__parameters:
+    use_sim_time: true
+    scanVoxelSize: 0.1
+    decayTime: 0.2
+    noDecayDis: 0.0
+    clearingDis: 20.0
+    useSorting: true
+    quantileZ: 0.2
+    vehicleHeight: 1.0
+    voxelPointUpdateThre: 100
+    voxelTimeUpdateThre: 2.0
+    lowerBoundZ: -1.5
+    upperBoundZ: 0.5
+    disRatioZ: 0.2
+    checkTerrainConn: false
+    terrainUnderVehicle: -0.75
+    terrainConnThre: 0.5
+    ceilingFilteringThre: 2.0
+    localTerrainMapRadius: 4.0
+
+local_costmap:
+  local_costmap:
+    ros__parameters:
+      use_sim_time: true
+      global_frame: odom
+      robot_base_frame: fake_yaw_base
+      rolling_window: true
+      width: 5
+      height: 5
+      resolution: 0.05
+      robot_radius: 0.25
+      update_frequency: 5.0
+      publish_frequency: 2.0
+      transform_tolerance: 0.2
+      plugins: [intensity_voxel_layer, inflation_layer]
+
+      intensity_voxel_layer:
+        plugin: pb_nav2_costmap_2d::IntensityVoxelLayer
+        enabled: true
+        tf_filter_tolerance: 0.1
+        track_unknown_space: true
+        footprint_clearing_enabled: true
+        publish_voxel_map: false
+        combination_method: 1
+        mark_threshold: 0
+        origin_z: 0.0
+        unknown_threshold: 5
+        # 高度窗以 odom 绝对 z 计量，而 loam_interface 已把 odom 原点落到地面
+        # （base_frame: mid360_imu_ground_frame，见本文件 loam_interface 段），
+        # 所以这里的 0.0~2.0 就是真实的"离地 0~2 m"。若哪天把那个前缀改回单位变换，
+        # 本窗口会整体上移 0.497 m，local 层将只剩 3 mm 有效切片而近乎恒空。
+        #
+        # nav2_voxel_grid 用 uint32 位图存一列，硬上限 16 层（voxel_grid.hpp:53/72），
+        # 且 IntensityVoxelLayer 把 unknown_threshold 算成 cfg + (16 - z_voxels)，
+        # 所以 z_voxels 不能超过 16。要覆盖 max_obstacle_height=2.0 m 只能放大
+        # z_resolution：0.125 × 16 = 2.00 m，正好与本层的 max_obstacle_height 对齐。
+        # 原值 0.05 × 16 只能看到 0–0.8 m，2 m 配置形同虚设，高于 0.8 m 的
+        # 墙体/护栏不会进 costmap。
+        z_resolution: 0.125
+        z_voxels: 16
+        min_obstacle_height: 0.0
+        max_obstacle_height: 2.0
+        min_obstacle_intensity: 0.1
+        max_obstacle_intensity: 2.0
+        observation_sources: terrain_map
+        terrain_map:
+          topic: /terrain_map
+          sensor_frame: mid360_frame
+          max_obstacle_height: 2.0
+          min_obstacle_height: 0.0
+          data_type: PointCloud2
+          obstacle_max_range: 5.0
+          obstacle_min_range: 0.2
+
+      inflation_layer:
+        plugin: nav2_costmap_2d::InflationLayer
+        cost_scaling_factor: 2.0
+        inflation_radius: 0.45
+      always_send_full_costmap: false
+
+global_costmap:
+  global_costmap:
+    ros__parameters:
+      use_sim_time: true
+      global_frame: map
+      robot_base_frame: fake_yaw_base
+      robot_radius: 0.25
+      resolution: 0.05
+      # CV-4（NUC dry-run 2026-06-19 实证）：competition 下 start_localization=false → 无 map_server
+      # → 无 /map → static_layer 恒 "no map received" → global costmap 不 current → planner 无栅格
+      # → compute_path_to_pose 失败 → bt halt。V1 靠 GICP 提供 map→odom、不用 2D 栅格先验，
+      # 故 global 走纯 rolling（删 static_layer + 显式 rolling_window/尺寸；static_layer 原本负责定尺寸）。
+      # 窗口 20×20（半径 10m）覆盖 corridor 室内场地；rolling 窗口外不可规划。allow_unknown 让未探索区可穿越。
+      rolling_window: true
+      width: 20
+      height: 20
+      track_unknown_space: true
+      update_frequency: 1.0
+      publish_frequency: 0.5
+      transform_tolerance: 0.5
+      plugins: [intensity_voxel_layer, inflation_layer]
+
+      intensity_voxel_layer:
+        plugin: pb_nav2_costmap_2d::IntensityVoxelLayer
+        enabled: true
+        tf_filter_tolerance: 0.1
+        track_unknown_space: true
+        footprint_clearing_enabled: true
+        publish_voxel_map: false
+        combination_method: 1
+        mark_threshold: 0
+        origin_z: 0.0
+        unknown_threshold: 5
+        # 高度窗以 odom 绝对 z 计量，而 loam_interface 已把 odom 原点落到地面
+        # （base_frame: mid360_imu_ground_frame，见本文件 loam_interface 段），
+        # 所以这里的 0.0~2.0 就是真实的"离地 0~2 m"。若哪天把那个前缀改回单位变换，
+        # 本窗口会整体上移 0.497 m，local 层将只剩 3 mm 有效切片而近乎恒空。
+        #
+        # nav2_voxel_grid 用 uint32 位图存一列，硬上限 16 层（voxel_grid.hpp:53/72），
+        # 且 IntensityVoxelLayer 把 unknown_threshold 算成 cfg + (16 - z_voxels)，
+        # 所以 z_voxels 不能超过 16。要覆盖 max_obstacle_height=2.0 m 只能放大
+        # z_resolution：0.125 × 16 = 2.00 m，正好与本层的 max_obstacle_height 对齐。
+        # 原值 0.05 × 16 只能看到 0–0.8 m，2 m 配置形同虚设，高于 0.8 m 的
+        # 墙体/护栏不会进 costmap。
+        z_resolution: 0.125
+        z_voxels: 16
+        min_obstacle_height: 0.0
+        max_obstacle_height: 2.0
+        min_obstacle_intensity: 0.1
+        max_obstacle_intensity: 2.0
+        observation_sources: terrain_map_ext
+        terrain_map_ext:
+          topic: /terrain_map_ext
+          sensor_frame: mid360_frame
+          max_obstacle_height: 2.0
+          min_obstacle_height: 0.0
+          data_type: PointCloud2
+          obstacle_max_range: 10.0
+          obstacle_min_range: 0.2
+
+      inflation_layer:
+        plugin: nav2_costmap_2d::InflationLayer
+        cost_scaling_factor: 2.0
+        inflation_radius: 0.45
+      always_send_full_costmap: false
+
+behavior_server:
+  ros__parameters:
+    use_sim_time: true
+    global_frame: odom
+    robot_base_frame: fake_yaw_base
+    transform_tolerance: 0.2
+    local_costmap_topic: local_costmap/costmap_raw
+    global_costmap_topic: global_costmap/costmap_raw
+    local_footprint_topic: local_costmap/published_footprint
+    global_footprint_topic: global_costmap/published_footprint
+    behavior_plugins: [backup, drive_on_heading, wait]
+
+    backup:
+      plugin: pb_nav2_behaviors/BackUpFreeSpace
+
+    drive_on_heading:
+      plugin: nav2_behaviors/DriveOnHeading
+
+    wait:
+      plugin: nav2_behaviors/Wait
+
+smoother_server:
+  ros__parameters:
+    use_sim_time: true
+    smoother_plugins: [simple_smoother]
+
+    simple_smoother:
+      plugin: nav2_smoother::SimpleSmoother
+      tolerance: 0.001
+      max_its: 1000
+
+waypoint_follower:
+  ros__parameters:
+    use_sim_time: true
+    loop_rate: 20
+    stop_on_failure: false
+    waypoint_task_executor_plugin: wait_at_waypoint
+
+    wait_at_waypoint:
+      plugin: nav2_waypoint_follower::WaitAtWaypoint
+      enabled: true
+      waypoint_pause_duration: 0

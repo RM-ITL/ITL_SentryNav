@@ -1,0 +1,145 @@
+<?xml version="1.0"?>
+<!--
+  高度门验证世界。
+
+  设计目的：让 costmap 高度门的错位可以被话题级断言抓到。障碍高度是刻意挑的：
+
+    obstacle_low   离地 0~0.30 m   矮箱。修复前落在 z 门 [0, 2] 之外（因为 odom 原点
+                                   在 IMU 高度，矮箱的绝对 z 是 -0.50~-0.20），会被
+                                   完全丢弃；修复后落在 0~0.30，必须出现在 costmap。
+    obstacle_mid   离地 0~0.90 m   人体高度量级。修复前只有 0.497~0.50 那 3 mm 切片
+                                   落在窗内，几乎不产生 LETHAL；修复后整体可见。
+    obstacle_tall  离地 0~1.80 m   墙体量级。修复前只能看到顶部一小段。
+
+  三个障碍都贴地放置（底面 z=0），因为 terrain_analysis 靠"相对局部地面的高度"算
+  intensity，悬空物体的语义不同，会混淆判据。
+
+  地面用大平板而不是 ground_plane 模型，避免依赖 Ignition Fuel 在线资源。
+-->
+<sdf version="1.7">
+  <world name="default">
+    <plugin filename="libignition-gazebo-physics-system.so"
+            name="ignition::gazebo::systems::Physics">
+    </plugin>
+    <plugin filename="libignition-gazebo-scene-broadcaster-system.so"
+            name="ignition::gazebo::systems::SceneBroadcaster">
+    </plugin>
+    <plugin filename="libignition-gazebo-user-commands-system.so"
+            name="ignition::gazebo::systems::UserCommands">
+    </plugin>
+    <plugin filename="libignition-gazebo-sensors-system.so"
+            name="ignition::gazebo::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <plugin filename="libignition-gazebo-imu-system.so"
+            name="ignition::gazebo::systems::Imu">
+    </plugin>
+
+    <gravity>0 0 -9.81</gravity>
+
+    <light type="directional" name="sun">
+      <cast_shadows>false</cast_shadows>
+      <pose>0 0 10 0 0 0</pose>
+      <diffuse>1 1 1 1</diffuse>
+      <specular>0.3 0.3 0.3 1</specular>
+      <direction>0.3 0.3 -1</direction>
+    </light>
+
+    <model name="ground">
+      <static>true</static>
+      <link name="link">
+        <pose>0 0 -0.05 0 0 0</pose>
+        <visual name="visual">
+          <geometry><box><size>40 40 0.1</size></box></geometry>
+          <material>
+            <ambient>0.4 0.4 0.4 1</ambient>
+            <diffuse>0.5 0.5 0.5 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry><box><size>40 40 0.1</size></box></geometry>
+        </collision>
+      </link>
+    </model>
+
+    <!-- 矮箱：离地 0~0.30。修复前完全不可见，是最灵敏的判据。 -->
+    <model name="obstacle_low">
+      <static>true</static>
+      <pose>2.0 0 0.15 0 0 0</pose>
+      <link name="link">
+        <visual name="visual">
+          <geometry><box><size>0.4 0.4 0.3</size></box></geometry>
+          <material>
+            <ambient>0.8 0.3 0.1 1</ambient>
+            <diffuse>0.9 0.4 0.1 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry><box><size>0.4 0.4 0.3</size></box></geometry>
+        </collision>
+      </link>
+    </model>
+
+    <!-- 人体高度量级：离地 0~0.90。 -->
+    <model name="obstacle_mid">
+      <static>true</static>
+      <pose>0 2.0 0.45 0 0 0</pose>
+      <link name="link">
+        <visual name="visual">
+          <geometry><box><size>0.4 0.4 0.9</size></box></geometry>
+          <material>
+            <ambient>0.2 0.5 0.8 1</ambient>
+            <diffuse>0.3 0.6 0.9 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry><box><size>0.4 0.4 0.9</size></box></geometry>
+        </collision>
+      </link>
+    </model>
+
+    <!-- 墙体量级：离地 0~1.80。 -->
+    <model name="obstacle_tall">
+      <static>true</static>
+      <pose>-2.5 0 0.9 0 0 0</pose>
+      <link name="link">
+        <visual name="visual">
+          <geometry><box><size>0.3 3.0 1.8</size></box></geometry>
+          <material>
+            <ambient>0.5 0.5 0.2 1</ambient>
+            <diffuse>0.6 0.6 0.3 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry><box><size>0.3 3.0 1.8</size></box></geometry>
+        </collision>
+      </link>
+    </model>
+
+    <!-- 四周围墙，给 Point-LIO 足够的几何特征收敛。
+         离地 0~2.0，正好压在 max_obstacle_height 上界。 -->
+    <model name="room_walls">
+      <static>true</static>
+      <link name="north">
+        <pose>8 0 1.0 0 0 0</pose>
+        <visual name="v"><geometry><box><size>0.2 16 2.0</size></box></geometry></visual>
+        <collision name="c"><geometry><box><size>0.2 16 2.0</size></box></geometry></collision>
+      </link>
+      <link name="south">
+        <pose>-8 0 1.0 0 0 0</pose>
+        <visual name="v"><geometry><box><size>0.2 16 2.0</size></box></geometry></visual>
+        <collision name="c"><geometry><box><size>0.2 16 2.0</size></box></geometry></collision>
+      </link>
+      <link name="east">
+        <pose>0 8 1.0 0 0 0</pose>
+        <visual name="v"><geometry><box><size>16 0.2 2.0</size></box></geometry></visual>
+        <collision name="c"><geometry><box><size>16 0.2 2.0</size></box></geometry></collision>
+      </link>
+      <link name="west">
+        <pose>0 -8 1.0 0 0 0</pose>
+        <visual name="v"><geometry><box><size>16 0.2 2.0</size></box></geometry></visual>
+        <collision name="c"><geometry><box><size>16 0.2 2.0</size></box></geometry></collision>
+      </link>
+    </model>
+  </world>
+</sdf>

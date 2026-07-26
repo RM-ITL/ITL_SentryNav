@@ -630,13 +630,20 @@ def test_sisyphus_bringup_contains_opt_in_terrain_nodes_only():
     assert "nav2_params_terrain.yaml" in text
 
 
+SIMULATION_PROFILE = "nav2_params_simulation.yaml"
+
 ALL_NAV2_PROFILES = (
     "nav2_params.yaml",
     "nav2_params_terrain.yaml",
     "nav2_params_terrain_static.yaml",
+    SIMULATION_PROFILE,
 )
 
-TERRAIN_PROFILES = ("nav2_params_terrain.yaml", "nav2_params_terrain_static.yaml")
+TERRAIN_PROFILES = (
+    "nav2_params_terrain.yaml",
+    "nav2_params_terrain_static.yaml",
+    SIMULATION_PROFILE,
+)
 
 
 def _load_profile(name):
@@ -733,3 +740,100 @@ def test_map_server_fails_fast_on_missing_map_file():
 
     assert "os.path.isfile(map_str)" in text
     assert "start_map_server=true 但地图文件不存在" in text
+
+
+def _flatten(node, prefix=""):
+    """把嵌套 dict 拍平成 {点分路径: 值}，便于逐键比对两个 profile。"""
+    flat = {}
+    if isinstance(node, dict):
+        for key, value in node.items():
+            flat.update(_flatten(value, f"{prefix}.{key}" if prefix else str(key)))
+    else:
+        flat[prefix] = node
+    return flat
+
+
+def test_simulation_profile_only_differs_from_terrain_in_whitelisted_keys():
+    # 仿真 profile 由 terrain profile 派生。若两者独立漂移，仿真里"高度门正常"的结论
+    # 就不再说明实车正常——而高度门错位恰恰是靠这些数值成立的。这里逐键比对，
+    # 只允许白名单内的差异。
+    terrain = _flatten(_load_profile("nav2_params_terrain.yaml"))
+    simulation = _flatten(_load_profile(SIMULATION_PROFILE))
+
+    assert set(terrain) == set(simulation), set(terrain) ^ set(simulation)
+
+    for path, expected in terrain.items():
+        actual = simulation[path]
+        if path.endswith(".use_sim_time"):
+            # 唯一允许整体翻转的键。
+            assert expected is False and actual is True, (path, expected, actual)
+            continue
+        assert actual == expected, (path, expected, actual)
+
+
+def test_simulation_profile_keeps_the_height_gate_identical_to_hardware():
+    # 显式钉死高度门相关键：这些正是本仿真要验证的对象，任何差异都会让验证失效。
+    terrain = _load_profile("nav2_params_terrain.yaml")
+    simulation = _load_profile(SIMULATION_PROFILE)
+
+    for costmap_key in ("local_costmap", "global_costmap"):
+        t_layer = terrain[costmap_key][costmap_key]["ros__parameters"]["intensity_voxel_layer"]
+        s_layer = simulation[costmap_key][costmap_key]["ros__parameters"]["intensity_voxel_layer"]
+        for key in (
+            "min_obstacle_height",
+            "max_obstacle_height",
+            "origin_z",
+            "z_resolution",
+            "z_voxels",
+            "min_obstacle_intensity",
+        ):
+            assert s_layer[key] == t_layer[key], (costmap_key, key)
+
+    t_loam = terrain["loam_interface"]["ros__parameters"]
+    s_loam = simulation["loam_interface"]["ros__parameters"]
+    assert s_loam["base_frame"] == t_loam["base_frame"]
+    assert s_loam["lidar_frame"] == t_loam["lidar_frame"]
+
+
+def test_simulation_profile_is_selected_when_use_sim_time_is_set():
+    # 若不分流，仿真会拿到 use_sim_time: false 的实车 profile：节点用墙钟而 /clock 是
+    # 仿真时钟，TF 立刻全部超出容差，现象是"节点都起来了但什么都不工作"。
+    module = _load_sisyphus_bringup_module()
+    share_dir = "/tmp/sisyphus_nav"
+
+    assert module._select_params_file(share_dir, "", "true", "false", "true").endswith(
+        "/config/nav2_params_simulation.yaml"
+    )
+    # 仿真分流优先于 map_server 分支。
+    assert module._select_params_file(share_dir, "", "true", "true", "true").endswith(
+        "/config/nav2_params_simulation.yaml"
+    )
+    # 显式 params_file 仍然最高优先。
+    assert (
+        module._select_params_file(share_dir, "/tmp/custom.yaml", "true", "true", "true")
+        == "/tmp/custom.yaml"
+    )
+    # 实车路径不受影响。
+    assert module._select_params_file(share_dir, "", "true", "false", "false").endswith(
+        "/config/nav2_params_terrain.yaml"
+    )
+
+
+def test_obstacles_critic_footprint_mode_matches_costmap_footprint_config():
+    # 仿真实测暴露：consider_footprint: true 时 MPPI 的 ObstaclesCritic 要求 costmap
+    # 提供 polygon footprint，而本仓两个 costmap 都用 robot_radius。不匹配会让
+    # controller_server 在 activate 阶段抛异常，lifecycle_manager 随即 abort 整个
+    # bringup——现象是"节点都起来了但全都不 active"，很容易误判成 TF 或时间问题。
+    for profile in ALL_NAV2_PROFILES:
+        config = _load_profile(profile)
+        critic = config["controller_server"]["ros__parameters"]["FollowPath"]["ObstaclesCritic"]
+        uses_radius = []
+        for costmap_key in ("local_costmap", "global_costmap"):
+            params = config[costmap_key][costmap_key]["ros__parameters"]
+            uses_radius.append("robot_radius" in params and "footprint" not in params)
+
+        if all(uses_radius):
+            assert critic["consider_footprint"] is False, profile
+        else:
+            # 若哪天改成 polygon footprint，这里允许开启，但两个 costmap 必须都改。
+            assert all(not flag for flag in uses_radius), profile

@@ -1,0 +1,51 @@
+# Ignition <-> ROS 2 桥接。
+#
+# 话题名刻意与实车一致（/livox/lidar/pointcloud、/sensor/mid360/imu 的上游
+# /livox/imu），这样 sentry_localization / sisyphus_nav 的配置在仿真与实车之间
+# 不需要任何差异——差异只体现在 use_sim_time 和 profile 选择上。
+#
+# Point-LIO 在实车订阅 /livox/lidar 的 CustomMsg 以保留逐点时间戳，仿真出不了
+# CustomMsg，所以仿真 profile 让它订阅 PointCloud2。这是仿真与实车唯一的接口差异，
+# 已在 nav2_params_simulation.yaml 中注明。
+
+- ros_topic_name: "/clock"
+  gz_topic_name: "/clock"
+  ros_type_name: "rosgraph_msgs/msg/Clock"
+  gz_type_name: "ignition.msgs.Clock"
+  direction: GZ_TO_ROS
+
+# 桥出来的是 raw：Ignition 点云缺 per-point `time` 字段，且用 ±inf 表示无回波，
+# 由 sim_cloud_adapter 补齐后再以实车话题名 /livox/lidar/pointcloud 发出。
+- ros_topic_name: "/livox/lidar/pointcloud_raw"
+  gz_topic_name: "/world/default/model/sentry/link/mid360/sensor/mid360_lidar/scan/points"
+  ros_type_name: "sensor_msgs/msg/PointCloud2"
+  gz_type_name: "ignition.msgs.PointCloudPacked"
+  direction: GZ_TO_ROS
+
+- ros_topic_name: "/livox/imu"
+  gz_topic_name: "/world/default/model/sentry/link/mid360_imu/sensor/mid360_imu/imu"
+  ros_type_name: "sensor_msgs/msg/Imu"
+  gz_type_name: "ignition.msgs.IMU"
+  direction: GZ_TO_ROS
+
+# 仿真真值 odom。仅用于对照 Point-LIO 漂移，不进导航链——导航链必须走与实车相同的
+# Point-LIO -> pose_adapter 路径，否则等于绕过被验证对象。
+# MecanumDrive 的 <odom_topic> 是全局名（不带 /model/<name> 前缀），实测为 /odometry_gt。
+- ros_topic_name: "/sim/odometry_gt"
+  gz_topic_name: "/odometry_gt"
+  ros_type_name: "nav_msgs/msg/Odometry"
+  gz_type_name: "ignition.msgs.Odometry"
+  direction: GZ_TO_ROS
+
+- ros_topic_name: "/sim/joint_states"
+  gz_topic_name: "/world/default/model/sentry/joint_state"
+  ros_type_name: "sensor_msgs/msg/JointState"
+  gz_type_name: "ignition.msgs.Model"
+  direction: GZ_TO_ROS
+
+# 速度下发。cmd_vel_adapter 输出 big_yaw_link 系速度，仿真里直接喂给 mecanum 插件。
+- ros_topic_name: "/cmd_vel_sim"
+  gz_topic_name: "/model/sentry/cmd_vel_sim"
+  ros_type_name: "geometry_msgs/msg/Twist"
+  gz_type_name: "ignition.msgs.Twist"
+  direction: ROS_TO_GZ

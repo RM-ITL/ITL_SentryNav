@@ -1,0 +1,321 @@
+<?xml version="1.0"?>
+<!--
+  ITL_SentryNav 仿真机器人模型。
+
+  ⚠ 几何契约：本文件的 mid360 安装位姿必须与 sentry_description/urdf/sentry.urdf.xacro
+  同源。仿真存在的唯一目的是验证"实车上会发生什么"，若两边几何不同，仿真里验出的
+  costmap 高度门结论就迁移不到实车——而高度门错位恰恰是靠这些数值成立的。
+  由 test/test_sim_geometry_matches_urdf.py 强制两边一致。
+
+  对应关系（SDF 名 -> URDF 名）：
+    base_footprint  -> base_footprint     地面投影，SDF 模型根
+    chassis         -> chassis_link       底盘，半高 0.06，故 base_footprint 上 +0.06
+    big_yaw         -> big_yaw_link       大 yaw 轴心，离地 0.36
+    mid360          -> mid360_frame       雷达测量坐标系，前倾 58.0645°
+    mid360_imu      -> mid360_imu_frame   内置 IMU 原点，离地 0.49690
+
+  与上游 pb2025 的差异（有意为之）：
+    * 上游把 mid360 挂在 gimbal_yaw 上、离地 0.3806 m；本仓实车是 0.49690 m。
+      沿用上游数值会让仿真的 odom 原点高度与配置里的 +0.4969 落地平移不匹配。
+    * 上游用自定义插件 MecanumDrive2 / LightBarController / ProjectileShooter，
+      本仓只用 Ignition 自带 mecanum-drive-system，不引入外部插件依赖。
+    * 不建模云台 pitch、装甲板、发射机构、灯条：导航验证不需要，少一处几何就少一处
+      与 URDF 不同步的风险。
+-->
+<sdf version="1.7">
+  <model name="sentry">
+    <pose>0 0 0 0 0 0</pose>
+
+    <link name="base_footprint" />
+
+    <!-- 底盘：URDF chassis_link 尺寸 0.42 x 0.30 x 0.12，中心离地 0.06 -->
+    <link name="chassis">
+      <pose relative_to="base_footprint">0 0 0.06 0 0 0</pose>
+      <inertial>
+        <mass>15.0</mass>
+        <inertia>
+          <ixx>0.24</ixx>
+          <iyy>0.40</iyy>
+          <izz>0.49</izz>
+          <ixy>0</ixy>
+          <ixz>0</ixz>
+          <iyz>0</iyz>
+        </inertia>
+      </inertial>
+      <visual name="visual">
+        <geometry>
+          <box><size>0.42 0.30 0.12</size></box>
+        </geometry>
+        <material>
+          <ambient>0.35 0.35 0.35 1</ambient>
+          <diffuse>0.35 0.35 0.35 1</diffuse>
+        </material>
+      </visual>
+      <collision name="collision">
+        <geometry>
+          <box><size>0.42 0.30 0.12</size></box>
+        </geometry>
+      </collision>
+    </link>
+
+    <!-- 大 yaw 轴心：URDF big_yaw_joint 在 fake_yaw_base 上 +0.20，
+         fake_yaw_base 离地 0.16，故 big_yaw 离地 0.36 -->
+    <link name="big_yaw">
+      <pose relative_to="base_footprint">0 0 0.36 0 0 0</pose>
+      <inertial>
+        <mass>2.0</mass>
+        <inertia>
+          <ixx>0.007</ixx>
+          <iyy>0.007</iyy>
+          <izz>0.011</izz>
+          <ixy>0</ixy>
+          <ixz>0</ixz>
+          <iyz>0</iyz>
+        </inertia>
+      </inertial>
+      <visual name="visual">
+        <geometry>
+          <box><size>0.18 0.18 0.08</size></box>
+        </geometry>
+        <material>
+          <ambient>0.75 0.25 0.25 1</ambient>
+          <diffuse>0.75 0.25 0.25 1</diffuse>
+        </material>
+      </visual>
+      <collision name="collision">
+        <geometry>
+          <box><size>0.18 0.18 0.08</size></box>
+        </geometry>
+      </collision>
+    </link>
+
+    <joint name="chassis_to_big_yaw" type="revolute">
+      <parent>chassis</parent>
+      <child>big_yaw</child>
+      <axis>
+        <xyz>0 0 1</xyz>
+        <limit>
+          <lower>-1e16</lower>
+          <upper>1e16</upper>
+        </limit>
+      </axis>
+    </joint>
+
+    <!-- ⚠ 与 URDF big_yaw_link_to_mid360_frame 逐字对应：
+         xyz="0 0.18 0.18" rpy="-1.013416985 0 0" -->
+    <link name="mid360">
+      <pose relative_to="big_yaw">0 0.18 0.18 -1.013416985 0 0</pose>
+      <inertial>
+        <mass>0.265</mass>
+        <inertia>
+          <ixx>0.0002</ixx>
+          <iyy>0.0002</iyy>
+          <izz>0.0002</izz>
+          <ixy>0</ixy>
+          <ixz>0</ixz>
+          <iyz>0</iyz>
+        </inertia>
+      </inertial>
+      <visual name="visual">
+        <geometry>
+          <box><size>0.08 0.08 0.05</size></box>
+        </geometry>
+        <material>
+          <ambient>0.20 0.70 0.35 1</ambient>
+          <diffuse>0.20 0.70 0.35 1</diffuse>
+        </material>
+      </visual>
+
+      <!-- Mid360 实测 FOV：水平 360°，垂直 -7°~52°。
+           samples 取实机 10 Hz 下每帧约 20000 点的量级。 -->
+      <!-- 刻意不写 <topic>：显式指定会覆盖 Ignition 默认的
+           /world/<world>/model/<model>/link/<link>/sensor/<sensor>/... 路径，
+           而 config/ros_gz_bridge.yaml 正是按那个路径拼的。gpu_lidar 的
+           PointCloudPacked 输出在该路径下再加一级 /scan/points。 -->
+      <sensor name="mid360_lidar" type="gpu_lidar">
+        <update_rate>10.0</update_rate>
+        <always_on>1</always_on>
+        <visualize>false</visualize>
+        <!-- 默认 frame_id 是 Ignition 内部名 "sentry/mid360/mid360_lidar"，
+             TF 树里不存在，下游查变换会全部失败。ignition_frame_id 覆盖为 URDF
+             里的真实 frame，使仿真与实车的 frame 契约完全一致。 -->
+        <ignition_frame_id>mid360_frame</ignition_frame_id>
+        <lidar>
+          <scan>
+            <horizontal>
+              <samples>900</samples>
+              <resolution>1</resolution>
+              <min_angle>-3.14159265</min_angle>
+              <max_angle>3.14159265</max_angle>
+            </horizontal>
+            <vertical>
+              <samples>32</samples>
+              <resolution>1</resolution>
+              <min_angle>-0.12217305</min_angle>
+              <max_angle>0.90757121</max_angle>
+            </vertical>
+          </scan>
+          <range>
+            <min>0.10</min>
+            <max>40.0</max>
+            <resolution>0.01</resolution>
+          </range>
+          <noise>
+            <type>gaussian</type>
+            <mean>0.0</mean>
+            <stddev>0.01</stddev>
+          </noise>
+        </lidar>
+      </sensor>
+    </link>
+
+    <joint name="big_yaw_to_mid360" type="fixed">
+      <parent>big_yaw</parent>
+      <child>mid360</child>
+    </joint>
+
+    <!-- ⚠ 与 URDF mid360_frame_to_mid360_imu_frame 逐字对应：
+         xyz="0.011 0.02329 -0.04412"。IMU 装在这里，离地恰为 0.49690。 -->
+    <link name="mid360_imu">
+      <pose relative_to="mid360">0.011 0.02329 -0.04412 0 0 0</pose>
+      <inertial>
+        <mass>0.001</mass>
+        <inertia>
+          <ixx>1e-7</ixx>
+          <iyy>1e-7</iyy>
+          <izz>1e-7</izz>
+          <ixy>0</ixy>
+          <ixz>0</ixz>
+          <iyz>0</iyz>
+        </inertia>
+      </inertial>
+      <!-- 同上：不写 <topic>，保留世界作用域的默认路径。 -->
+      <sensor name="mid360_imu" type="imu">
+        <update_rate>200</update_rate>
+        <always_on>1</always_on>
+        <!-- 与实车一致：驱动侧标签为 livox_frame，由 sentry_sensor_pipeline 的
+             契约层规范化成 mid360_imu_frame。这里直接发实车驱动的原始标签，
+             让规范化层在仿真里也走同一条代码路径。 -->
+        <ignition_frame_id>livox_frame</ignition_frame_id>
+      </sensor>
+    </link>
+
+    <joint name="mid360_to_mid360_imu" type="fixed">
+      <parent>mid360</parent>
+      <child>mid360_imu</child>
+    </joint>
+
+    <!-- 四个麦轮。半径 0.06 = 底盘半高，故轮轴与底盘中心同高、轮子正好触地。
+         URDF 不建模轮子（实车 TF 树不需要），这里只为让 mecanum 插件能驱动。 -->
+    <link name="front_left_wheel">
+      <pose relative_to="chassis">0.16 0.16 0 -1.5707963 0 0</pose>
+      <inertial>
+        <mass>0.5</mass>
+        <inertia>
+          <ixx>0.0006</ixx><iyy>0.0006</iyy><izz>0.0009</izz>
+          <ixy>0</ixy><ixz>0</ixz><iyz>0</iyz>
+        </inertia>
+      </inertial>
+      <visual name="visual">
+        <geometry><cylinder><radius>0.06</radius><length>0.04</length></cylinder></geometry>
+      </visual>
+      <collision name="collision">
+        <geometry><cylinder><radius>0.06</radius><length>0.04</length></cylinder></geometry>
+      </collision>
+    </link>
+    <link name="front_right_wheel">
+      <pose relative_to="chassis">0.16 -0.16 0 -1.5707963 0 0</pose>
+      <inertial>
+        <mass>0.5</mass>
+        <inertia>
+          <ixx>0.0006</ixx><iyy>0.0006</iyy><izz>0.0009</izz>
+          <ixy>0</ixy><ixz>0</ixz><iyz>0</iyz>
+        </inertia>
+      </inertial>
+      <visual name="visual">
+        <geometry><cylinder><radius>0.06</radius><length>0.04</length></cylinder></geometry>
+      </visual>
+      <collision name="collision">
+        <geometry><cylinder><radius>0.06</radius><length>0.04</length></cylinder></geometry>
+      </collision>
+    </link>
+    <link name="rear_left_wheel">
+      <pose relative_to="chassis">-0.16 0.16 0 -1.5707963 0 0</pose>
+      <inertial>
+        <mass>0.5</mass>
+        <inertia>
+          <ixx>0.0006</ixx><iyy>0.0006</iyy><izz>0.0009</izz>
+          <ixy>0</ixy><ixz>0</ixz><iyz>0</iyz>
+        </inertia>
+      </inertial>
+      <visual name="visual">
+        <geometry><cylinder><radius>0.06</radius><length>0.04</length></cylinder></geometry>
+      </visual>
+      <collision name="collision">
+        <geometry><cylinder><radius>0.06</radius><length>0.04</length></cylinder></geometry>
+      </collision>
+    </link>
+    <link name="rear_right_wheel">
+      <pose relative_to="chassis">-0.16 -0.16 0 -1.5707963 0 0</pose>
+      <inertial>
+        <mass>0.5</mass>
+        <inertia>
+          <ixx>0.0006</ixx><iyy>0.0006</iyy><izz>0.0009</izz>
+          <ixy>0</ixy><ixz>0</ixz><iyz>0</iyz>
+        </inertia>
+      </inertial>
+      <visual name="visual">
+        <geometry><cylinder><radius>0.06</radius><length>0.04</length></cylinder></geometry>
+      </visual>
+      <collision name="collision">
+        <geometry><cylinder><radius>0.06</radius><length>0.04</length></cylinder></geometry>
+      </collision>
+    </link>
+
+    <joint name="front_left_wheel_joint" type="revolute">
+      <parent>chassis</parent><child>front_left_wheel</child>
+      <axis><xyz expressed_in="__model__">0 1 0</xyz>
+        <limit><lower>-1e16</lower><upper>1e16</upper></limit></axis>
+    </joint>
+    <joint name="front_right_wheel_joint" type="revolute">
+      <parent>chassis</parent><child>front_right_wheel</child>
+      <axis><xyz expressed_in="__model__">0 1 0</xyz>
+        <limit><lower>-1e16</lower><upper>1e16</upper></limit></axis>
+    </joint>
+    <joint name="rear_left_wheel_joint" type="revolute">
+      <parent>chassis</parent><child>rear_left_wheel</child>
+      <axis><xyz expressed_in="__model__">0 1 0</xyz>
+        <limit><lower>-1e16</lower><upper>1e16</upper></limit></axis>
+    </joint>
+    <joint name="rear_right_wheel_joint" type="revolute">
+      <parent>chassis</parent><child>rear_right_wheel</child>
+      <axis><xyz expressed_in="__model__">0 1 0</xyz>
+        <limit><lower>-1e16</lower><upper>1e16</upper></limit></axis>
+    </joint>
+
+    <!-- 全向底盘。Ignition 自带插件，不依赖上游 rmoss_gz_plugins。
+         odom_topic 只做参考真值（sim ground truth），导航链的 odom 仍由
+         Point-LIO 经 pose_adapter 产出，与实车路径一致。 -->
+    <plugin filename="ignition-gazebo-mecanum-drive-system"
+            name="ignition::gazebo::systems::MecanumDrive">
+      <front_left_joint>front_left_wheel_joint</front_left_joint>
+      <front_right_joint>front_right_wheel_joint</front_right_joint>
+      <back_left_joint>rear_left_wheel_joint</back_left_joint>
+      <back_right_joint>rear_right_wheel_joint</back_right_joint>
+      <wheel_separation>0.32</wheel_separation>
+      <wheelbase>0.32</wheelbase>
+      <wheel_radius>0.06</wheel_radius>
+      <!-- 实测：<topic> 会被解析为 /model/<name>/<topic>，而 <odom_topic> 是全局名。
+           两者前缀规则不同，config/ros_gz_bridge.yaml 已按实测值对应。 -->
+      <topic>cmd_vel_sim</topic>
+      <odom_topic>odometry_gt</odom_topic>
+      <frame_id>odom_gt</frame_id>
+      <child_frame_id>base_footprint_gt</child_frame_id>
+      <odom_publish_frequency>50</odom_publish_frequency>
+    </plugin>
+
+    <plugin filename="ignition-gazebo-joint-state-publisher-system"
+            name="ignition::gazebo::systems::JointStatePublisher">
+    </plugin>
+  </model>
+</sdf>
