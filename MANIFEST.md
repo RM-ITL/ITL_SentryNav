@@ -13,6 +13,8 @@
 - `src/sentry_bringup/` — launch 编排入口（同上）
 - `src/sisyphus_nav/` — Nav2 配置（MPPI + SmacPlanner2D + 完整 Recovery BT）+ `odom_bridge`（新建于 sisyphus_nav_ws，S1 阶段迁入本仓）
 - `src/small_gicp_relocalization/` — GICP 重定位（S2.B fork 自 ITL_SentryUpstream @ e327af97，加 `tf_publish_with_odom_stamp` 参数修复 P0 时间戳）
+- `src/pb_nav2_plugins/` — Nav2 扩展插件（S2.F.1 fork 自 ITL_SentryUpstream @ e327af97，加 `pb_nav2_costmap_layers` 唯一库名修复，避免与 Nav2 自身 `liblayers.so` 冲突）
+- `src/point_lio/` — Point-LIO 里程计（2026-07-26 fork 自 ITL_SentryUpstream @ e327af97，修 `laserMapping.cpp` 两处 `reserve()` 后下标写入的越界 UB）
 
 ### 已淘汰
 
@@ -28,9 +30,11 @@
 | Target | Source | 记录 commit hash | 默认构建 |
 |---|---|---|---|
 | `src/livox_ros_driver2` | `ITL_SentryUpstream/src/pb2025_sentry_nav/livox_ros_driver2` | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 |
-| `src/point_lio` | `ITL_SentryUpstream/src/pb2025_sentry_nav/point_lio` | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 |
-| `src/pb_nav2_plugins` | `ITL_SentryUpstream/src/pb2025_sentry_nav/pb_nav2_plugins` | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 |
 | `src/pb2025_robot_description` | `ITL_SentryUpstream/src/pb2025_robot_description` | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 |
+| `src/loam_interface` | `ITL_SentryUpstream/src/pb2025_sentry_nav/loam_interface` | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 |
+| `src/terrain_analysis` | `ITL_SentryUpstream/src/pb2025_sentry_nav/terrain_analysis` | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 |
+| `src/terrain_analysis_ext` | `ITL_SentryUpstream/src/pb2025_sentry_nav/terrain_analysis_ext` | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 |
+| `src/pointcloud_to_laserscan` | `ITL_SentryUpstream/src/pb2025_sentry_nav/pointcloud_to_laserscan` | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 |
 
 修改规则：只读参考。需要改动时先迁入新源码（从 symlink 升级为真源码），并在本文记录搬迁原因 + 新 commit hash。
 
@@ -68,10 +72,14 @@
 | `src/Messages` | `sentry_nav_ws/src/Messages` symlink | 过渡符号链接 | `eda7d88cfc1f0b395a4b5031d3df5f9cb839330c` | 默认 | 不在本仓修改；字段变更前先通知导航组并更新本表 |
 | `src/sentry_decision` | `sentry_nav_ws/src/sentry_decision` symlink | 过渡符号链接 | `e327af97a57bb00560e990938e9b73c09d0630d9` | 默认可见 launch 默认关闭 | S5 前不修复；S6 由 sentry_bt 重写后归档 |
 | `src/livox_ros_driver2` | `sentry_nav_ws/src/livox_ros_driver2` symlink | 上游通用符号链接 | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 | 旧上游只读参考 |
-| `src/point_lio` | `sentry_nav_ws/src/point_lio` symlink | 上游通用符号链接 | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 | 旧上游只读参考；定位策略改动应先进入 `sentry_localization` 契约 |
+| `src/point_lio` | `sentry_nav_ws/src/point_lio` symlink → 2026-07-26 fork | 真源码（已升级） | `e327af97a57bb00560e990938e9b73c09d0630d9`（fork 起点） | 按依赖 | 2026-07-26 fork 修 `reserve()` 越界 UB；定位策略改动仍应先进入 `sentry_localization` 契约；上游有更新时手动 cherry-pick |
 | `src/small_gicp_relocalization` | `sentry_nav_ws/src/small_gicp_relocalization` symlink → S2.B fork | 真源码（已升级） | `e327af97a57bb00560e990938e9b73c09d0630d9`（fork 起点） | 默认 | S2.B fork 加 `tf_publish_with_odom_stamp` 参数修复 P0；上游有更新时手动 cherry-pick |
-| `src/pb_nav2_plugins` | `sentry_nav_ws/src/pb_nav2_plugins` symlink | 上游通用符号链接 | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 | 旧上游只读参考；Nav2 行为变更需同步 `sisyphus_nav` 配置 |
+| `src/pb_nav2_plugins` | `sentry_nav_ws/src/pb_nav2_plugins` symlink → S2.F.1 fork | 真源码（已升级） | `e327af97a57bb00560e990938e9b73c09d0630d9`（fork 起点） | 按依赖 | S2.F.1 fork 加 `pb_nav2_costmap_layers` 唯一库名修复；上游有更新时手动 cherry-pick |
 | `src/pb2025_robot_description` | `sentry_nav_ws/src/pb2025_robot_description` symlink | 上游通用符号链接 | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 | 旧上游只读参考；新 frame 契约以 `sentry_description` 为准 |
+| `src/loam_interface` | `ITL_SentryUpstream/src/pb2025_sentry_nav/loam_interface` symlink | 上游通用符号链接 | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 | 旧上游只读参考；参数通过 `sisyphus_nav/config/nav2_params_terrain.yaml` 配置 |
+| `src/terrain_analysis` | `ITL_SentryUpstream/src/pb2025_sentry_nav/terrain_analysis` symlink | 上游通用符号链接 | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 | 旧上游只读参考；调参优先走 terrain profile |
+| `src/terrain_analysis_ext` | `ITL_SentryUpstream/src/pb2025_sentry_nav/terrain_analysis_ext` symlink | 上游通用符号链接 | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 | 旧上游只读参考；调参优先走 terrain profile |
+| `src/pointcloud_to_laserscan` | `ITL_SentryUpstream/src/pb2025_sentry_nav/pointcloud_to_laserscan` symlink | 上游通用符号链接 | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 | 旧上游只读参考；仅用于二维栅格建图输入转换 |
 
 ## opt-in 包默认排除原因
 
@@ -93,3 +101,6 @@
   - **competition.launch.py 漏启动 livox driver**：S2.D 注释提及但代码未启动。补 `IncludeLaunchDescription` 启动 livox_ros_driver2，sensor_pipeline 前置。
   - **现场雷达 IP 是 192.168.1.3 不是出厂 .146**：pb2025 上游有 `MID360_config_local.json` 但仅作参考。新增本仓自有 livox config `src/sentry_sensor_pipeline/config/mid360_livox.json`（lidar IP=.3，host IP=.50 适配本 NUC enp114s0 网卡）+ `launch/livox_driver.launch.py`（frame_id=mid360_frame 对齐 sentry_description URDF）。本仓 livox driver 启动**不依赖**上游 _local.json
   - `sentry_sensor_pipeline/CMakeLists.txt` 追加 `install(DIRECTORY config ...)`；`package.xml` 追加 `<exec_depend>livox_ros_driver2</exec_depend>`
+- 2026-07-07：S2.F.1 把 `pb_nav2_plugins` 从上游通用 symlink 升级为本仓真源码（fork 自 `e327af97`），原因：NUC mock 暴露上游 costmap 插件库名 `layers` 安装为 `liblayers.so`，会与 Nav2 自身库冲突并触发 `dlopen undefined symbol`；本仓 fork 改为唯一库名 `pb_nav2_costmap_layers`
+- 2026-07-17：第一版纯 Point-LIO + 手摆导航采用预建二维栅格图，新增上游 `pointcloud_to_laserscan` symlink，供 terrain 点云转换为 slam_toolbox 的 LaserScan 输入。
+- 2026-07-26：把 `point_lio` 从上游通用 symlink 升级为本仓真源码（fork 自 `e327af97`），原因：审查发现 `src/laserMapping.cpp` 对全局 `crossmat_list`/`pbody_list` 只 `reserve()` 就用 `operator[]` 写入，是标准越界 UB（Release 下可致偶发崩溃或静默内存破坏），symlink 只读不可改。fork 中改为 `resize()`，并剔除上游遗留的 43 MB `PCD/*.pcd` 运行产物（保留空目录，代码用它作运行时写出路径）。
