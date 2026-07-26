@@ -206,18 +206,25 @@ loam_interface:
     state_estimation_topic: aft_mapped_to_init
     registered_scan_topic: cloud_registered
     odom_frame: odom
-    # loam_interface 会把 TF(base_frame <- lidar_frame) 左乘到 Point-LIO 的世界点云
-    # 与 odom 上，用途是在“LIO 世界系 != 真 odom”的上游布局里做一次搬迁。
-    # 本仓 odom 就是 Point-LIO 的 camera_init（pose_adapter 直接把 /aft_mapped_to_init
-    # 当 odom->lio_body 使用，见 sentry_localization/src/pose_adapter_node.cpp），
-    # 因此正确前缀必须是单位变换：base_frame 与 lidar_frame 都取 odom。
-    # 若照抄上游的 base_frame: fake_yaw_base，会额外左乘 URDF 的
-    # fake_yaw_base<-mid360_frame（平移 [0, 0.18, 0.38] + roll -58.065°），
-    # 把整幅障碍点云倾斜 58°，墙面被挤出 costmap 高度窗口而地面被判成障碍。
-    # 两者同取 lio body frame：TF 查询同名 frame 返回单位变换，且 lidar_frame 同时是
-    # /lidar_odometry 的 child_frame_id，取 mid360_imu_frame 才与 Point-LIO body 语义一致。
-    base_frame: mid360_imu_frame
-    lidar_frame: mid360_imu_frame
+    # loam_interface 把 TF(base_frame <- lidar_frame) 左乘到 Point-LIO 的世界点云与
+    # odom 上。这里必须是"纯竖直平移 +0.49690"，原因是下游 costmap 按**绝对 z**
+    # 过滤障碍（pb_nav2_plugins/src/layers/intensity_voxel_layer.cpp:147 直接比较
+    # 点的 z 与 min/max_obstacle_height），而 terrain_analysis 输出的点也保留绝对 z
+    # （terrain_analysis/src/terrainAnalysis.cpp:566，只把 intensity 换成离地高度）。
+    #
+    # Point-LIO 做重力对齐（IMU_Processing.cpp:Set_init），camera_init 的 z 轴已竖直，
+    # 但原点在 IMU 处 —— 离地 0.49690 m。若前缀取单位变换，odom 原点就停在 IMU 高度，
+    # 地面点的 z 落在 -0.49690 附近，全部被 min_obstacle_height=0.0 提前丢弃，local
+    # 障碍层只剩离地 0.497~0.500 m 这 3 mm 切片，近乎恒空，MPPI 实际看不到障碍。
+    #
+    # 上游 pb2025 用 base_frame: base_footprint 达到同一目的，但它的 gravity 配成
+    # [0, 0.5305, -0.8384]（含安装倾角），靠这次左乘同时掰正倾角并落地。本仓 gravity
+    # 是竖直的 [0, 0, -9.81]，姿态无需修正，只差落地平移，所以取一对同姿态 frame：
+    #   mid360_imu_ground_frame ← mid360_imu_level_frame = 纯平移 [0, 0, 0.49690]
+    # 不能用 mid360_imu_frame 当 lidar_frame：它带 roll -58.0645°，会把整幅点云倾斜
+    # 58°（即 D1 修掉的问题）；也不能两者同取一个 frame，那退回单位变换。
+    base_frame: mid360_imu_ground_frame
+    lidar_frame: mid360_imu_level_frame
 
 terrain_analysis:
   ros__parameters:
@@ -297,6 +304,11 @@ local_costmap:
         mark_threshold: 0
         origin_z: 0.0
         unknown_threshold: 5
+        # 高度窗以 odom 绝对 z 计量，而 loam_interface 已把 odom 原点落到地面
+        # （base_frame: mid360_imu_ground_frame，见本文件 loam_interface 段），
+        # 所以这里的 0.0~2.0 就是真实的"离地 0~2 m"。若哪天把那个前缀改回单位变换，
+        # 本窗口会整体上移 0.497 m，local 层将只剩 3 mm 有效切片而近乎恒空。
+        #
         # nav2_voxel_grid 用 uint32 位图存一列，硬上限 16 层（voxel_grid.hpp:53/72），
         # 且 IntensityVoxelLayer 把 unknown_threshold 算成 cfg + (16 - z_voxels)，
         # 所以 z_voxels 不能超过 16。要覆盖 max_obstacle_height=2.0 m 只能放大
@@ -358,6 +370,11 @@ global_costmap:
         mark_threshold: 0
         origin_z: 0.0
         unknown_threshold: 5
+        # 高度窗以 odom 绝对 z 计量，而 loam_interface 已把 odom 原点落到地面
+        # （base_frame: mid360_imu_ground_frame，见本文件 loam_interface 段），
+        # 所以这里的 0.0~2.0 就是真实的"离地 0~2 m"。若哪天把那个前缀改回单位变换，
+        # 本窗口会整体上移 0.497 m，local 层将只剩 3 mm 有效切片而近乎恒空。
+        #
         # nav2_voxel_grid 用 uint32 位图存一列，硬上限 16 层（voxel_grid.hpp:53/72），
         # 且 IntensityVoxelLayer 把 unknown_threshold 算成 cfg + (16 - z_voxels)，
         # 所以 z_voxels 不能超过 16。要覆盖 max_obstacle_height=2.0 m 只能放大

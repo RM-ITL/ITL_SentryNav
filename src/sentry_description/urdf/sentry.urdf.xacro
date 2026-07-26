@@ -20,6 +20,23 @@
 
   <link name="fake_yaw_base" />
 
+  <!-- 地面投影 frame：与 fake_yaw_base 同姿态、原点落在地面。
+       用途是给 loam_interface 提供一个"纯竖直平移"的坐标前缀，把 odom 原点从
+       IMU 处降到地面（详见 mid360_imu_ground_frame 注释）。底盘几何：
+       fake_yaw_base -> chassis_link 为 -0.10，chassis_link 半高 0.06，故地面在 -0.16。 -->
+  <link name="base_footprint" />
+
+  <!-- odom 落地专用的一对 frame，只为给 loam_interface 提供纯竖直平移前缀而存在，
+       不代表任何机械结构，故不给 visual/collision。
+       两者姿态都与 fake_yaw_base 相同（水平、不含雷达 58° 安装倾角）：
+         mid360_imu_level_frame  = IMU 的位置 + 水平姿态
+         mid360_imu_ground_frame = 同一水平位置竖直投影到地面
+       于是 TF(ground <- level) 是纯平移 [0, 0, 0.49690]。
+       注意不能直接用 mid360_imu_frame 当 lidar_frame：它带 roll -58.0645°，
+       会把整幅点云倾斜，正是 D1 修掉的那个问题。 -->
+  <link name="mid360_imu_level_frame" />
+  <link name="mid360_imu_ground_frame" />
+
   <xacro:box_link name="big_yaw_link" length="0.18" width="0.18" height="0.08" r="0.75" g="0.25" b="0.25" />
   <xacro:box_link name="small_yaw_link" length="0.12" width="0.12" height="0.06" r="0.25" g="0.55" b="0.80" />
   <xacro:box_link name="mid360_frame" length="0.08" width="0.08" height="0.05" r="0.20" g="0.70" b="0.35" />
@@ -58,6 +75,28 @@
     <parent link="fake_yaw_base" />
     <child link="chassis_link" />
     <origin xyz="0 0 -0.10" rpy="0 0 0" />
+  </joint>
+
+  <joint name="fake_yaw_base_to_base_footprint" type="fixed">
+    <parent link="fake_yaw_base" />
+    <child link="base_footprint" />
+    <origin xyz="0 0 -0.16" rpy="0 0 0" />
+  </joint>
+
+  <!-- mid360_imu_frame 在 fake_yaw_base 下的位置是 [0.011, 0.15488, 0.33690]，由
+       big_yaw_joint 0.20 + mid360 安装 [0, 0.18, 0.18] roll -58.0645° + IMU 外参
+       [0.011, 0.02329, -0.04412] 累乘得出。地面在 -0.16，故 IMU 离地
+       0.33690 + 0.16 = 0.49690。下面两个 joint 只改位置不改姿态。 -->
+  <joint name="fake_yaw_base_to_mid360_imu_level_frame" type="fixed">
+    <parent link="fake_yaw_base" />
+    <child link="mid360_imu_level_frame" />
+    <origin xyz="0.011 0.15488 0.33690" rpy="0 0 0" />
+  </joint>
+
+  <joint name="fake_yaw_base_to_mid360_imu_ground_frame" type="fixed">
+    <parent link="fake_yaw_base" />
+    <child link="mid360_imu_ground_frame" />
+    <origin xyz="0.011 0.15488 -0.16" rpy="0 0 0" />
   </joint>
 
   <joint name="chassis_link_to_base_link" type="fixed">

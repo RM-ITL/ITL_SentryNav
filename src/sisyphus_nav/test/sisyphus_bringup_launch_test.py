@@ -583,10 +583,11 @@ def test_terrain_profile_declares_loam_and_terrain_node_params():
     assert "terrain_analysis_ext:" in text
     assert "state_estimation_topic: aft_mapped_to_init" in text
     assert "registered_scan_topic: cloud_registered" in text
-    # base_frame / lidar_frame 的具体取值不在这里锁定：本仓 odom 语义要求该前缀是
-    # 单位变换，由 test_loam_interface_prefix_is_identity_in_this_repo_odom_semantics
-    # 负责。旧断言曾把上游的 fake_yaw_base/mid360_frame 锁成期望值，反而把 58° 倾斜
-    # 的错误配置固化成了回归基线。
+    # base_frame / lidar_frame 的具体取值由
+    # test_loam_interface_prefix_lands_odom_origin_on_the_ground 负责锁定。
+    # 历史上这里曾把上游的 fake_yaw_base/mid360_frame 锁成期望值，把 58° 倾斜的错误
+    # 配置固化成回归基线；后来又锁过"两者同名=单位变换"，同样是错的（odom 原点会停在
+    # IMU 高度导致高度门错位）。所以本测试只查键存在，不查取值。
     assert "base_frame:" in text
     assert "lidar_frame:" in text
 
@@ -627,16 +628,22 @@ def _load_profile(name):
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
-def test_loam_interface_prefix_is_identity_in_this_repo_odom_semantics():
-    # 本仓 odom 就是 Point-LIO 的 camera_init（pose_adapter 直接把 /aft_mapped_to_init
-    # 当 odom->lio_body 使用），因此 loam_interface 左乘的 TF(base_frame <- lidar_frame)
-    # 必须是单位变换。照抄上游的 fake_yaw_base/mid360_frame 会额外引入 URDF 的
-    # roll -58.065° + 平移 [0, 0.18, 0.38]，把整幅障碍点云倾斜，墙面被挤出 costmap
-    # 高度窗口而地面被判成障碍。两个 frame 同名 => TF 查询返回单位变换。
+def test_loam_interface_prefix_lands_odom_origin_on_the_ground():
+    # loam_interface 左乘 TF(base_frame <- lidar_frame) 到 Point-LIO 的世界点云与 odom。
+    # 该前缀必须是"纯竖直平移 +0.4969"，不是单位变换：
+    #   * Point-LIO 做重力对齐，camera_init 的 z 轴已竖直，但原点在 IMU 处（离地 0.4969）。
+    #   * 下游 costmap 按**绝对 z** 过滤障碍（intensity_voxel_layer.cpp:147），
+    #     terrain_analysis 输出的点也保留绝对 z（terrainAnalysis.cpp:566）。
+    #   * 若前缀是单位变换，地面点 z ≈ -0.4969 会被 min_obstacle_height=0.0 全部丢弃，
+    #     local 障碍层只剩离地 0.497~0.500 m 的 3 mm 切片，近乎恒空。
+    # 这里锁定 frame 取值，几何本身由 sentry_description 的 URDF 测试验证。
     for profile in TERRAIN_PROFILES:
         loam = _load_profile(profile)["loam_interface"]["ros__parameters"]
-        assert loam["base_frame"] == loam["lidar_frame"], profile
-        assert loam["base_frame"] != "fake_yaw_base", profile
+        # 不能相同：相同即退回单位变换，odom 原点停在 IMU 高度。
+        assert loam["base_frame"] != loam["lidar_frame"], profile
+        assert loam["base_frame"] == "mid360_imu_ground_frame", profile
+        # 不能用 mid360_imu_frame：它带 roll -58.0645°，会把整幅点云倾斜（D1 的老问题）。
+        assert loam["lidar_frame"] == "mid360_imu_level_frame", profile
         assert loam["odom_frame"] == "odom", profile
 
 

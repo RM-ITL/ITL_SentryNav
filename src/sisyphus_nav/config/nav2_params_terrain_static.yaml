@@ -206,11 +206,12 @@ loam_interface:
     state_estimation_topic: aft_mapped_to_init
     registered_scan_topic: cloud_registered
     odom_frame: odom
-    # 见 nav2_params_terrain.yaml 同段注释：本仓 odom 就是 Point-LIO 的 camera_init，
-    # loam_interface 的坐标前缀必须是单位变换，因此 base_frame/lidar_frame 同取
-    # lio body frame，不能照抄上游的 fake_yaw_base/mid360_frame（会倾斜 58°）。
-    base_frame: mid360_imu_frame
-    lidar_frame: mid360_imu_frame
+    # 见 nav2_params_terrain.yaml 同段完整注释：costmap 按绝对 z 过滤障碍，而
+    # Point-LIO 的 camera_init 原点在 IMU 处（离地 0.49690 m），故 loam_interface 的
+    # 坐标前缀必须是纯竖直平移 +0.49690，把 odom 原点落到地面。
+    # 这对 frame 同姿态、只差高度，不带雷达 58° 安装倾角。
+    base_frame: mid360_imu_ground_frame
+    lidar_frame: mid360_imu_level_frame
 
 terrain_analysis:
   ros__parameters:
@@ -290,6 +291,11 @@ local_costmap:
         mark_threshold: 0
         origin_z: 0.0
         unknown_threshold: 5
+        # 高度窗以 odom 绝对 z 计量，而 loam_interface 已把 odom 原点落到地面
+        # （base_frame: mid360_imu_ground_frame，见本文件 loam_interface 段），
+        # 所以这里的 0.0~2.0 就是真实的"离地 0~2 m"。若哪天把那个前缀改回单位变换，
+        # 本窗口会整体上移 0.497 m，local 层将只剩 3 mm 有效切片而近乎恒空。
+        #
         # nav2_voxel_grid 用 uint32 位图存一列，硬上限 16 层（voxel_grid.hpp:53/72），
         # 且 IntensityVoxelLayer 把 unknown_threshold 算成 cfg + (16 - z_voxels)，
         # 所以 z_voxels 不能超过 16。要覆盖 max_obstacle_height=2.0 m 只能放大
@@ -350,6 +356,11 @@ global_costmap:
         mark_threshold: 0
         origin_z: 0.0
         unknown_threshold: 5
+        # 高度窗以 odom 绝对 z 计量，而 loam_interface 已把 odom 原点落到地面
+        # （base_frame: mid360_imu_ground_frame，见本文件 loam_interface 段），
+        # 所以这里的 0.0~2.0 就是真实的"离地 0~2 m"。若哪天把那个前缀改回单位变换，
+        # 本窗口会整体上移 0.497 m，local 层将只剩 3 mm 有效切片而近乎恒空。
+        #
         # nav2_voxel_grid 用 uint32 位图存一列，硬上限 16 层（voxel_grid.hpp:53/72），
         # 且 IntensityVoxelLayer 把 unknown_threshold 算成 cfg + (16 - z_voxels)，
         # 所以 z_voxels 不能超过 16。要覆盖 max_obstacle_height=2.0 m 只能放大
