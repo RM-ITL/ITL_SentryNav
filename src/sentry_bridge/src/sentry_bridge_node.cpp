@@ -48,11 +48,22 @@ public:
       std::bind(&SentryBridgeNode::publish_mock_gimbal, this));
 
     if (use_serial_ && !mock_serial_) {
-      RCLCPP_WARN(
+      // 提到 ERROR 并周期重复：这条日志决定"车到底会不会动"。原先只在启动时打一条
+      // WARN，会被 Nav2/Point-LIO 的启动日志淹没，现场容易误以为真串口已经在工作，
+      // 而实际上 cmd_vel 被丢弃、没有任何字节下发。BridgeStatus 里已同步
+      // online=false / degraded=true，但目前没有任何节点消费该状态（无 safety gate），
+      // 因此日志是唯一的现场提示手段。
+      RCLCPP_ERROR(
         get_logger(),
-        "Real serial mode requested for %s, but protocol I/O not enabled in S2 phase. "
-        "Will land in S2.F hardware verification.",
+        "Real serial mode requested for %s, but this bridge has NO serial I/O implemented. "
+        "cmd_vel is received and discarded; nothing is sent to the chassis. "
+        "Real serial lands in S2.F.",
         device_name_.c_str());
+      serial_unimplemented_timer_ = create_wall_timer(std::chrono::seconds(5), [this]() {
+        RCLCPP_ERROR(
+          get_logger(),
+          "sentry_bridge still has no serial I/O: no velocity is reaching the chassis.");
+      });
     } else {
       RCLCPP_INFO(get_logger(), "Mock serial bridge active; no serial port will be opened");
     }
@@ -128,6 +139,7 @@ private:
   rclcpp::Publisher<autoaim_msgs::msg::SentryCmd>::SharedPtr sentry_cmd_pub_;
   rclcpp::TimerBase::SharedPtr status_timer_;
   rclcpp::TimerBase::SharedPtr gimbal_timer_;
+  rclcpp::TimerBase::SharedPtr serial_unimplemented_timer_;
 };
 
 }  // namespace sentry_bridge
