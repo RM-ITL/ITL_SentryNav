@@ -70,6 +70,23 @@ private:
   // 与 Point-LIO odom 时间基准对齐，修复 P0 时间戳红线（继承自 pb2025 审计 2026-03-28）。
   // 当 false，沿用上游 this->now() 行为。
   bool tf_publish_with_odom_stamp_;
+
+  // ITL_SentryNav fork: 重定位 fail-closed 门控。上游无任何质量判据，缺 PCD /
+  // GICP 不收敛 / 结果过期时仍会广播恒等 map->odom（fail-open 安全缺口）。
+  /// 初始重定位 TF 的最大等待次数（秒）；超时视为初始化失败而不是无限死等。
+  static constexpr int kInitialTfMaxAttempts = 30;
+  /// 先验地图是否成功加载且非空；false 时禁止发布 map->odom。
+  bool global_map_valid_{false};
+  /// 是否已有一次通过跳变门控的成功配准；false 时禁止发布 map->odom。
+  bool registration_valid_{false};
+  /// 最近一次有效配准（或操作员 initialpose）的时刻，用于新鲜度门控。
+  rclcpp::Time last_registration_time_;
+  /// 单次配准允许的最大平移/旋转修正量，超过视为错误吸引子并丢弃。
+  double max_correction_translation_{1.0};
+  double max_correction_rotation_{0.5};
+  /// 配准结果最大有效期（秒），超过则停止发布。
+  double registration_timeout_{3.0};
+
   Eigen::Isometry3d result_t_;
   Eigen::Isometry3d previous_result_t_;
 

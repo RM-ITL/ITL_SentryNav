@@ -14,6 +14,8 @@
 
 #include "small_gicp_relocalization/small_gicp_relocalization.hpp"
 
+#include <cmath>
+
 #include "pcl/common/transforms.h"
 #include "pcl_conversions/pcl_conversions.h"
 #include "small_gicp/pcl/pcl_registration.hpp"
@@ -25,6 +27,7 @@ namespace small_gicp_relocalization
 
 SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptions & options)
 : Node("small_gicp_relocalization", options),
+  last_registration_time_(0, 0, this->get_clock()->get_clock_type()),
   result_t_(Eigen::Isometry3d::Identity()),
   previous_result_t_(Eigen::Isometry3d::Identity())
 {
@@ -43,6 +46,10 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
   this->declare_parameter("input_cloud_topic", "registered_scan");
   // ITL_SentryNav S2.B fork: 默认 true 修复 P0 时间戳红线（继承自 pb2025 审计 2026-03-28）
   this->declare_parameter("tf_publish_with_odom_stamp", true);
+  // ITL_SentryNav fork: 重定位质量门控参数（fail-closed）。
+  this->declare_parameter("max_correction_translation", 1.0);
+  this->declare_parameter("max_correction_rotation", 0.5);
+  this->declare_parameter("registration_timeout", 3.0);
 
   this->get_parameter("num_threads", num_threads_);
   this->get_parameter("num_neighbors", num_neighbors_);
@@ -58,6 +65,9 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
   this->get_parameter("init_pose", init_pose_);
   this->get_parameter("input_cloud_topic", input_cloud_topic_);
   this->get_parameter("tf_publish_with_odom_stamp", tf_publish_with_odom_stamp_);
+  this->get_parameter("max_correction_translation", max_correction_translation_);
+  this->get_parameter("max_correction_rotation", max_correction_rotation_);
+  this->get_parameter("registration_timeout", registration_timeout_);
 
   // [x, y, z, roll, pitch, yaw] - init_pose parameters
   if (!init_pose_.empty() && init_pose_.size() >= 6) {
@@ -111,15 +121,30 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
 
 void SmallGicpRelocalizationNode::loadGlobalMap(const std::string & file_name)
 {
+  // ITL_SentryNav fork: 缺图/空图必须 fail-closed。上游在这里只打 ERROR 然后 return，
+  // 随后 publishTransform 仍会以 result_t_ 的初值（单位阵）广播 map->odom，
+  // 等于在没有先验地图的情况下宣称"重定位成功"，是 fail-open 安全缺口。
   if (pcl::io::loadPCDFile<pcl::PointXYZ>(file_name, *global_map_) == -1) {
     RCLCPP_ERROR(this->get_logger(), "Couldn't read PCD file: %s", file_name.c_str());
+    global_map_valid_ = false;
     return;
   }
+  if (global_map_->points.empty()) {
+    RCLCPP_ERROR(this->get_logger(), "Prior PCD map is empty: %s", file_name.c_str());
+    global_map_valid_ = false;
+    return;
+  }
+  global_map_valid_ = true;
   RCLCPP_INFO(this->get_logger(), "Loaded global map with %zu points", global_map_->points.size());
 
   // NOTE: Transform global pcd_map (based on `lidar_odom` frame) to the `odom` frame
+  //
+  // ITL_SentryNav fork: 上游是 `while (true)` 无限死等 TF，构造函数永远不返回，
+  // 节点既不 spin 也无法被 SIGINT 干净打断。这里限次重试，超时视为初始化失败，
+  // 由 global_map_valid_ 关闭 TF 发布（fail-closed）而不是带着未对齐的地图继续跑。
   Eigen::Affine3d odom_to_lidar_odom;
-  while (true) {
+  bool extrinsic_ready = false;
+  for (int attempt = 0; attempt < kInitialTfMaxAttempts && rclcpp::ok(); ++attempt) {
     try {
       auto tf_stamped = tf_buffer_->lookupTransform(
         base_frame_, lidar_frame_, this->now(), rclcpp::Duration::from_seconds(1.0));
@@ -128,15 +153,27 @@ void SmallGicpRelocalizationNode::loadGlobalMap(const std::string & file_name)
         this->get_logger(), "odom_to_lidar_odom: translation = "
                               << odom_to_lidar_odom.translation().transpose() << ", rpy = "
                               << odom_to_lidar_odom.rotation().eulerAngles(0, 1, 2).transpose());
+      extrinsic_ready = true;
       break;
     } catch (tf2::TransformException & ex) {
       RCLCPP_WARN_THROTTLE(
         this->get_logger(), *this->get_clock(), 1000,
-        "Initial TF %s <- %s unavailable yet: %s. Retrying...",
-        base_frame_.c_str(), lidar_frame_.c_str(), ex.what());
+        "Initial TF %s <- %s unavailable yet: %s. Retrying (%d/%d)...",
+        base_frame_.c_str(), lidar_frame_.c_str(), ex.what(), attempt + 1,
+        kInitialTfMaxAttempts);
       rclcpp::sleep_for(std::chrono::seconds(1));
     }
   }
+
+  if (!extrinsic_ready) {
+    RCLCPP_ERROR(
+      this->get_logger(),
+      "Initial TF %s <- %s never became available after %d attempts; relocalization disabled.",
+      base_frame_.c_str(), lidar_frame_.c_str(), kInitialTfMaxAttempts);
+    global_map_valid_ = false;
+    return;
+  }
+
   pcl::transformPointCloud(*global_map_, *global_map_, odom_to_lidar_odom);
 }
 
@@ -178,9 +215,29 @@ void SmallGicpRelocalizationNode::performRegistration()
   auto result = register_->align(*target_, *source_, *target_tree_, previous_result_t_);
 
   if (result.converged) {
-    result_t_ = previous_result_t_ = result.T_target_source;
+    // ITL_SentryNav fork: 加位姿跳变门控。GICP 收敛不代表配准正确——错误局部极小值
+    // 也会 converged。一次 500ms 周期内 map->odom 不应该跳超过 max_correction_*，
+    // 超过则认为是错误吸引子，丢弃本次结果并保留上一帧（fail-closed）。
+    const Eigen::Isometry3d delta = previous_result_t_.inverse() * result.T_target_source;
+    const double delta_trans = delta.translation().norm();
+    const double delta_rot = Eigen::AngleAxisd(delta.rotation()).angle();
+
+    if (delta_trans > max_correction_translation_ || std::abs(delta_rot) > max_correction_rotation_)
+    {
+      RCLCPP_WARN(
+        this->get_logger(),
+        "GICP converged but correction jumped (trans=%.3f m > %.3f, rot=%.3f rad > %.3f); "
+        "rejecting this result.",
+        delta_trans, max_correction_translation_, std::abs(delta_rot), max_correction_rotation_);
+      registration_valid_ = false;
+    } else {
+      result_t_ = previous_result_t_ = result.T_target_source;
+      last_registration_time_ = this->now();
+      registration_valid_ = true;
+    }
   } else {
     RCLCPP_WARN(this->get_logger(), "GICP did not converge.");
+    registration_valid_ = false;
   }
 
   accumulated_cloud_->clear();
@@ -189,6 +246,34 @@ void SmallGicpRelocalizationNode::performRegistration()
 void SmallGicpRelocalizationNode::publishTransform()
 {
   if (result_t_.matrix().isZero()) {
+    return;
+  }
+
+  // ITL_SentryNav fork: fail-closed 门控。上游只挡 isZero()，而 result_t_ 初值是
+  // 单位阵，所以缺 PCD / GICP 不收敛 / 结果早已过期时仍会持续广播恒等 map->odom，
+  // 让下游误以为重定位有效。这里要求：先验地图有效 + 至少成功配准过一次 + 结果新鲜。
+  if (!global_map_valid_) {
+    RCLCPP_ERROR_THROTTLE(
+      this->get_logger(), *this->get_clock(), 5000,
+      "Prior map invalid; refusing to publish %s -> %s.", map_frame_.c_str(),
+      odom_frame_.c_str());
+    return;
+  }
+
+  if (!registration_valid_ || last_registration_time_.nanoseconds() == 0) {
+    RCLCPP_WARN_THROTTLE(
+      this->get_logger(), *this->get_clock(), 5000,
+      "No valid GICP registration yet; refusing to publish %s -> %s.", map_frame_.c_str(),
+      odom_frame_.c_str());
+    return;
+  }
+
+  const double registration_age = (this->now() - last_registration_time_).seconds();
+  if (registration_age > registration_timeout_) {
+    RCLCPP_WARN_THROTTLE(
+      this->get_logger(), *this->get_clock(), 5000,
+      "Last GICP result is %.2f s old (> %.2f s); refusing to publish %s -> %s.",
+      registration_age, registration_timeout_, map_frame_.c_str(), odom_frame_.c_str());
     return;
   }
 
@@ -240,6 +325,10 @@ void SmallGicpRelocalizationNode::initialPoseCallback(
     Eigen::Isometry3d map_to_odom = map_to_robot_base * robot_base_to_odom;
 
     previous_result_t_ = result_t_ = map_to_odom;
+    // ITL_SentryNav fork: 操作员显式给定初值等价于一次有效重定位，刷新门控状态，
+    // 否则新初值会被 registration_valid_/新鲜度门控挡住而无法生效。
+    last_registration_time_ = this->now();
+    registration_valid_ = true;
   } catch (tf2::TransformException & ex) {
     RCLCPP_WARN(
       this->get_logger(), "Could not transform initial pose from %s to %s: %s",
