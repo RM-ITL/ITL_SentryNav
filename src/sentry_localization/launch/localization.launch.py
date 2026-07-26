@@ -1,12 +1,13 @@
-"""Launch sentry_localization: Point-LIO + pose_adapter + small_gicp.
+"""Launch sentry_localization: Point-LIO + pose_adapter + optional relocalization.
 
 启动序列：
-1. Point-LIO node（订阅 /livox/lidar + /livox/imu，发布 /aft_mapped_to_init；原生 TF 由配置关闭）
+1. Point-LIO node（订阅 /livox/lidar + /sensor/mid360/imu，发布 /aft_mapped_to_init；原生 TF 由配置关闭）
 2. pose_adapter node（订阅 /aft_mapped_to_init，同源发布 odom→fake_yaw_base 与 fake_yaw_base→big_yaw_link）
-3. small_gicp_relocalization node（订阅累积点云 + PCD 先验地图，发布 map→odom TF，已 fork 修复 P0 时间戳）
+3. relocalization 模式：small_gicp_relocalization 订阅累积点云 + PCD 先验地图，发布 map→odom TF
+4. lio_only 模式：不启动 small_gicp，发布恒等 map→odom 静态 TF，用于无 PCD 的纯 LIO 闭环验证
 
 接口契约：
-- `map → odom` owner = small_gicp_relocalization
+- `map → odom` owner = small_gicp_relocalization（relocalization）或 static_transform_publisher（lio_only）
 - `odom → fake_yaw_base` 与 `fake_yaw_base → big_yaw_link` owner = pose_adapter
 - 所有 TF 时间戳追 Point-LIO 的 lidar_end_time（修复 P0）
 """
@@ -15,7 +16,12 @@
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
-from launch.substitutions import LaunchConfiguration, PathJoinSubstitution, PythonExpression
+from launch.conditions import LaunchConfigurationEquals
+from launch.substitutions import (
+    LaunchConfiguration,
+    PathJoinSubstitution,
+    PythonExpression,
+)
 from launch_ros.actions import Node
 
 
@@ -49,6 +55,21 @@ def generate_launch_description() -> LaunchDescription:
         default_value="mid360_frame",
         description="LiDAR 原生 frame；与 sentry_description URDF 一致。",
     )
+    declare_lio_body_frame = DeclareLaunchArgument(
+        "lio_body_frame",
+        default_value="mid360_imu_frame",
+        description="Point-LIO /aft_mapped_to_init 的 body frame；Mid360 内置 IMU frame。",
+    )
+    declare_expected_lio_parent_frame_id = DeclareLaunchArgument(
+        "expected_lio_parent_frame_id",
+        default_value="camera_init",
+        description="Point-LIO Odometry header.frame_id；消息语义标签，不是本项目 TF 边。",
+    )
+    declare_expected_lio_child_frame_id = DeclareLaunchArgument(
+        "expected_lio_child_frame_id",
+        default_value="body",
+        description="Point-LIO Odometry child_frame_id；由 pose_adapter 映射到 lio_body_frame。",
+    )
     declare_big_yaw_frame = DeclareLaunchArgument(
         "big_yaw_frame",
         default_value="big_yaw_link",
@@ -64,6 +85,11 @@ def generate_launch_description() -> LaunchDescription:
         default_value="/aft_mapped_to_init",
         description="Point-LIO 输出的 Odometry topic。",
     )
+    declare_localization_mode = DeclareLaunchArgument(
+        "localization_mode",
+        default_value="relocalization",
+        description="定位模式：relocalization 使用 small_gicp + PCD；lio_only 使用恒等 map->odom。",
+    )
 
     world = LaunchConfiguration("world")
     mode = LaunchConfiguration("mode")
@@ -72,6 +98,9 @@ def generate_launch_description() -> LaunchDescription:
     odom_frame = LaunchConfiguration("odom_frame")
     base_frame = LaunchConfiguration("base_frame")
     lidar_frame = LaunchConfiguration("lidar_frame")
+    lio_body_frame = LaunchConfiguration("lio_body_frame")
+    expected_lio_parent_frame_id = LaunchConfiguration("expected_lio_parent_frame_id")
+    expected_lio_child_frame_id = LaunchConfiguration("expected_lio_child_frame_id")
     big_yaw_frame = LaunchConfiguration("big_yaw_frame")
     input_cloud_topic = LaunchConfiguration("input_cloud_topic")
     input_odom_topic = LaunchConfiguration("input_odom_topic")
@@ -105,7 +134,9 @@ def generate_launch_description() -> LaunchDescription:
                 "odom_frame": odom_frame,
                 "fake_base_frame": base_frame,
                 "big_yaw_frame": big_yaw_frame,
-                "lio_body_frame": lidar_frame,
+                "lio_body_frame": lio_body_frame,
+                "expected_lio_parent_frame_id": expected_lio_parent_frame_id,
+                "expected_lio_child_frame_id": expected_lio_child_frame_id,
                 "z_offset": 0.20,
             }
         ],
@@ -116,6 +147,7 @@ def generate_launch_description() -> LaunchDescription:
         executable="small_gicp_relocalization_node",
         name="small_gicp_relocalization",
         output="screen",
+        condition=LaunchConfigurationEquals("localization_mode", "relocalization"),
         remappings=remappings,
         parameters=[
             {
@@ -132,24 +164,49 @@ def generate_launch_description() -> LaunchDescription:
                 "prior_pcd_file": prior_pcd,
                 "input_cloud_topic": input_cloud_topic,
                 "tf_publish_with_odom_stamp": True,  # S2.B fork P0 修复
+                # fail-closed 门控：缺 PCD / GICP 不收敛 / 位姿跳变 / 结果过期时
+                # 不再广播恒等 map->odom（详见 small_gicp_relocalization fork 注释）。
+                "max_correction_translation": 1.0,
+                "max_correction_rotation": 0.5,
+                "registration_timeout": 3.0,
             }
         ],
+    )
+
+    lio_only_map_to_odom = Node(
+        package="tf2_ros",
+        executable="static_transform_publisher",
+        name="lio_only_map_to_odom",
+        output="screen",
+        condition=LaunchConfigurationEquals("localization_mode", "lio_only"),
+        arguments=[
+            "--frame-id",
+            map_frame,
+            "--child-frame-id",
+            odom_frame,
+        ],
+        remappings=remappings,
     )
 
     return LaunchDescription(
         [
             declare_world,
             declare_mode,
+            declare_localization_mode,
             declare_point_lio_cfg,
             declare_map_frame,
             declare_odom_frame,
             declare_base_frame,
             declare_lidar_frame,
+            declare_lio_body_frame,
+            declare_expected_lio_parent_frame_id,
+            declare_expected_lio_child_frame_id,
             declare_big_yaw_frame,
             declare_input_cloud_topic,
             declare_input_odom_topic,
             point_lio_node,
             pose_adapter_node,
             gicp_node,
+            lio_only_map_to_odom,
         ]
     )

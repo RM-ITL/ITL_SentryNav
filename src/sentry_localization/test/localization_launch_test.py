@@ -1,7 +1,10 @@
 import importlib.util
 from pathlib import Path
 
+import yaml
+
 from launch import LaunchContext
+from launch.actions import DeclareLaunchArgument
 from launch.utilities import perform_substitutions
 from launch_ros.actions import Node
 
@@ -18,6 +21,8 @@ def _load_localization_module():
 def _as_string(value, context):
     if isinstance(value, tuple):
         return perform_substitutions(context, list(value))
+    if hasattr(value, "perform"):
+        return perform_substitutions(context, [value])
     return str(value)
 
 
@@ -33,21 +38,75 @@ def _canonical_parameter_value(value):
     return value.splitlines()[0].strip()
 
 
+def _declare_launch_argument_names(launch_description):
+    names = set()
+    for entity in launch_description.entities:
+        if isinstance(entity, DeclareLaunchArgument):
+            names.add(getattr(entity, "name", getattr(entity, "_name", None)))
+    return names
+
+
+def _nodes_by_executable(entities, executable):
+    return [
+        entity
+        for entity in entities
+        if isinstance(entity, Node) and str(entity.node_executable) == executable
+    ]
+
+
 def test_pose_adapter_publishes_nav2_odom_topic():
     module = _load_localization_module()
     entities = module.generate_launch_description().entities
     context = LaunchContext()
 
-    pose_adapter_nodes = [
-        entity
-        for entity in entities
-        if isinstance(entity, Node) and str(entity.node_executable) == "pose_adapter_node"
-    ]
+    pose_adapter_nodes = _nodes_by_executable(entities, "pose_adapter_node")
 
     assert len(pose_adapter_nodes) == 1
     assert _canonical_parameter_value(
         _node_parameter(pose_adapter_nodes[0], context, "output_odom_topic")
     ) == "/odom"
+
+
+def test_pose_adapter_uses_point_lio_imu_body_frame_by_default():
+    module = _load_localization_module()
+    launch_description = module.generate_launch_description()
+    entities = launch_description.entities
+    context = LaunchContext()
+    context.launch_configurations["lio_body_frame"] = "mid360_imu_frame"
+
+    assert "lio_body_frame" in _declare_launch_argument_names(launch_description)
+
+    pose_adapter_nodes = _nodes_by_executable(entities, "pose_adapter_node")
+    assert len(pose_adapter_nodes) == 1
+    assert _canonical_parameter_value(
+        _node_parameter(pose_adapter_nodes[0], context, "lio_body_frame")
+    ) == "mid360_imu_frame"
+
+
+def test_pose_adapter_checks_point_lio_message_frame_contract():
+    module = _load_localization_module()
+    launch_description = module.generate_launch_description()
+    entities = launch_description.entities
+    context = LaunchContext()
+    context.launch_configurations["expected_lio_parent_frame_id"] = "camera_init"
+    context.launch_configurations["expected_lio_child_frame_id"] = "body"
+
+    argument_names = _declare_launch_argument_names(launch_description)
+    assert "expected_lio_parent_frame_id" in argument_names
+    assert "expected_lio_child_frame_id" in argument_names
+
+    pose_adapter_nodes = _nodes_by_executable(entities, "pose_adapter_node")
+    assert len(pose_adapter_nodes) == 1
+    assert _canonical_parameter_value(
+        _node_parameter(
+            pose_adapter_nodes[0], context, "expected_lio_parent_frame_id"
+        )
+    ) == "camera_init"
+    assert _canonical_parameter_value(
+        _node_parameter(
+            pose_adapter_nodes[0], context, "expected_lio_child_frame_id"
+        )
+    ) == "body"
 
 
 def test_pose_adapter_node_default_matches_nav2_odom_contract():
@@ -56,4 +115,152 @@ def test_pose_adapter_node_default_matches_nav2_odom_contract():
     node_header = package_dir / "include" / "sentry_localization" / "pose_adapter_node.hpp"
 
     assert 'declare_parameter<std::string>("output_odom_topic", "/odom")' in node_source.read_text(encoding="utf-8")
+    assert 'declare_parameter<std::string>("lio_body_frame", "mid360_imu_frame")' in node_source.read_text(encoding="utf-8")
     assert "/localization/odom" not in node_header.read_text(encoding="utf-8")
+
+
+def test_point_lio_consumes_normalized_mid360_imu():
+    package_dir = Path(__file__).parents[1]
+    config = yaml.safe_load(
+        (package_dir / "config" / "point_lio_mid360.yaml").read_text(
+            encoding="utf-8"
+        )
+    )
+
+    assert config["/**"]["ros__parameters"]["common"]["imu_topic"] == (
+        "/sensor/mid360/imu"
+    )
+
+
+def test_point_lio_gravity_matches_odom_vertical_and_livox_acceleration_units():
+    package_dir = Path(__file__).parents[1]
+    config = yaml.safe_load(
+        (package_dir / "config" / "point_lio_mid360.yaml").read_text(
+            encoding="utf-8"
+        )
+    )
+    mapping = config["/**"]["ros__parameters"]["mapping"]
+
+    assert mapping["acc_norm"] == 1.0
+    assert mapping["gravity"] == [0.0, 0.0, -9.81]
+    assert mapping["gravity_init"] == [0.0, 0.0, -9.81]
+
+
+def test_point_lio_production_config_disables_unbounded_pcd_accumulation():
+    package_dir = Path(__file__).parents[1]
+    config = yaml.safe_load(
+        (package_dir / "config" / "point_lio_mid360.yaml").read_text(
+            encoding="utf-8"
+        )
+    )
+    pcd_save = config["/**"]["ros__parameters"]["pcd_save"]
+
+    assert pcd_save["pcd_save_en"] is False
+
+
+def test_localization_mode_switches_map_to_odom_owner():
+    module = _load_localization_module()
+    launch_description = module.generate_launch_description()
+    entities = launch_description.entities
+
+    assert "localization_mode" in _declare_launch_argument_names(launch_description)
+
+    gicp_nodes = _nodes_by_executable(entities, "small_gicp_relocalization_node")
+    static_tf_nodes = _nodes_by_executable(entities, "static_transform_publisher")
+
+    assert len(gicp_nodes) == 1
+    assert len(static_tf_nodes) == 1
+
+    relocalization_context = LaunchContext()
+    relocalization_context.launch_configurations["localization_mode"] = "relocalization"
+    assert gicp_nodes[0].condition.evaluate(relocalization_context) is True
+    assert static_tf_nodes[0].condition.evaluate(relocalization_context) is False
+
+    lio_only_context = LaunchContext()
+    lio_only_context.launch_configurations["localization_mode"] = "lio_only"
+    lio_only_context.launch_configurations["map_frame"] = "map"
+    lio_only_context.launch_configurations["odom_frame"] = "odom"
+    assert gicp_nodes[0].condition.evaluate(lio_only_context) is False
+    assert static_tf_nodes[0].condition.evaluate(lio_only_context) is True
+
+    static_tf_args = [
+        _as_string(argument, lio_only_context)
+        for argument in getattr(static_tf_nodes[0], "_Node__arguments")
+    ]
+    assert static_tf_args == ["--frame-id", "map", "--child-frame-id", "odom"]
+
+
+def _gicp_source_text():
+    path = (
+        Path(__file__).parents[2]
+        / "small_gicp_relocalization"
+        / "src"
+        / "small_gicp_relocalization.cpp"
+    )
+    return path.read_text(encoding="utf-8")
+
+
+def test_relocalization_is_fail_closed_not_fail_open():
+    # 上游 publishTransform 只挡 result_t_.matrix().isZero()，而 result_t_ 初值是单位阵：
+    # 缺 PCD / GICP 不收敛 / 结果早已过期时仍会持续广播恒等 map->odom，让下游误判
+    # "重定位有效"。本仓 fork 必须要求：先验地图有效 + 至少一次通过跳变门控的配准 +
+    # 结果新鲜，三者缺一即拒绝发布。
+    text = _gicp_source_text()
+
+    assert "if (!global_map_valid_)" in text
+    assert "if (!registration_valid_ || last_registration_time_.nanoseconds() == 0)" in text
+    assert "registration_age > registration_timeout_" in text
+    # 空图也必须视为无效，而不是只挡文件读失败。
+    assert "global_map_->points.empty()" in text
+    # 收敛不等于正确：错误局部极小值也会 converged，需要位姿跳变门控。
+    assert "max_correction_translation_" in text
+    assert "max_correction_rotation_" in text
+
+
+def test_relocalization_does_not_block_forever_on_missing_tf():
+    # 上游 loadGlobalMap 里是 while(true) 死等 TF，构造函数永不返回，节点既不 spin
+    # 也无法被 SIGINT 干净打断。必须限次重试并在超时后 fail-closed。
+    text = _gicp_source_text()
+
+    code_lines = [
+        line for line in text.splitlines() if not line.lstrip().startswith("//")
+    ]
+    code = "\n".join(code_lines)
+
+    assert "while (true)" not in code
+    assert "kInitialTfMaxAttempts" in code
+    assert "rclcpp::ok()" in code
+
+
+def test_localization_launch_passes_gicp_quality_gates():
+    # 门控参数必须在 launch 侧显式给出，否则现场只会拿到节点内默认值，
+    # 改门控要重新编译而不是改 launch。
+    text = (Path(__file__).parents[1] / "launch" / "localization.launch.py").read_text(
+        encoding="utf-8"
+    )
+
+    for key in (
+        "max_correction_translation",
+        "max_correction_rotation",
+        "registration_timeout",
+    ):
+        assert key in text, key
+
+
+def test_point_lio_fork_does_not_index_into_reserved_only_vectors():
+    # laserMapping.cpp 的 crossmat_list / pbody_list 是 Estimator.cpp 里的全局
+    # std::vector，全仓从不 resize。上游此处只 reserve() 就用 operator[] 写入，
+    # 而 reserve 只改容量不改 size()，属于标准越界 UB（Release 下表现为偶发崩溃或
+    # 静默内存破坏）。同段的 normvec / feats_down_world / Nearest_Points 用的都是
+    # resize()，说明是笔误。本仓 2026-07-26 fork 已改为 resize()。
+    path = Path(__file__).parents[2] / "point_lio" / "src" / "laserMapping.cpp"
+    assert path.is_file(), "point_lio 必须是本仓真源码 fork（见 MANIFEST.md）"
+    code = "\n".join(
+        line for line in path.read_text(encoding="utf-8").splitlines()
+        if not line.lstrip().startswith("//")
+    )
+
+    assert "crossmat_list.resize(" in code
+    assert "pbody_list.resize(" in code
+    assert "crossmat_list.reserve(" not in code
+    assert "pbody_list.reserve(" not in code

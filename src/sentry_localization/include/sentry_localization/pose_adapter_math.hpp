@@ -22,6 +22,13 @@ struct FakePoseResult
 /// 提取 tf2::Transform 绕 z 的 yaw（rad）。
 double extractYaw(const tf2::Transform & t);
 
+/// 检查上游 Odometry 的 frame 标签是否满足 Point-LIO 边界契约。
+/// 返回空字符串表示通过，否则返回可直接用于健康状态的诊断文本。
+std::string validateOdometryFrameContract(
+  const nav_msgs::msg::Odometry & input,
+  const std::string & expected_parent_frame,
+  const std::string & expected_child_frame);
+
 /// 从 LIO body 位姿反推 fake_yaw_base / big_yaw_link 两条 TF。
 ///
 /// 机制等价于上游 pb2025 gimbal_yaw 路径（sensor_scan_generation 的刚体合成）/ cod

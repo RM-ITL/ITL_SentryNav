@@ -13,7 +13,7 @@
 
         common:
             lid_topic: "/livox/lidar"
-            imu_topic: "/livox/imu"
+            imu_topic: "/sensor/mid360/imu"                  # 边界层只重标为官方 IMU frame，不改数值
             con_frame: False                                # True: if you need to combine several LiDAR frames into one
             con_frame_num: 1                                # the number of frames combined
             cut_frame: False                                # True: if you need to cut one LiDAR frame into several subframes
@@ -51,8 +51,8 @@
             plane_thr: 0.1                                  # 0.05, the threshold for plane criteria, the smaller, the flatter a plane
             match_s: 81.0
             ivox_grid_resolution: 2.0
-            gravity: [ 0.0, 0.0, -9.810 ]                   # [0.0, 9.810, 0.0] # gravity to be aligned
-            gravity_init: [ 0.0, 0.0, -9.810 ]              # [0.0, 9.810, 0.0] # # preknown gravity in the first IMU body frame, use when imu_en is False or start from a non-stationary state
+            gravity: [ 0.0, 0.0, -9.810 ]                   # camera_init/odom 重力对齐；Livox 加速度单位 g，模长必须为 9.81
+            gravity_init: [ 0.0, 0.0, -9.810 ]              # 无 IMU/非静止初始化时使用；与同一 odom 契约保持一致
             extrinsic_T: [ -0.011, -0.02329, 0.04412 ]
             extrinsic_R: [ 1.0, 0.0, 0.0,
                            0.0, 1.0, 0.0,
@@ -68,6 +68,6 @@
             tf_send_en: False                               # V1: pose_adapter owns runtime TF; disable Point-LIO native TF
 
         pcd_save:
-            pcd_save_en: True
+            pcd_save_en: False                              # 比赛/定位默认关闭；避免 pcl_wait_save 随运行时间无上限增长
             interval: -1                                    # how many LiDAR frames saved in each pcd file;
                                                             # -1 : all frames will be saved in ONE pcd file, may lead to memory crash when having too much frames.

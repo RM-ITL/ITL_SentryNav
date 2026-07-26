@@ -19,10 +19,12 @@ PoseAdapterNode::PoseAdapterNode(const rclcpp::NodeOptions & options)
   odom_frame_ = declare_parameter<std::string>("odom_frame", "odom");
   fake_base_frame_ = declare_parameter<std::string>("fake_base_frame", "fake_yaw_base");
   big_yaw_frame_ = declare_parameter<std::string>("big_yaw_frame", "big_yaw_link");
-  // lio_body_frame：LIO 输出位姿所等价的 URDF frame。Point-LIO 输出 IMU(body) 位姿，
-  // 用 mid360_frame 近似残留 ~2.6cm（见 sprint-S2.5 §4.3⑤）；补 mid360_imu_frame 可零残留，
-  // 按 §10.4 静止扫描实测决定是否升级。
-  lio_body_frame_ = declare_parameter<std::string>("lio_body_frame", "mid360_frame");
+  // Point-LIO 输出 IMU(body) 位姿，而不是 LiDAR 原点位姿；这里必须使用 IMU frame。
+  lio_body_frame_ = declare_parameter<std::string>("lio_body_frame", "mid360_imu_frame");
+  expected_lio_parent_frame_id_ =
+    declare_parameter<std::string>("expected_lio_parent_frame_id", "camera_init");
+  expected_lio_child_frame_id_ =
+    declare_parameter<std::string>("expected_lio_child_frame_id", "body");
   lio_timeout_s_ = declare_parameter<double>("lio_timeout_s", 0.5);
   z_offset_ = declare_parameter<double>("z_offset", 0.20);
 
@@ -42,8 +44,12 @@ PoseAdapterNode::PoseAdapterNode(const rclcpp::NodeOptions & options)
   health_timer_ = create_wall_timer(100ms, [this]() { onHealthTick(); });
 
   RCLCPP_INFO(
-    get_logger(), "pose_adapter started: in=%s lio_body=%s big_yaw=%s fake=%s z_offset=%.3f",
-    input_odom_topic_.c_str(), lio_body_frame_.c_str(), big_yaw_frame_.c_str(),
+    get_logger(),
+    "pose_adapter started: in=%s expected_frames=%s->%s lio_body=%s big_yaw=%s fake=%s "
+    "z_offset=%.3f",
+    input_odom_topic_.c_str(), expected_lio_parent_frame_id_.c_str(),
+    expected_lio_child_frame_id_.c_str(),
+    lio_body_frame_.c_str(), big_yaw_frame_.c_str(),
     fake_base_frame_.c_str(), z_offset_);
 }
 
@@ -76,6 +82,16 @@ void PoseAdapterNode::onOdom(nav_msgs::msg::Odometry::ConstSharedPtr msg)
 {
   last_odom_time_ = rclcpp::Time(msg->header.stamp);
   received_any_ = true;
+
+  input_frame_diagnostic_ = validateOdometryFrameContract(
+    *msg, expected_lio_parent_frame_id_, expected_lio_child_frame_id_);
+  input_frames_valid_ = input_frame_diagnostic_.empty();
+  if (!input_frames_valid_) {
+    RCLCPP_ERROR_THROTTLE(
+      get_logger(), *get_clock(), 2000, "%s; skip pose output",
+      input_frame_diagnostic_.c_str());
+    return;
+  }
 
   if (!ensureExtrinsic()) {
     return;  // 静态外参未就绪，不发 TF（health timer 报 degraded）。
@@ -119,10 +135,12 @@ void PoseAdapterNode::onHealthTick()
 {
   bool healthy = false;
   std::string diag;
-  if (!extrinsic_ready_) {
-    diag = "waiting static extrinsic";
-  } else if (!received_any_) {
+  if (!received_any_) {
     diag = "no lio odom yet";
+  } else if (!input_frames_valid_) {
+    diag = input_frame_diagnostic_;
+  } else if (!extrinsic_ready_) {
+    diag = "waiting static extrinsic";
   } else if ((now() - last_odom_time_).seconds() > lio_timeout_s_) {
     diag = "lio odom timeout";
   } else {

@@ -10,6 +10,7 @@ namespace
 using sentry_localization::computeFakePose;
 using sentry_localization::extractYaw;
 using sentry_localization::makeFakeOdometry;
+using sentry_localization::validateOdometryFrameContract;
 
 tf2::Transform makeXform(double x, double y, double z, double yaw)
 {
@@ -29,6 +30,26 @@ TEST(PoseAdapterMath, IdentityCase)
     computeFakePose(makeXform(0, 0, 0, 0), tf2::Transform::getIdentity(), 0.0, 0.0);
   EXPECT_NEAR(extractYaw(r.odom_to_fake), 0.0, 1e-9);
   EXPECT_NEAR(extractYaw(r.fake_to_big), 0.0, 1e-9);
+}
+
+TEST(PoseAdapterMath, PointLioFrameContractAcceptsExpectedLabels)
+{
+  nav_msgs::msg::Odometry input;
+  input.header.frame_id = "camera_init";
+  input.child_frame_id = "body";
+
+  EXPECT_TRUE(validateOdometryFrameContract(input, "camera_init", "body").empty());
+}
+
+TEST(PoseAdapterMath, PointLioFrameContractRejectsSemanticMismatch)
+{
+  nav_msgs::msg::Odometry input;
+  input.header.frame_id = "odom";
+  input.child_frame_id = "mid360_frame";
+
+  EXPECT_EQ(
+    validateOdometryFrameContract(input, "camera_init", "body"),
+    "unexpected lio odom frames: got odom->mid360_frame, expected camera_init->body");
 }
 
 // fake yaw 锁定、big 跟随：LIO yaw=0.5、yaw_init=0 -> fake=0、fake->big=0.5。

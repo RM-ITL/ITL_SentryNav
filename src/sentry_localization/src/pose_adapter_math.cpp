@@ -1,5 +1,7 @@
 #include "sentry_localization/pose_adapter_math.hpp"
 
+#include <sstream>
+
 #include "tf2/LinearMath/Matrix3x3.h"
 #include "tf2/LinearMath/Quaternion.h"
 #include "tf2/LinearMath/Vector3.h"
@@ -18,6 +20,25 @@ double extractYaw(const tf2::Transform & t)
   (void)roll;
   (void)pitch;
   return yaw;
+}
+
+std::string validateOdometryFrameContract(
+  const nav_msgs::msg::Odometry & input,
+  const std::string & expected_parent_frame,
+  const std::string & expected_child_frame)
+{
+  if (
+    input.header.frame_id == expected_parent_frame &&
+    input.child_frame_id == expected_child_frame)
+  {
+    return {};
+  }
+
+  std::ostringstream diagnostic;
+  diagnostic << "unexpected lio odom frames: got " << input.header.frame_id << "->"
+             << input.child_frame_id << ", expected " << expected_parent_frame << "->"
+             << expected_child_frame;
+  return diagnostic.str();
 }
 
 FakePoseResult computeFakePose(

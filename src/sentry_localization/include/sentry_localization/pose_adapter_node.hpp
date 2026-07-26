@@ -38,6 +38,8 @@ private:
   std::string fake_base_frame_;
   std::string big_yaw_frame_;
   std::string lio_body_frame_;
+  std::string expected_lio_parent_frame_id_;
+  std::string expected_lio_child_frame_id_;
   double lio_timeout_s_{0.5};
   double z_offset_{0.20};
 
@@ -47,6 +49,8 @@ private:
   bool yaw_init_locked_{false};
   double yaw_init_{0.0};
   bool received_any_{false};
+  bool input_frames_valid_{false};
+  std::string input_frame_diagnostic_;
   rclcpp::Time last_odom_time_;
 
   // ROS

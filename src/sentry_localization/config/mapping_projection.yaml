@@ -1,0 +1,20 @@
+mapping_pointcloud_to_laserscan:
+  ros__parameters:
+    # terrain_map_ext 在 odom 中发布；转换到锁 yaw 的导航参考点后做二维切片。
+    target_frame: fake_yaw_base
+    transform_tolerance: 0.5
+
+    # 实验室小范围初始值：排除地面与高处杂物，保留墙、柜体和常见障碍。
+    # 若地面形成障碍，提高 min_height；若墙体缺失，逐步降低 min_height。
+    min_height: 0.05
+    max_height: 1.5
+
+    angle_min: -3.1415926
+    angle_max: 3.1415926
+    angle_increment: 0.0174533  # 1 degree；Mid360 稀疏扫描下比 0.5 degree 更稳定
+    scan_time: 0.1
+    range_min: 0.4
+    range_max: 6.0
+    use_inf: true
+    inf_epsilon: 1.0
+
