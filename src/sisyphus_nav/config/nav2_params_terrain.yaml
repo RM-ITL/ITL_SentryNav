@@ -170,7 +170,14 @@ controller_server:
         cost_weight: 100.0
         repulsion_weight: 1.5
         critical_weight: 20.0
-        consider_footprint: true
+        # 必须为 false：本仓 costmap 用 robot_radius 而非 polygon footprint，
+        # 而 MPPI 的 ObstaclesCritic 在 consider_footprint: true 时要求 costmap 提供
+        # 多边形 footprint。不匹配会让 controller_server 在 activate 阶段抛
+        # "Considering footprint in collision checking but no robot footprint provided
+        # in the costmap"，进而整个 Nav2 lifecycle bringup abort——现象是"节点起了但
+        # 全都不 active"。上游 pb2025 同样用 robot_radius，且不设此项（默认 false）。
+        # 若将来要开启，必须先把两个 costmap 的 robot_radius 换成 footprint 多边形。
+        consider_footprint: false
         collision_cost: 100000.0
         collision_margin_distance: 0.1
         near_goal_distance: 0.3
