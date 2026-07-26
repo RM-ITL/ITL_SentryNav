@@ -248,24 +248,25 @@
         <pose>0 0 0 1.5707963 0 0</pose>
         <geometry><cylinder><radius>0.06</radius><length>0.04</length></cylinder></geometry>
       </visual>
-      <!-- ⚠ 碰撞体用球而不是圆柱。躺倒的圆柱与地面是**线接触**，dartsim 下接触点
-           不稳定，轮子会原地打滑：实测关节转速正确（1.0/0.06 = 16.67 rad/s），但整车
-           5 s 只前进 0.14 m。球体是点接触、数值稳定，半径取与轮同值即可保证轮心离地
-           0.06。visual 仍用圆柱，外观不变。 -->
+      <!-- ⚠ 必须用圆柱，不能用球。曾为了规避"线接触数值不稳"改成球体，结果**横移
+           彻底失效**：mecanum 插件确实按 -,+,+,- 的横移模式驱动四轮（实测各轮
+           ±13.33 rad/s 完全正确），但球体在各方向都自由滚动，四个相反力矩直接抵消，
+           车侧向位移为 0（实测 y 变化 1e-12）。而目标点在 -y 方向，于是 Nav2 永远
+           到不了。真麦轮靠斜置滚子把这个模式转成侧向推力，圆柱 + 低摩擦是它的
+           标准近似（上游 pb2025 同样用圆柱）。 -->
       <collision name="collision">
-        <geometry><sphere><radius>0.06</radius></sphere></geometry>
+        <pose>0 0 0 1.5707963 0 0</pose>
+        <geometry><cylinder><radius>0.06</radius><length>0.04</length></cylinder></geometry>
         <surface>
           <!-- ⚠ mu 不能照抄上游的 0.2。上游用的是带滚子的麦轮网格模型，靠滚子
                几何提供横向自由度；本仓用光滑圆柱近似，0.2 的摩擦下轮子几乎全在
                打滑——实测指令 1.0 m/s、实际只有约 0.005 m/s，Nav2 因此报
                "Failed to make progress"（10 s 内没走够 required_movement_radius
                的 0.5 m）而 abort。提到 1.0 让圆柱能真正驱动整车。 -->
-          <!-- ⚠ mu 要给足。上游用的是带滚子的麦轮 mesh，靠滚子几何提供横向自由度，
-               所以 0.2 就够；本仓用球体近似（见上方 collision 注释），四个点接触
-               承 17 kg，实测 mu=0.2 和 mu=1.0 时轮子都在原地打滑：关节转速完全
-               正确（0.8/0.06 = 13.33 rad/s），但整车 5 s 只前进 0.16 m。
-               提到 5.0 才能让球体真正驱动整车。这是球体近似的代价，不是物理真值。 -->
-          <friction><ode><mu>5.0</mu><mu2>5.0</mu2></ode></friction>
+          <!-- ⚠ mu 保持低值（与上游 pb2025 一致）。这不是"摩擦不够"，而是麦轮近似的
+               核心：圆柱在低摩擦下既能被驱动前进，又允许侧向滑移，横移模式才能生效。
+               把 mu 提高（试过 1.0 / 5.0）会锁死侧向滑移，横移直接失效。 -->
+          <friction><ode><mu>0.6</mu><mu2>0.6</mu2></ode></friction>
         </surface>
       </collision>
     </link>
@@ -287,24 +288,25 @@
         <pose>0 0 0 1.5707963 0 0</pose>
         <geometry><cylinder><radius>0.06</radius><length>0.04</length></cylinder></geometry>
       </visual>
-      <!-- ⚠ 碰撞体用球而不是圆柱。躺倒的圆柱与地面是**线接触**，dartsim 下接触点
-           不稳定，轮子会原地打滑：实测关节转速正确（1.0/0.06 = 16.67 rad/s），但整车
-           5 s 只前进 0.14 m。球体是点接触、数值稳定，半径取与轮同值即可保证轮心离地
-           0.06。visual 仍用圆柱，外观不变。 -->
+      <!-- ⚠ 必须用圆柱，不能用球。曾为了规避"线接触数值不稳"改成球体，结果**横移
+           彻底失效**：mecanum 插件确实按 -,+,+,- 的横移模式驱动四轮（实测各轮
+           ±13.33 rad/s 完全正确），但球体在各方向都自由滚动，四个相反力矩直接抵消，
+           车侧向位移为 0（实测 y 变化 1e-12）。而目标点在 -y 方向，于是 Nav2 永远
+           到不了。真麦轮靠斜置滚子把这个模式转成侧向推力，圆柱 + 低摩擦是它的
+           标准近似（上游 pb2025 同样用圆柱）。 -->
       <collision name="collision">
-        <geometry><sphere><radius>0.06</radius></sphere></geometry>
+        <pose>0 0 0 1.5707963 0 0</pose>
+        <geometry><cylinder><radius>0.06</radius><length>0.04</length></cylinder></geometry>
         <surface>
           <!-- ⚠ mu 不能照抄上游的 0.2。上游用的是带滚子的麦轮网格模型，靠滚子
                几何提供横向自由度；本仓用光滑圆柱近似，0.2 的摩擦下轮子几乎全在
                打滑——实测指令 1.0 m/s、实际只有约 0.005 m/s，Nav2 因此报
                "Failed to make progress"（10 s 内没走够 required_movement_radius
                的 0.5 m）而 abort。提到 1.0 让圆柱能真正驱动整车。 -->
-          <!-- ⚠ mu 要给足。上游用的是带滚子的麦轮 mesh，靠滚子几何提供横向自由度，
-               所以 0.2 就够；本仓用球体近似（见上方 collision 注释），四个点接触
-               承 17 kg，实测 mu=0.2 和 mu=1.0 时轮子都在原地打滑：关节转速完全
-               正确（0.8/0.06 = 13.33 rad/s），但整车 5 s 只前进 0.16 m。
-               提到 5.0 才能让球体真正驱动整车。这是球体近似的代价，不是物理真值。 -->
-          <friction><ode><mu>5.0</mu><mu2>5.0</mu2></ode></friction>
+          <!-- ⚠ mu 保持低值（与上游 pb2025 一致）。这不是"摩擦不够"，而是麦轮近似的
+               核心：圆柱在低摩擦下既能被驱动前进，又允许侧向滑移，横移模式才能生效。
+               把 mu 提高（试过 1.0 / 5.0）会锁死侧向滑移，横移直接失效。 -->
+          <friction><ode><mu>0.6</mu><mu2>0.6</mu2></ode></friction>
         </surface>
       </collision>
     </link>
@@ -326,24 +328,25 @@
         <pose>0 0 0 1.5707963 0 0</pose>
         <geometry><cylinder><radius>0.06</radius><length>0.04</length></cylinder></geometry>
       </visual>
-      <!-- ⚠ 碰撞体用球而不是圆柱。躺倒的圆柱与地面是**线接触**，dartsim 下接触点
-           不稳定，轮子会原地打滑：实测关节转速正确（1.0/0.06 = 16.67 rad/s），但整车
-           5 s 只前进 0.14 m。球体是点接触、数值稳定，半径取与轮同值即可保证轮心离地
-           0.06。visual 仍用圆柱，外观不变。 -->
+      <!-- ⚠ 必须用圆柱，不能用球。曾为了规避"线接触数值不稳"改成球体，结果**横移
+           彻底失效**：mecanum 插件确实按 -,+,+,- 的横移模式驱动四轮（实测各轮
+           ±13.33 rad/s 完全正确），但球体在各方向都自由滚动，四个相反力矩直接抵消，
+           车侧向位移为 0（实测 y 变化 1e-12）。而目标点在 -y 方向，于是 Nav2 永远
+           到不了。真麦轮靠斜置滚子把这个模式转成侧向推力，圆柱 + 低摩擦是它的
+           标准近似（上游 pb2025 同样用圆柱）。 -->
       <collision name="collision">
-        <geometry><sphere><radius>0.06</radius></sphere></geometry>
+        <pose>0 0 0 1.5707963 0 0</pose>
+        <geometry><cylinder><radius>0.06</radius><length>0.04</length></cylinder></geometry>
         <surface>
           <!-- ⚠ mu 不能照抄上游的 0.2。上游用的是带滚子的麦轮网格模型，靠滚子
                几何提供横向自由度；本仓用光滑圆柱近似，0.2 的摩擦下轮子几乎全在
                打滑——实测指令 1.0 m/s、实际只有约 0.005 m/s，Nav2 因此报
                "Failed to make progress"（10 s 内没走够 required_movement_radius
                的 0.5 m）而 abort。提到 1.0 让圆柱能真正驱动整车。 -->
-          <!-- ⚠ mu 要给足。上游用的是带滚子的麦轮 mesh，靠滚子几何提供横向自由度，
-               所以 0.2 就够；本仓用球体近似（见上方 collision 注释），四个点接触
-               承 17 kg，实测 mu=0.2 和 mu=1.0 时轮子都在原地打滑：关节转速完全
-               正确（0.8/0.06 = 13.33 rad/s），但整车 5 s 只前进 0.16 m。
-               提到 5.0 才能让球体真正驱动整车。这是球体近似的代价，不是物理真值。 -->
-          <friction><ode><mu>5.0</mu><mu2>5.0</mu2></ode></friction>
+          <!-- ⚠ mu 保持低值（与上游 pb2025 一致）。这不是"摩擦不够"，而是麦轮近似的
+               核心：圆柱在低摩擦下既能被驱动前进，又允许侧向滑移，横移模式才能生效。
+               把 mu 提高（试过 1.0 / 5.0）会锁死侧向滑移，横移直接失效。 -->
+          <friction><ode><mu>0.6</mu><mu2>0.6</mu2></ode></friction>
         </surface>
       </collision>
     </link>
@@ -365,24 +368,25 @@
         <pose>0 0 0 1.5707963 0 0</pose>
         <geometry><cylinder><radius>0.06</radius><length>0.04</length></cylinder></geometry>
       </visual>
-      <!-- ⚠ 碰撞体用球而不是圆柱。躺倒的圆柱与地面是**线接触**，dartsim 下接触点
-           不稳定，轮子会原地打滑：实测关节转速正确（1.0/0.06 = 16.67 rad/s），但整车
-           5 s 只前进 0.14 m。球体是点接触、数值稳定，半径取与轮同值即可保证轮心离地
-           0.06。visual 仍用圆柱，外观不变。 -->
+      <!-- ⚠ 必须用圆柱，不能用球。曾为了规避"线接触数值不稳"改成球体，结果**横移
+           彻底失效**：mecanum 插件确实按 -,+,+,- 的横移模式驱动四轮（实测各轮
+           ±13.33 rad/s 完全正确），但球体在各方向都自由滚动，四个相反力矩直接抵消，
+           车侧向位移为 0（实测 y 变化 1e-12）。而目标点在 -y 方向，于是 Nav2 永远
+           到不了。真麦轮靠斜置滚子把这个模式转成侧向推力，圆柱 + 低摩擦是它的
+           标准近似（上游 pb2025 同样用圆柱）。 -->
       <collision name="collision">
-        <geometry><sphere><radius>0.06</radius></sphere></geometry>
+        <pose>0 0 0 1.5707963 0 0</pose>
+        <geometry><cylinder><radius>0.06</radius><length>0.04</length></cylinder></geometry>
         <surface>
           <!-- ⚠ mu 不能照抄上游的 0.2。上游用的是带滚子的麦轮网格模型，靠滚子
                几何提供横向自由度；本仓用光滑圆柱近似，0.2 的摩擦下轮子几乎全在
                打滑——实测指令 1.0 m/s、实际只有约 0.005 m/s，Nav2 因此报
                "Failed to make progress"（10 s 内没走够 required_movement_radius
                的 0.5 m）而 abort。提到 1.0 让圆柱能真正驱动整车。 -->
-          <!-- ⚠ mu 要给足。上游用的是带滚子的麦轮 mesh，靠滚子几何提供横向自由度，
-               所以 0.2 就够；本仓用球体近似（见上方 collision 注释），四个点接触
-               承 17 kg，实测 mu=0.2 和 mu=1.0 时轮子都在原地打滑：关节转速完全
-               正确（0.8/0.06 = 13.33 rad/s），但整车 5 s 只前进 0.16 m。
-               提到 5.0 才能让球体真正驱动整车。这是球体近似的代价，不是物理真值。 -->
-          <friction><ode><mu>5.0</mu><mu2>5.0</mu2></ode></friction>
+          <!-- ⚠ mu 保持低值（与上游 pb2025 一致）。这不是"摩擦不够"，而是麦轮近似的
+               核心：圆柱在低摩擦下既能被驱动前进，又允许侧向滑移，横移模式才能生效。
+               把 mu 提高（试过 1.0 / 5.0）会锁死侧向滑移，横移直接失效。 -->
+          <friction><ode><mu>0.6</mu><mu2>0.6</mu2></ode></friction>
         </surface>
       </collision>
     </link>

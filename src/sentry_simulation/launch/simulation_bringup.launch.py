@@ -99,6 +99,26 @@ def generate_launch_description() -> LaunchDescription:
         }.items(),
     )
 
+    # ⚠ robot_state_publisher 必须**最先**起，不能留给 sisyphus_bringup。
+    # 它发布 URDF 的静态 TF（含 big_yaw_link）。pose_adapter 与 cmd_vel_adapter 都要查
+    # 这条链：前者查 big_yaw_link <- mid360_imu_frame 才能算外参，后者查
+    # fake_yaw_base <- big_yaw_link 才能旋转速度。若 RSP 起得比它们晚（原先跟在
+    # sisyphus_bringup 里、t=16 s 才起），两个 adapter 会停在
+    # 'big_yaw_link does not exist' 的等待态，cmd_vel_adapter 按失效语义持续输出**零速**
+    # ——实测 501 条消息全为 0，Nav2 因此永远 "Failed to make progress"。
+    robot_state_publisher = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            PathJoinSubstitution(
+                [
+                    FindPackageShare("sentry_description"),
+                    "launch",
+                    "robot_state_publisher.launch.py",
+                ]
+            )
+        ),
+        launch_arguments={"use_sim_time": "true"}.items(),
+    )
+
     navigation = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             PathJoinSubstitution(
@@ -110,7 +130,8 @@ def generate_launch_description() -> LaunchDescription:
             "start_terrain_obstacles": "true",
             # 定位由上面的 localization 独占，避免两处都起 Point-LIO。
             "start_localization": "false",
-            "start_robot_state_publisher": "true",
+            # RSP 已在本文件最先启动，这里不能再起一份（两个 RSP 会重复发同一批静态 TF）。
+            "start_robot_state_publisher": "false",
             "use_rviz": use_rviz,
         }.items(),
     )
@@ -121,6 +142,9 @@ def generate_launch_description() -> LaunchDescription:
             DeclareLaunchArgument("headless", default_value="true"),
             DeclareLaunchArgument("use_rviz", default_value="false"),
             gazebo,
+            # RSP 紧随 Gazebo：它只发 URDF 静态 TF，不依赖任何运行时数据，越早越好。
+            # 晚于两个 adapter 会让它们卡在等待 big_yaw_link 的状态（见上方注释）。
+            TimerAction(period=4.0, actions=[robot_state_publisher]),
             # 传感器与定位要等 Gazebo 起好 /clock：use_sim_time 的节点在拿到第一个
             # /clock 之前时间恒为 0，此时启动的 TF 全部落在"过去"，容差判定会失败。
             TimerAction(period=6.0, actions=[sensor_pipeline]),

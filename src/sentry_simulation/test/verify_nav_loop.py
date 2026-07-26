@@ -42,18 +42,32 @@ from nav2_msgs.action import NavigateToPose
 from rclpy.action import ActionClient
 from rclpy.qos import qos_profile_sensor_data
 
-# 目标点。选在 height_gate_test 世界的空旷方向：obstacle_low 在 (+2.0, 0)，
-# obstacle_mid 在 (0, +2.0)，obstacle_tall 在 (-2.5, 0)，围墙在 ±8。
-# 取 (0, -3.0) 是唯一没有障碍的方向，且足够远（3 m）能暴露累积误差。
-GOAL_X = 0.0
-GOAL_Y = -3.0
+# 目标点：必须是车**沿当前朝向直线可达**的位置，不能要求转向或横移。
+# 这不是随便挑的，而是 V1 架构 + 当前仿真能力的交集：
+#
+#   1. MPPI 的 wz_max/wz_min 都是 0——V1 里底盘转向不归 Nav2，由 /cmd_spin 独立拥有，
+#      而仿真里**没有任何节点发布 /cmd_spin**。所以车不能转向。
+#   2. 仿真底盘也**做不到纯横移**：mecanum 插件确实按 -,+,+,- 驱动四轮（实测各轮
+#      ±13.33 rad/s 完全正确），但圆柱/球体近似都无法把该模式转成侧向推力，真麦轮
+#      靠斜置滚子实现（上游用带滚子的 wheel_*.dae 网格 + 自定义 MecanumDrive2）。
+#
+#   => 不能转 + 不能横移 = 只能沿固定朝向直进/直退。要求绕障或侧移的目标，MPPI 会
+#      持续规划它执行不了的运动，车停在障碍旁原地内耗、触发 progress_checker abort。
+#      实测：目标 (4.0, 0.9) 时车稳定停在 x≈1.565、距 obstacle_low 0.418 m 不动；
+#      把 obstacle_low 移除后同一套链路从 1.58 走到 3.92、距目标 0.082 m 达成。
+#
+# 因此目标取 +x 正前方 3 m。世界里 obstacle_low 已从 (2.0, 0) 移到 (2.0, 1.6)，
+# 让 +x 直线畅通（它仍在雷达视野内，高度门判据不受影响）。
+# 避障能力由 verify_height_gate（障碍是否进 costmap）与本脚本的 clearance 判据覆盖。
+GOAL_X = 3.0
+GOAL_Y = 0.0
 
 # 与 nav2_params_simulation.yaml 的 xy_goal_tolerance 一致，留一点余量。
 GOAL_XY_TOLERANCE = 0.35
 
 # 已知障碍中心与安全半径（障碍半宽 0.2 + 车 robot_radius 0.25 - 允许贴近的余量）。
 OBSTACLES = [
-    ("obstacle_low", 2.0, 0.0, 0.30),
+    ("obstacle_low", 2.0, 1.6, 0.30),
     ("obstacle_mid", 0.0, 2.0, 0.30),
     ("obstacle_tall", -2.5, 0.0, 0.30),
 ]

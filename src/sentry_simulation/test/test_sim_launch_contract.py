@@ -184,3 +184,18 @@ def test_mecanum_command_topic_matches_ignitions_hardcoded_name(bridge_config):
 
     sdf = (_pkg_dir() / "models" / "sentry" / "model.sdf").read_text(encoding="utf-8")
     assert "<topic>cmd_vel_sim</topic>" not in sdf
+
+
+def test_robot_state_publisher_starts_before_the_tf_consumers():
+    # RSP 发布 URDF 静态 TF（含 big_yaw_link）。pose_adapter 与 cmd_vel_adapter 都要查
+    # 这条链。原先 RSP 跟在 sisyphus_bringup 里（t=16 s）比两个 adapter 晚，导致它们卡在
+    # "big_yaw_link does not exist"，cmd_vel_adapter 按失效语义持续输出零速——实测
+    # 501 条消息全为 0，Nav2 因此永远 Failed to make progress。
+    source = _bringup_source()
+    rsp_at = source.index("actions=[robot_state_publisher]")
+    loc_at = source.index("actions=[localization]")
+    adapter_at = source.index("actions=[cmd_vel_adapter]")
+    assert rsp_at < loc_at < adapter_at
+
+    # 不能同时起两份 RSP（会重复发同一批静态 TF）。
+    assert '"start_robot_state_publisher": "false"' in source

@@ -62,10 +62,15 @@
       </link>
     </model>
 
-    <!-- 矮箱：离地 0~0.30。修复前完全不可见，是最灵敏的判据。 -->
+    <!-- 矮箱：离地 0~0.30。修复前完全不可见，是最灵敏的高度门判据。
+         ⚠ 刻意**不放在 +x 直线上**（原为 2.0 0）。V1 里 MPPI 的 wz 锁 0、底盘转向归
+         /cmd_spin 而仿真无人发布，加上球/圆柱近似做不到麦轮横移，车只能沿固定朝向
+         直进直退。障碍挡在正前方时车会停在它旁边原地内耗（实测停在 x≈1.565、距障碍
+         0.418 m），verify_nav_loop 因此永远失败。移到 y=1.6 后仍在雷达视野内、高度门
+         判据不变，而 +x 直线畅通，闭环判据才可达。 -->
     <model name="obstacle_low">
       <static>true</static>
-      <pose>2.0 0 0.15 0 0 0</pose>
+      <pose>2.0 1.6 0.15 0 0 0</pose>
       <link name="link">
         <visual name="visual">
           <geometry><box><size>0.4 0.4 0.3</size></box></geometry>

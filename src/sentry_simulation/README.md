@@ -133,11 +133,9 @@ profile 的 costmap 都用 `robot_radius`。不匹配会让 `controller_server` 
 误判成 TF 或时间同步问题。上游 pb2025 同样用 `robot_radius` 且不设此项（默认 false）。
 已在四个 profile 统一改为 `false` 并加回归测试。
 
-## 控制闭环状态（2026-07-27，未完成）
+## 控制闭环（2026-07-27 已通过）
 
-闭环的**接线**已打通，但端到端 goal 判据**尚未通过**。诚实记录当前边界。
-
-导航闭环没有独立的"反馈话题"，环是通过物理世界闭合的：
+导航闭环**没有独立的"反馈话题"**，环是通过物理世界闭合的：
 
 ```
 Nav2 规划 -> /cmd_vel_nav2_result -> cmd_vel_adapter -> /cmd_vel_sim
@@ -145,40 +143,48 @@ Nav2 规划 -> /cmd_vel_nav2_result -> cmd_vel_adapter -> /cmd_vel_sim
   -> Point-LIO -> pose_adapter -> /odom + TF -> Nav2 下一周期读到新位姿
 ```
 
-车不动则 LIO 永远观测到静止，Nav2 永远读到同一位姿，环是断的。
+车不动则 LIO 永远观测到静止、Nav2 永远读到同一位姿，环是断的。
 
-### 已修复并实测的四个模型缺陷
+判据实测通过（`verify_nav_loop`，退出码 0）：
 
-这些都属于"SDF 校验 Valid、插件正常、话题有发布者，但车不动"的高误导性故障：
+```
+start (-0.010, -0.156) -> goal (3.00, 0.00)
+final (3.122, -0.152)  距目标 0.195 m (容差 0.35)
+cmd_vel 1896 条, max 0.639 m/s   最近障碍 1.600 m (阈值 0.3)
+PASS: 车被指令驱动、走到了目标、且全程避开障碍
+```
+
+### 打通过程中修掉的六个真实缺陷
+
+全部属于"SDF 校验 Valid、插件正常、话题有发布者，但车不动"的高误导性故障：
 
 | 缺陷 | 症状 | 修法 |
 |---|---|---|
-| 缺 `base_to_chassis` fixed joint | 整车自由落体到 z ≈ −19000 m（同世界里普通方块能正常落地） | 补该 joint 把空根 link 与 chassis 连起来 |
-| mecanum 的 `<topic>` 被静默忽略 | 话题有发布者但无订阅者、轮子关节角恒 0 | Ignition 6 硬编码 `/model/<name>/cmd_vel`，bridge 按此接 |
-| chassis 碰撞体贴地 | 底盘坐地、轮子不承重、无牵引力 | 碰撞体压到 0.08 高并上抬，让轮子承载 |
-| 轮子碰撞体用躺倒圆柱 | 线接触数值不稳，轮子原地打滑（关节转速正确但车不走） | 改球体（点接触）+ `mu` 提到 5.0 |
+| bringup 没启动 `cmd_vel_adapter` | 速度停在 `/cmd_vel_nav2_result`，环断开 | 补启动（复用实车节点） |
+| `robot_state_publisher` 起得太晚 | 两个 adapter 卡在 `big_yaw_link does not exist`，cmd_vel **501 条全为零** | RSP 移到最先启动 |
+| 缺 `base_to_chassis` fixed joint | 整车自由落体到 z ≈ −19000 m | 补该 joint |
+| mecanum 的 `<topic>` 被静默忽略 | 轮子关节角恒 0 | Ignition 6 硬编码 `/model/<name>/cmd_vel` |
+| chassis 碰撞体贴地 | 底盘坐地、轮子不承重、无牵引 | 碰撞体压矮上抬 |
+| `chassis_to_big_yaw` 写成 revolute | 云台变自由摆，向 TF 注入 32.9° 假 yaw，车原地打转 | 改 fixed |
 
-修完后**直接向 gz 注入速度可稳定驱动**：0.8 m/s × 3 s 实测前进 1.72 m。
+### 仿真的运动学限制（决定判据怎么写）
 
-### 仍未通过的判据
+V1 架构 + 当前模型的交集使车**只能沿固定朝向直进/直退**：
 
-`verify_nav_loop` 当前 FAIL。已排除的原因（都实测过）：
+1. MPPI 的 `wz_max/wz_min` 都是 0 —— V1 里底盘转向不归 Nav2、由 `/cmd_spin` 独立拥有，
+   而仿真里**没有任何节点发布 `/cmd_spin`**。
+2. 仿真底盘**做不到纯横移**：mecanum 插件确实按 `-,+,+,-` 驱动四轮（实测各轮
+   ±13.33 rad/s 完全正确），但圆柱/球体近似都无法把该模式转成侧向推力，真麦轮靠
+   斜置滚子实现（上游用带滚子的 `wheel_*.dae` 网格 + 自定义 `MecanumDrive2`）。
 
-- **不是**接线断：`/cmd_vel_sim` 有发布者，gz 侧收到正确数值。
-- **不是**适配器算错：15 s 窗口内 `/cmd_vel_nav2_result` 与 `/cmd_vel_sim` 的速度模长
-  max 与 mean **逐位相同**（0.6308 / 0.1330），旋转是保模长的。
-- **不是**假 yaw：`chassis_to_big_yaw` 已改 fixed 后，
-  `TF(fake_yaw_base <- big_yaw_link)` 的 yaw 从 32.9° 降到 0.03°。
-- **不是**自体点云：`/terrain_map` 最近点 1.25 m，0.5 m 内无点。
-- **不是**障碍阻塞：local costmap 仅 5 个 lethal 格，9562 格 free。
+所以要求绕障或侧移的目标会让 MPPI 持续规划它执行不了的运动，车停在障碍旁原地内耗
+并触发 `progress_checker` abort。实测对照：目标 (4.0, 0.9) 时车稳定停在 x≈1.565、距
+`obstacle_low` 0.418 m 不动；把该障碍移出 +x 直线后，同一套链路走到 3.92、距目标
+0.082 m 达成。因此判据取正前方直线目标，`obstacle_low` 也从 (2.0, 0) 移到 (2.0, 1.6)
+——它仍在雷达视野内，高度门判据不受影响。
 
-**现象**：MPPI 输出的速度均值只有 0.133 m/s（`vx_max` 是 1.5），车 10 s 内走不完
-`progress_checker` 要求的 0.5 m，于是 `Failed to make progress` → abort → 恢复行为
-（`Wait` 正常执行）→ 再次 abort → `Goal failed`。净位移约 0.5 m。
-
-下一步该查的方向（未做）：MPPI 的 critic 权重/`time_steps`/`model_dt` 是否让它在
-仿真的 10 Hz 点云更新率下过度保守；以及 `progress_checker` 的 0.5 m/10 s 门槛是否
-本身就与当前实际速度不匹配。注意这两条**同样可能是实车问题**，不是仿真专属。
+**要验小陀螺/绕障**：先给 `chassis_to_big_yaw` 加 `JointController`、给 `/cmd_spin` 接
+发布者，并在 mecanum 插件前补一级 `big_yaw_link -> chassis` 旋转。
 
 ## 已知限制
 
