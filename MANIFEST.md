@@ -12,6 +12,7 @@
 - `src/sentry_bridge/` — 比赛串口唯一 owner（同上，当前 mock 节点，S2 真实化）
 - `src/sentry_bringup/` — launch 编排入口（同上）
 - `src/sisyphus_nav/` — Nav2 配置（MPPI + SmacPlanner2D + 完整 Recovery BT）+ `odom_bridge`（新建于 sisyphus_nav_ws，S1 阶段迁入本仓）
+- `src/sentry_simulation/` — Ignition Gazebo 仿真（2026-07-26 新建）。仿真 SDF 的雷达安装几何与 `sentry_description` 的 URDF 逐字同源并由测试强制；只提供传感器数据，定位与导航复用实车 launch。用于在无实车时验证感知几何（costmap 高度门等）
 - `src/small_gicp_relocalization/` — GICP 重定位（S2.B fork 自 ITL_SentryUpstream @ e327af97，加 `tf_publish_with_odom_stamp` 参数修复 P0 时间戳）
 - `src/pb_nav2_plugins/` — Nav2 扩展插件（S2.F.1 fork 自 ITL_SentryUpstream @ e327af97，加 `pb_nav2_costmap_layers` 唯一库名修复，避免与 Nav2 自身 `liblayers.so` 冲突）
 - `src/point_lio/` — Point-LIO 里程计（2026-07-26 fork 自 ITL_SentryUpstream @ e327af97，修 `laserMapping.cpp` 两处 `reserve()` 后下标写入的越界 UB）
@@ -104,3 +105,4 @@
 - 2026-07-07：S2.F.1 把 `pb_nav2_plugins` 从上游通用 symlink 升级为本仓真源码（fork 自 `e327af97`），原因：NUC mock 暴露上游 costmap 插件库名 `layers` 安装为 `liblayers.so`，会与 Nav2 自身库冲突并触发 `dlopen undefined symbol`；本仓 fork 改为唯一库名 `pb_nav2_costmap_layers`
 - 2026-07-17：第一版纯 Point-LIO + 手摆导航采用预建二维栅格图，新增上游 `pointcloud_to_laserscan` symlink，供 terrain 点云转换为 slam_toolbox 的 LaserScan 输入。
 - 2026-07-26：把 `point_lio` 从上游通用 symlink 升级为本仓真源码（fork 自 `e327af97`），原因：审查发现 `src/laserMapping.cpp` 对全局 `crossmat_list`/`pbody_list` 只 `reserve()` 就用 `operator[]` 写入，是标准越界 UB（Release 下可致偶发崩溃或静默内存破坏），symlink 只读不可改。fork 中改为 `resize()`，并剔除上游遗留的 43 MB `PCD/*.pcd` 运行产物（保留空目录，代码用它作运行时写出路径）。
+- 2026-07-26（晚间）：新增本仓自有包 `sentry_simulation`（Ignition Gazebo / gz-sim 6）。动机：暑假无实车，而 costmap 高度门错位这类缺陷只在"点云真实存在且几何正确"时才暴露（频率级、存在性级检查全部通过）。设计约束：仿真 SDF 的 mid360 安装位姿与 `sentry_description/urdf/sentry.urdf.xacro` 逐字一致并由 `test_sim_geometry_matches_urdf.py` 强制——上游 pb2025 的同名模型 IMU 离地 0.3806 m 而本仓实车是 0.49690 m，沿用会让仿真结论迁移不到实车。不复用上游 `rmoss_gz_plugins` 的自定义插件（只用 Ignition 自带 `mecanum-drive-system`），不建模云台 pitch/装甲板/发射机构。另新增 `sisyphus_nav/config/nav2_params_simulation.yaml` 与 `sentry_localization/config/point_lio_mid360_simulation.yaml`，均由实车配置派生且由测试逐键断言"除白名单项外完全一致"。
