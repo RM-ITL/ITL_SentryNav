@@ -19,6 +19,7 @@ set(dependencies
 )
 
 add_library(${PROJECT_NAME}_core
+  src/mid360_message_contract.cpp
   src/mid360_mock_pipeline.cpp
 )
 target_include_directories(${PROJECT_NAME}_core PUBLIC
@@ -39,7 +40,7 @@ target_compile_features(${PROJECT_NAME}_node_lib PUBLIC cxx_std_17)
 ament_target_dependencies(${PROJECT_NAME}_node_lib ${dependencies})
 
 add_executable(mid360_pipeline_node src/mid360_pipeline_main.cpp)
-target_link_libraries(mid360_pipeline_node ${PROJECT_NAME}_node_lib)
+target_link_libraries(mid360_pipeline_node ${PROJECT_NAME}_node_lib ${PROJECT_NAME}_core)
 ament_target_dependencies(mid360_pipeline_node ${dependencies})
 
 install(TARGETS

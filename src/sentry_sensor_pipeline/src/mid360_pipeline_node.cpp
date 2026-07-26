@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <chrono>
 
+#include "sentry_sensor_pipeline/mid360_message_contract.hpp"
+
 namespace sentry_sensor_pipeline
 {
 
@@ -20,13 +22,15 @@ Mid360PipelineNode::Mid360PipelineNode(const rclcpp::NodeOptions & options)
   received_any_cloud_(false),
   received_any_imu_(false)
 {
-  input_cloud_topic_ = declare_parameter<std::string>("input_cloud_topic", "/livox/lidar");
+  input_cloud_topic_ =
+    declare_parameter<std::string>("input_cloud_topic", "/livox/lidar/pointcloud");
   input_imu_topic_ = declare_parameter<std::string>("input_imu_topic", "/livox/imu");
   output_cloud_topic_ =
     declare_parameter<std::string>("output_cloud_topic", "/sensor/mid360/cloud");
   output_imu_topic_ = declare_parameter<std::string>("output_imu_topic", "/sensor/mid360/imu");
   output_health_topic_ =
     declare_parameter<std::string>("output_health_topic", "/sensor/mid360/health");
+  output_imu_frame_ = declare_parameter<std::string>("output_imu_frame", "mid360_imu_frame");
 
   expected_cloud_hz_ = declare_parameter<double>("expected_cloud_hz", 10.0);
   expected_imu_hz_ = declare_parameter<double>("expected_imu_hz", 200.0);
@@ -59,8 +63,8 @@ Mid360PipelineNode::Mid360PipelineNode(const rclcpp::NodeOptions & options)
   RCLCPP_INFO(
     get_logger(), "  in:  %s, %s", input_cloud_topic_.c_str(), input_imu_topic_.c_str());
   RCLCPP_INFO(
-    get_logger(), "  out: %s, %s, %s", output_cloud_topic_.c_str(), output_imu_topic_.c_str(),
-    output_health_topic_.c_str());
+    get_logger(), "  out: %s, %s [%s], %s", output_cloud_topic_.c_str(),
+    output_imu_topic_.c_str(), output_imu_frame_.c_str(), output_health_topic_.c_str());
 }
 
 void Mid360PipelineNode::pruneWindow(std::deque<rclcpp::Time> & window, const rclcpp::Time & now)
@@ -88,7 +92,7 @@ void Mid360PipelineNode::onImu(sensor_msgs::msg::Imu::ConstSharedPtr msg)
   pruneWindow(imu_arrivals_, now);
   last_imu_stamp_ = rclcpp::Time(msg->header.stamp, RCL_ROS_TIME);
   received_any_imu_ = true;
-  imu_pub_->publish(*msg);
+  imu_pub_->publish(normalizeMid360ImuFrame(*msg, output_imu_frame_));
 }
 
 void Mid360PipelineNode::onHealthTick()

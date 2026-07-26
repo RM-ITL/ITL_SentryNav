@@ -9,11 +9,12 @@ from launch_ros.actions import Node
 
 def generate_launch_description() -> LaunchDescription:
     args = [
-        DeclareLaunchArgument("input_cloud_topic", default_value="/livox/lidar"),
+        DeclareLaunchArgument("input_cloud_topic", default_value="/livox/lidar/pointcloud"),
         DeclareLaunchArgument("input_imu_topic", default_value="/livox/imu"),
         DeclareLaunchArgument("output_cloud_topic", default_value="/sensor/mid360/cloud"),
         DeclareLaunchArgument("output_imu_topic", default_value="/sensor/mid360/imu"),
         DeclareLaunchArgument("output_health_topic", default_value="/sensor/mid360/health"),
+        DeclareLaunchArgument("output_imu_frame", default_value="mid360_imu_frame"),
         DeclareLaunchArgument("expected_cloud_hz", default_value="10.0"),
         DeclareLaunchArgument("expected_imu_hz", default_value="200.0"),
         DeclareLaunchArgument("min_cloud_hz", default_value="5.0"),
@@ -34,6 +35,7 @@ def generate_launch_description() -> LaunchDescription:
                 "output_cloud_topic": LaunchConfiguration("output_cloud_topic"),
                 "output_imu_topic": LaunchConfiguration("output_imu_topic"),
                 "output_health_topic": LaunchConfiguration("output_health_topic"),
+                "output_imu_frame": LaunchConfiguration("output_imu_frame"),
                 "expected_cloud_hz": LaunchConfiguration("expected_cloud_hz"),
                 "expected_imu_hz": LaunchConfiguration("expected_imu_hz"),
                 "min_cloud_hz": LaunchConfiguration("min_cloud_hz"),

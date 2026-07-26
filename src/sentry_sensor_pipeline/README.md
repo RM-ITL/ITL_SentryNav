@@ -1,34 +1,22 @@
 # sentry_sensor_pipeline
 
-`sentry_sensor_pipeline` defines the primary Mid360 sensor path for `ITL_SentryNav`. It standardizes sensor streams before localization and Nav2 consume them.
+`sentry_sensor_pipeline` 是 Mid360 驱动输出与本项目稳定消息契约之间的边界层，不负责定位、TF 估计、规划或控制。
 
-## Boundary
+## 运行时数据契约
 
-- Owns: Mid360 raw input contract, timestamp checks, extrinsics availability checks, standardized point cloud and scan output contracts, and `SensorHealth` degraded semantics.
-- Does not own: `map -> odom`, localization, LIO, ICP, AMCL, EKF, Nav2 planning, serial bridge logic, chassis control, gimbal control, or Odin device integration.
-- Outputs standardized sensor topics only. Pose estimation and dynamic global transforms belong to future localization packages.
+| 输入 | 类型/实际语义 | 输出 | 处理 |
+| --- | --- | --- | --- |
+| `/livox/lidar/pointcloud` | `sensor_msgs/msg/PointCloud2`，`mid360_frame` | `/sensor/mid360/cloud` | 原样转发，保留测量时间戳和 frame。 |
+| `/livox/imu` | `sensor_msgs/msg/Imu`，数值属于 Mid360 内置 IMU，驱动标签为 `livox_frame` | `/sensor/mid360/imu` | 仅把标签规范化为 `mid360_imu_frame`，不旋转、不平移、不改时间戳或测量值。 |
+| 两路到达频率 | cloud 10 Hz、IMU 200 Hz 期望值 | `/sensor/mid360/health` | 滑动窗口检测缺流/低频并发布 `SensorHealth`。 |
 
-## Mid360 primary path
+Point-LIO 的点云仍直接订阅 `/livox/lidar` 的 `livox_ros_driver2/CustomMsg`，以保留逐点时间；IMU 则订阅规范化后的 `/sensor/mid360/imu`。`xfer_format=4` 时驱动同时提供这两种点云输出。
 
-- Raw input topic: `mid360/points_raw` (`sensor_msgs/msg/PointCloud2`).
-- Raw input frame: `mid360_frame`, mounted by `sentry_description` under `big_yaw_link`.
-- Required input timestamp: the raw cloud header stamp is the measurement time and is preserved on normalized outputs.
-- Required extrinsics: a valid `mid360_frame -> big_yaw_link` static transform must exist before consumers treat the stream as healthy.
-- Standardized point cloud output: `sentry_sensor_pipeline/mid360/points` (`sensor_msgs/msg/PointCloud2`) in `big_yaw_link` semantics with the source measurement stamp.
-- Standardized scan output: `sentry_sensor_pipeline/mid360/scan` (`sensor_msgs/msg/LaserScan`) in `big_yaw_link` semantics with the source measurement stamp.
-- Health output: `sentry_sensor_pipeline/mid360/health` (`sentry_interfaces/msg/SensorHealth`) with `sensor_name=mid360`.
+## Frame 边界
 
-## Degraded behavior
+- `mid360_frame` 是官方点云 O-XYZ 测量坐标系。
+- `mid360_imu_frame` 是内置 IMU 原点；三轴与点云坐标系同向，但原点不同。
+- IMU 转发只修正错误/不可查询的消息标签，不执行数值坐标变换。
+- PointCloud2 转发不声称已变换到 `big_yaw_link`。
 
-- Valid sample: input is present, newer than `0.2 s`, has extrinsics, and has no timestamp anomaly; health is healthy and not degraded.
-- Stale or absent stream: health is degraded with diagnostic `mid360 stream stale or absent`.
-- Missing extrinsics: health is degraded with diagnostic `mid360 extrinsics missing`.
-- Timestamp anomaly: health is degraded with diagnostic `mid360 timestamp anomaly`.
-
-## Mock pipeline
-
-The current package intentionally implements a small pure C++ mockable normalization library instead of binding to hardware. `normalizeMid360Sample()` accepts a `Mid360MockInput`, applies the contract checks above, returns normalized `PointCloud2` and `LaserScan` headers, and reuses `sentry_interfaces/msg/SensorHealth` for degraded semantics.
-
-## Odin overlay
-
-Odin support is optional. The default `sentry_sensor_pipeline` package has no Odin SDK dependency, no Odin device assumption, and no dependency on `sentry_odin_overlay`. Use `sentry_odin_overlay` only as an opt-in overlay when that package is explicitly unignored and configured outside the default build.
+严格坐标定义和证据等级见 `docs/reference/COORDINATE_TF_CONTRACT.md`。`normalizeMid360Sample()` 及其 mock 类型是早期契约测试辅助代码，不代表当前硬件运行路径。

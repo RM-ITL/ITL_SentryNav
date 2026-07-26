@@ -30,6 +30,7 @@ private:
   std::string output_cloud_topic_;
   std::string output_imu_topic_;
   std::string output_health_topic_;
+  std::string output_imu_frame_;
 
   double expected_cloud_hz_;
   double expected_imu_hz_;

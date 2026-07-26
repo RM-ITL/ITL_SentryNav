@@ -1,4 +1,5 @@
 #include "gtest/gtest.h"
+#include "sentry_sensor_pipeline/mid360_message_contract.hpp"
 #include "sentry_sensor_pipeline/mid360_mock_pipeline.hpp"
 
 namespace
@@ -70,4 +71,23 @@ TEST(Mid360MockPipeline, DegradesTimestampAnomaly)
   auto future = validInput();
   future.age_s = -0.06;
   expectDegraded(future, "mid360 timestamp anomaly");
+}
+
+TEST(Mid360MessageContract, RelabelsImuWithoutChangingMeasurement)
+{
+  sensor_msgs::msg::Imu input;
+  input.header.frame_id = "livox_frame";
+  input.header.stamp.sec = 42;
+  input.angular_velocity.x = 1.25;
+  input.linear_acceleration.z = -0.75;
+  input.angular_velocity_covariance[0] = 0.02;
+
+  const auto output =
+    sentry_sensor_pipeline::normalizeMid360ImuFrame(input, "mid360_imu_frame");
+
+  EXPECT_EQ(output.header.frame_id, "mid360_imu_frame");
+  EXPECT_EQ(output.header.stamp.sec, 42);
+  EXPECT_DOUBLE_EQ(output.angular_velocity.x, 1.25);
+  EXPECT_DOUBLE_EQ(output.linear_acceleration.z, -0.75);
+  EXPECT_DOUBLE_EQ(output.angular_velocity_covariance[0], 0.02);
 }

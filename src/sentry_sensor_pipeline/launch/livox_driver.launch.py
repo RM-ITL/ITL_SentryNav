@@ -2,8 +2,9 @@
 
 本仓 fork 自 pb2025 `msg_MID360_local_launch.py`，但用本仓 config（不依赖 ITL_SentryUpstream 的 _local.json）。
 
-frame_id 设为 `mid360_frame` 与 sentry_description URDF 对齐（URDF 里挂载帧名为 mid360_frame），
-覆盖 livox driver 默认的 livox_frame。
+frame_id 设为 `mid360_frame`，用于 PointCloud2/CustomMsg 点云标签。当前上游驱动的
+原始 IMU 标签仍硬编码为 `livox_frame`，由 mid360_pipeline 边界层规范化为
+`mid360_imu_frame`；本参数不控制 IMU 标签。
 """
 # pyright: reportMissingImports=false, reportAttributeAccessIssue=false
 
@@ -32,7 +33,7 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument(
             "frame_id",
             default_value="mid360_frame",
-            description="frame_id stamped on PointCloud2 / Imu (aligned with sentry_description URDF).",
+            description="frame_id stamped on PointCloud2/CustomMsg lidar output; it does not control raw IMU labels.",
         ),
         DeclareLaunchArgument("publish_freq", default_value="10.0"),
         DeclareLaunchArgument("xfer_format", default_value="4"),
