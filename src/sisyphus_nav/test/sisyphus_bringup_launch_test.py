@@ -1,8 +1,10 @@
 import importlib.util
+import math
 import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import yaml
 from launch.actions import DeclareLaunchArgument
 from launch_ros.actions import Node
 
@@ -25,6 +27,15 @@ def _load_navigation_module():
     return module
 
 
+def _load_local_rviz_module():
+    launch_file = Path(__file__).parents[1] / "launch" / "local_rviz.launch.py"
+    spec = importlib.util.spec_from_file_location("sisyphus_local_rviz_launch", launch_file)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
 def _declare_launch_argument_names(launch_description):
     names = set()
     for entity in launch_description.entities:
@@ -33,14 +44,157 @@ def _declare_launch_argument_names(launch_description):
     return names
 
 
+def _iter_rviz_displays(displays):
+    for display in displays:
+        yield display
+        yield from _iter_rviz_displays(display.get("Displays", []))
+
+
+def test_local_rviz_is_an_independent_boolean_controlled_entry():
+    module = _load_local_rviz_module()
+    description = module.generate_launch_description()
+    names = _declare_launch_argument_names(description)
+
+    assert {
+        "use_local_rviz",
+        "rviz_config",
+        "use_sim_time",
+        "ros_domain_id",
+        "rmw_implementation",
+    }.issubset(names)
+
+    rviz_nodes = [
+        entity
+        for entity in description.entities
+        if isinstance(entity, Node) and str(entity.node_executable) == "rviz2"
+    ]
+    assert len(rviz_nodes) == 1
+
+    source = (Path(__file__).parents[1] / "launch" / "local_rviz.launch.py").read_text(
+        encoding="utf-8"
+    )
+    assert "condition=IfCondition(use_local_rviz)" in source
+    assert '"ROS_LOCALHOST_ONLY": "0"' in source
+    assert "sentry_bringup" not in source
+    assert "competition.launch.py" not in source
+
+
+def test_remote_rviz_profile_shows_navigation_and_keeps_pointclouds_off():
+    config_file = Path(__file__).parents[1] / "rviz" / "remote_navigation.rviz"
+    config = yaml.safe_load(config_file.read_text(encoding="utf-8"))
+    manager = config["Visualization Manager"]
+    displays = list(_iter_rviz_displays(manager["Displays"]))
+    by_name = {display.get("Name"): display for display in displays}
+
+    assert manager["Global Options"]["Fixed Frame"] == "map"
+    assert by_name["运行地图"]["Topic"]["Value"] == "/map"
+    assert by_name["运行地图"]["Topic"]["Durability Policy"] == "Transient Local"
+    assert by_name["机器人模型"]["Description Topic"]["Value"] == "/robot_description"
+    assert by_name["里程计轨迹"]["Topic"]["Value"] == "/odom"
+    assert by_name["里程计轨迹"]["Topic"]["Reliability Policy"] == "Best Effort"
+    assert by_name["全局代价地图"]["Topic"]["Value"] == "/global_costmap/costmap"
+    assert by_name["局部代价地图"]["Topic"]["Value"] == "/local_costmap/costmap"
+    assert by_name["全局路径"]["Topic"]["Value"] == "/plan"
+    assert by_name["底盘轮廓"]["Topic"]["Value"] == "/local_costmap/published_footprint"
+    assert by_name["TF"]["Enabled"] is True
+
+    heavy_displays = [
+        display
+        for display in displays
+        if display.get("Class") == "rviz_default_plugins/PointCloud2"
+    ]
+    assert {display["Topic"]["Value"] for display in heavy_displays} == {
+        "/terrain_map_ext",
+        "/terrain_map",
+        "/registered_scan",
+        "/livox/lidar/pointcloud",
+    }
+    assert all(display["Enabled"] is False for display in heavy_displays)
+    assert all(display["Value"] is False for display in heavy_displays)
+
+    assert any(
+        panel["Class"] == "nav2_rviz_plugins/Navigation 2"
+        for panel in config["Panels"]
+    )
+    assert any(
+        tool["Class"] == "nav2_rviz_plugins/GoalTool" for tool in manager["Tools"]
+    )
+
+
+def test_mid360_raw_rviz_profile_uses_driver_topic_and_sensor_frame():
+    config_file = Path(__file__).parents[1] / "rviz" / "mid360_raw.rviz"
+    config = yaml.safe_load(config_file.read_text(encoding="utf-8"))
+    manager = config["Visualization Manager"]
+    displays = list(_iter_rviz_displays(manager["Displays"]))
+    clouds = [
+        display
+        for display in displays
+        if display.get("Class") == "rviz_default_plugins/PointCloud2"
+    ]
+
+    assert manager["Global Options"]["Fixed Frame"] == "mid360_frame"
+    assert len(clouds) == 1
+    assert clouds[0]["Topic"]["Value"] == "/livox/lidar/pointcloud"
+    assert clouds[0]["Topic"]["Reliability Policy"] == "Best Effort"
+    assert clouds[0]["Enabled"] is True
+    assert clouds[0]["Value"] is True
+    assert not any(
+        panel["Class"] == "nav2_rviz_plugins/Navigation 2"
+        for panel in config["Panels"]
+    )
+
+
+def test_nav_workflow_exposes_local_rviz_without_remote_process_ownership():
+    script = Path(__file__).parents[3] / "nav.sh"
+    text = script.read_text(encoding="utf-8")
+
+    assert "cmd_local_rviz" in text
+    assert 'local-rviz|rviz) cmd_local_rviz "${2:-true}"' in text
+    assert 'raw-rviz)     cmd_local_rviz "${2:-true}" "raw"' in text
+    assert "mid360_raw.rviz" in text
+    assert "use_local_rviz:=\"${enabled}\"" in text
+    assert "ROS_LOCALHOST_ONLY=0" in text
+    assert "SENTRY_ROS_DOMAIN_ID" in text
+    assert "competition.launch.py 请保持 use_rviz:=false" in text
+
+
 def test_declares_v1_owner_disable_switches():
     module = _load_sisyphus_bringup_module()
 
     names = _declare_launch_argument_names(module.generate_launch_description())
 
     assert "start_localization" in names
+    assert "start_map_server" in names
     assert "start_odom_bridge" in names
     assert "start_robot_state_publisher" in names
+
+
+def test_declares_opt_in_terrain_obstacle_switches():
+    module = _load_sisyphus_bringup_module()
+
+    names = _declare_launch_argument_names(module.generate_launch_description())
+
+    assert "start_terrain_obstacles" in names
+    assert "params_file" in names
+
+
+def test_declares_legacy_nav_validation_switch():
+    module = _load_sisyphus_bringup_module()
+
+    names = _declare_launch_argument_names(module.generate_launch_description())
+
+    assert "legacy_nav_validation" in names
+
+
+def test_legacy_nav_validation_switch_reaches_navigation_launch():
+    source = (
+        Path(__file__).parents[1] / "launch" / "sisyphus_bringup.launch.py"
+    ).read_text(encoding="utf-8")
+    navigation_block = source.split(
+        "# ── Navigation", maxsplit=1
+    )[1].split("# ── Odom bridge", maxsplit=1)[0]
+
+    assert '"legacy_nav_validation": legacy_nav_validation_str' in navigation_block
 
 
 def test_flag_parser_treats_false_variants_as_disabled():
@@ -51,6 +205,20 @@ def test_flag_parser_treats_false_variants_as_disabled():
     assert module._is_enabled("no") is False
     assert module._is_enabled("true") is True
     assert module._is_enabled("1") is True
+
+
+def test_params_file_selection_keeps_default_profile_reversible():
+    module = _load_sisyphus_bringup_module()
+    share_dir = "/tmp/sisyphus_nav"
+
+    assert module._select_params_file(share_dir, "", "false").endswith("/config/nav2_params.yaml")
+    assert module._select_params_file(share_dir, "", "true").endswith(
+        "/config/nav2_params_terrain.yaml"
+    )
+    assert module._select_params_file(share_dir, "/tmp/custom.yaml", "true") == "/tmp/custom.yaml"
+    assert module._select_params_file(share_dir, "", "true", "true").endswith(
+        "/config/nav2_params_terrain_static.yaml"
+    )
 
 
 def test_navigation_does_not_launch_dead_velocity_smoother():
@@ -65,6 +233,64 @@ def test_navigation_does_not_launch_dead_velocity_smoother():
 
     assert "velocity_smoother" not in module.LIFECYCLE_NODES
     assert "velocity_smoother" not in executables
+
+
+def test_navigation_controller_has_default_and_validation_branches():
+    module = _load_navigation_module()
+    entities = module.generate_launch_description().entities
+
+    controller_nodes = [
+        entity
+        for entity in entities
+        if isinstance(entity, Node)
+        and str(entity.node_executable) == "controller_server"
+    ]
+
+    assert len(controller_nodes) == 2
+    source = (Path(__file__).parents[1] / "launch" / "navigation.launch.py").read_text(
+        encoding="utf-8"
+    )
+    assert "UnlessCondition(legacy_nav_validation)" in source
+    assert "IfCondition(legacy_nav_validation)" in source
+    assert "nav2_legacy_validation_overrides.yaml" in source
+
+
+def test_legacy_validation_profile_is_xy_only_and_low_speed():
+    params_file = (
+        Path(__file__).parents[1]
+        / "config"
+        / "nav2_legacy_validation_overrides.yaml"
+    )
+    params = yaml.safe_load(params_file.read_text(encoding="utf-8"))[
+        "controller_server"
+    ]["ros__parameters"]
+
+    assert params["goal_checker_plugins"] == ["xy_only_goal_checker"]
+    assert (
+        params["xy_only_goal_checker"]["plugin"]
+        == "nav2_controller::SimpleGoalChecker"
+    )
+    assert params["xy_only_goal_checker"]["yaw_goal_tolerance"] > math.pi
+    assert params["xy_only_goal_checker"]["xy_goal_tolerance"] == 0.10
+
+    controller = params["FollowPath"]
+    assert controller["vx_min"] == -0.35
+    assert controller["vx_max"] == 0.35
+    assert controller["vy_min"] == -0.35
+    assert controller["vy_max"] == 0.35
+    assert controller["wz_min"] == 0.0
+    assert controller["wz_max"] == 0.0
+
+
+def test_map_server_use_sim_time_is_converted_to_bool():
+    module = _load_sisyphus_bringup_module()
+
+    assert module._is_enabled("false") is False
+    source = (
+        Path(__file__).parents[1] / "launch" / "sisyphus_bringup.launch.py"
+    ).read_text(encoding="utf-8")
+    assert "use_sim_time = _is_enabled(use_sim_time_str)" in source
+    assert '"use_sim_time": use_sim_time,' in source
 
 
 def test_recovery_tree_removes_spin_but_keeps_translation_recovery():
@@ -90,11 +316,397 @@ def test_behavior_plugins_do_not_advertise_unused_spin_plugin():
     assert "nav2_behaviors/Spin" not in text
 
 
-def test_through_poses_bt_is_explicitly_marked_s2_5_placeholder():
-    params_file = Path(__file__).parents[1] / "config" / "nav2_params.yaml"
-    text = params_file.read_text(encoding="utf-8")
+def test_through_poses_uses_its_own_multi_goal_tree():
+    # 此前三个 profile 的 default_nav_through_poses_bt_xml 都错指单目标树
+    # navigate_w_recovery.xml（自标注 S2.5 占位）：那棵树用 ComputePathToPose 读
+    # {goal}，而 NavigateThroughPoses action 填的是 {goals} 数组，二者不匹配。
+    # 现在指向独立的 through_poses 树，且该树必须真的用 {goals} + RemovePassedGoals。
+    for profile in ALL_NAV2_PROFILES:
+        text = (Path(__file__).parents[1] / "config" / profile).read_text(encoding="utf-8")
+        through = re.search(r"default_nav_through_poses_bt_xml:\s*(.+)", text)
+        to_pose = re.search(r"default_nav_to_pose_bt_xml:\s*(.+)", text)
+        assert through is not None and to_pose is not None, profile
+        through_xml = through.group(1).strip()
+        to_pose_xml = to_pose.group(1).strip()
+        assert through_xml != to_pose_xml, profile
+        assert through_xml.endswith("navigate_through_poses_w_recovery.xml"), profile
 
-    assert "default_nav_through_poses_bt_xml" in text
-    assert "S2.5" in text
-    assert "through_poses" in text
-    assert "S3" in text
+    tree_file = (
+        Path(__file__).parents[1] / "behavior_trees" / "navigate_through_poses_w_recovery.xml"
+    )
+    root = ET.fromstring(tree_file.read_text(encoding="utf-8"))
+    tags = {node.tag for node in root.iter()}
+    assert "ComputePathThroughPoses" in tags
+    assert "RemovePassedGoals" in tags
+    assert "ComputePathToPose" not in tags
+    # V1 下 cmd_vel_adapter 丢弃 Nav2 的 angular.z 且 MPPI wz=0，Spin 结构性无效。
+    assert "Spin" not in tags
+
+
+# ── S2.F.1 dry-run 前置 CV 修复回归测试 ───────────────────────────
+
+
+def _read_nav2_params_text():
+    params_file = Path(__file__).parents[1] / "config" / "nav2_params.yaml"
+    return params_file.read_text(encoding="utf-8")
+
+
+def _read_terrain_params_text():
+    params_file = Path(__file__).parents[1] / "config" / "nav2_params_terrain.yaml"
+    return params_file.read_text(encoding="utf-8")
+
+
+def _read_static_terrain_params_text():
+    params_file = Path(__file__).parents[1] / "config" / "nav2_params_terrain_static.yaml"
+    return params_file.read_text(encoding="utf-8")
+
+
+def _assert_yaml_has_no_duplicate_keys(text):
+    class UniqueKeyLoader(yaml.SafeLoader):
+        pass
+
+    def construct_mapping(loader, node, deep=False):
+        mapping = {}
+        seen = set()
+        for key_node, value_node in node.value:
+            key = loader.construct_object(key_node, deep=deep)
+            assert key not in seen, (
+                f"Duplicate YAML key {key!r} at line {key_node.start_mark.line + 1}"
+            )
+            seen.add(key)
+            mapping[key] = loader.construct_object(value_node, deep=deep)
+        return mapping
+
+    UniqueKeyLoader.add_constructor(
+        yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, construct_mapping
+    )
+    yaml.load(text, Loader=UniqueKeyLoader)
+
+
+def _parse_mppi_critics(text):
+    critics_line = re.search(r"critics:\s*\[(.*?)\]", text)
+    assert critics_line is not None, "FollowPath.critics list not found"
+    return {item.strip() for item in critics_line.group(1).split(",")}
+
+
+def test_mppi_uses_omni_motion_model_not_diffdrive():
+    # CV-1: 锁 yaw 全向底盘必须用 Omni；DiffDrive 会强制 vy≡0，车到不了任意 2D 目标。
+    text = _read_nav2_params_text()
+
+    motion_model = re.search(r"motion_model:\s*\"?(\w+)\"?", text)
+    assert motion_model is not None
+    assert motion_model.group(1) == "Omni"
+    assert "DiffDrive" not in text
+
+
+def test_mppi_plugin_uses_fully_qualified_class_name():
+    # CV-9（NUC dry-run 2026-06-19 暴露）：humble 版 nav2 注册名是
+    # nav2_mppi_controller::MPPIController；写成 mppi::MPPIController 会让
+    # controller_server configure FATAL（pluginlib 找不到类），拖垮整个 lifecycle。
+    text = _read_nav2_params_text()
+
+    assert "nav2_mppi_controller::MPPIController" in text
+    assert "mppi::MPPIController" not in text
+
+
+def test_obstacles_critic_collision_cost_is_double_literal():
+    # CV-10（NUC dry-run 2026-06-19 暴露）：nav2 ObstaclesCritic.collision_cost 声明为 double，
+    # YAML 裸整数 100000 会被解析成 integer → configure 抛 "invalid type" → lifecycle FATAL。
+    # 必须写成带小数点的 100000.0。
+    text = _read_nav2_params_text()
+
+    collision_cost = re.search(r"collision_cost:\s*([0-9.]+)", text)
+    assert collision_cost is not None
+    assert "." in collision_cost.group(1), "collision_cost 必须是 double 字面量（带小数点）"
+
+
+def test_bt_navigator_does_not_reference_nonexistent_pb_bt_node():
+    # CV-11（NUC dry-run 2026-06-19 暴露）：pb_nav2_plugins 不提供 BT node 库，
+    # plugin_lib_names 列 pb_nav2_behaviors_backup_freespace_bt_node 会致 bt_navigator
+    # 加载 .so 失败 → FATAL。BackUpFreeSpace 是 behavior 插件，BT 侧用标准
+    # nav2_back_up_action_bt_node 调用即可。
+    text = _read_nav2_params_text()
+
+    assert "pb_nav2_behaviors_backup_freespace_bt_node" not in text
+    assert "nav2_back_up_action_bt_node" in text
+
+
+def test_mppi_critics_drop_diffdrive_oriented_critics():
+    # CV-1: GoalAngle/PreferForward 是 diff-drive 朝向取向，锁 yaw 全向底盘不应被对准朝向偏置；
+    # critic 插件名应为 ObstaclesCritic（带 s），裸 ObstacleCritic 是错名。
+    critics = _parse_mppi_critics(_read_nav2_params_text())
+
+    assert "GoalAngleCritic" not in critics
+    assert "PreferForwardCritic" not in critics
+    assert "ObstacleCritic" not in critics
+    assert "ObstaclesCritic" in critics
+
+
+def test_package_declares_mppi_and_smac_deps():
+    # CV-5: 选择性 nav2 安装下，缺这两个依赖会让 controller/planner_server 插件加载失败。
+    package_file = Path(__file__).parents[1] / "package.xml"
+    text = package_file.read_text(encoding="utf-8")
+
+    assert "nav2_mppi_controller" in text
+    assert "nav2_smac_planner" in text
+
+
+def test_navigation_expands_bt_xml_path_substitution():
+    # CV-2: nav2_params.yaml 内 default_*_bt_xml 用 $(find-pkg-share)，
+    # 必须以 ParameterFile(allow_substs=True) 加载，否则 bt_navigator 拿到字面路径开文件失败。
+    launch_file = Path(__file__).parents[1] / "launch" / "navigation.launch.py"
+    text = launch_file.read_text(encoding="utf-8")
+
+    assert "ParameterFile" in text
+    assert "allow_substs" in text
+
+
+def _extract_top_level_block(text, name):
+    # 截取顶层块到下一个顶层键，避免断言误命中别的 costmap/profile。
+    start = 0 if text.startswith(f"{name}:") else text.find(f"\n{name}:")
+    assert start != -1, f"{name} block not found"
+    tail = text[start:] if start == 0 else text[start + 1 :]
+    next_top = re.search(r"\n[a-z_]+:\n", tail)
+    return tail[: next_top.start()] if next_top else tail
+
+
+def _extract_global_costmap_block(text):
+    # 截取 `global_costmap:` 到下一个顶层键（behavior_server 等）之间的文本，
+    # 避免断言误命中 local_costmap 段（后者本就是 rolling）。
+    return _extract_top_level_block(text, "global_costmap")
+
+
+def test_global_costmap_is_pure_rolling_without_static_layer():
+    # CV-4（NUC dry-run 2026-06-19 实证为 B 级硬阻断）：competition 下 start_localization=false
+    # → 无 map_server → static_layer 永远 "no map received" → global costmap 不 current
+    # → SmacPlanner2D 无栅格 → compute_path_to_pose 失败 → bt halt，controller 从不出 cmd_vel。
+    # V1 靠 GICP 提供 map→odom、不用 2D 栅格先验，故 global costmap 应走纯 rolling。
+    block = _extract_global_costmap_block(_read_nav2_params_text())
+
+    plugins_line = re.search(r"plugins:\s*\[(.*?)\]", block)
+    assert plugins_line is not None, "global_costmap plugins list not found"
+    plugins = {item.strip() for item in plugins_line.group(1).split(",")}
+
+    assert "static_layer" not in plugins, "纯 rolling global 不应含 static_layer（无 /map 会阻塞）"
+
+
+def test_global_costmap_defines_rolling_window_and_size():
+    # CV-4：删 static_layer 不是删一行——static_layer 原本负责给 global costmap 定尺寸/原点。
+    # 删掉后必须补 rolling_window:true + width/height，否则 costmap 尺寸未定义仍不能工作。
+    block = _extract_global_costmap_block(_read_nav2_params_text())
+
+    rolling = re.search(r"rolling_window:\s*(\w+)", block)
+    assert rolling is not None and rolling.group(1) == "true", \
+        "global_costmap 需显式 rolling_window: true"
+
+    width = re.search(r"width:\s*(\d+)", block)
+    height = re.search(r"height:\s*(\d+)", block)
+    assert width is not None and height is not None, "rolling global 需显式 width/height"
+    # rolling 窗口外不可规划，窗口须够大覆盖场地；20×20（半径 10m）适配 corridor 室内小场地。
+    assert int(width.group(1)) >= 20, "rolling 窗口应 ≥ 20m 以覆盖测试场地"
+    assert int(height.group(1)) >= 20, "rolling 窗口应 ≥ 20m 以覆盖测试场地"
+
+
+def test_terrain_profile_uses_intensity_voxel_layers_not_scan_obstacle_layer():
+    # CV-3 正式障碍链：terrain profile 不再订不存在的 /scan，而是复用 pb2025 的
+    # terrain_map / terrain_map_ext + IntensityVoxelLayer 路线。
+    text = _read_terrain_params_text()
+    local_block = _extract_top_level_block(text, "local_costmap")
+    global_block = _extract_top_level_block(text, "global_costmap")
+
+    for block, source, topic in (
+        (local_block, "terrain_map", "/terrain_map"),
+        (global_block, "terrain_map_ext", "/terrain_map_ext"),
+    ):
+        plugins_line = re.search(r"plugins:\s*\[(.*?)\]", block)
+        assert plugins_line is not None, "terrain costmap plugins list not found"
+        plugins = {item.strip().strip('"') for item in plugins_line.group(1).split(",")}
+
+        assert "intensity_voxel_layer" in plugins
+        assert "obstacle_layer" not in plugins
+        assert "static_layer" not in plugins
+        assert "pb_nav2_costmap_2d::IntensityVoxelLayer" in block
+        assert "observation_sources: scan" not in block
+        assert f"observation_sources: {source}" in block
+        assert f"topic: {topic}" in block
+        assert "data_type: PointCloud2" in block
+
+
+def test_terrain_profile_has_no_duplicate_yaml_keys():
+    _assert_yaml_has_no_duplicate_keys(_read_terrain_params_text())
+
+
+def test_static_terrain_profile_combines_prior_map_and_live_obstacles():
+    text = _read_static_terrain_params_text()
+    block = _extract_global_costmap_block(text)
+    plugins_line = re.search(r"plugins:\s*\[(.*?)\]", block)
+    assert plugins_line is not None
+    plugins = {item.strip() for item in plugins_line.group(1).split(",")}
+
+    assert {"static_layer", "intensity_voxel_layer", "inflation_layer"}.issubset(plugins)
+    assert "nav2_costmap_2d::StaticLayer" in block
+    assert "pb_nav2_costmap_2d::IntensityVoxelLayer" in block
+    assert "rolling_window: false" in block
+    _assert_yaml_has_no_duplicate_keys(text)
+
+
+def test_terrain_profile_sets_voxel_layer_tf_filter_tolerance():
+    # pb2025 reality profile 把 IntensityVoxelLayer 的 MessageFilter tolerance 收紧到 0.1s，
+    # 避免 terrain_map(_ext) 点云在动态 TF 链上持续等待未来 TF、表现为 costmap 不收点。
+    text = _read_terrain_params_text()
+    local_block = _extract_top_level_block(text, "local_costmap")
+    global_block = _extract_top_level_block(text, "global_costmap")
+
+    for block in (local_block, global_block):
+        assert "pb_nav2_costmap_2d::IntensityVoxelLayer" in block
+        tolerance = re.search(r"tf_filter_tolerance:\s*([0-9.]+)", block)
+        assert tolerance is not None
+        assert float(tolerance.group(1)) == 0.1
+
+
+def test_pb_intensity_voxel_plugin_library_name_is_unique():
+    # 上游 pb_nav2_plugins 原先把 costmap 插件库命名为 liblayers.so，会在 LD_LIBRARY_PATH 中
+    # 和 Nav2 自身 liblayers.so 混淆，NUC 运行时表现为 MPPI/Costmap plugin dlopen undefined symbol。
+    plugin_xml = Path(__file__).parents[2] / "pb_nav2_plugins" / "costmap_plugins.xml"
+    text = plugin_xml.read_text(encoding="utf-8")
+
+    assert '<library path="layers">' not in text
+    assert '<library path="pb_nav2_costmap_layers">' in text
+
+
+def test_terrain_profile_declares_loam_and_terrain_node_params():
+    # loam_interface 把 Point-LIO 输出整理成 terrain_analysis 期望的 registered_scan/lidar_odometry。
+    text = _read_terrain_params_text()
+
+    assert "loam_interface:" in text
+    assert "terrain_analysis:" in text
+    assert "terrain_analysis_ext:" in text
+    assert "state_estimation_topic: aft_mapped_to_init" in text
+    assert "registered_scan_topic: cloud_registered" in text
+    # base_frame / lidar_frame 的具体取值不在这里锁定：本仓 odom 语义要求该前缀是
+    # 单位变换，由 test_loam_interface_prefix_is_identity_in_this_repo_odom_semantics
+    # 负责。旧断言曾把上游的 fake_yaw_base/mid360_frame 锁成期望值，反而把 58° 倾斜
+    # 的错误配置固化成了回归基线。
+    assert "base_frame:" in text
+    assert "lidar_frame:" in text
+
+
+def test_terrain_profile_disables_smac_downsample_guard():
+    # NUC dry-run 实测：terrain_map 尚未首帧 current 的异常窗口内，Humble SmacPlanner2D
+    # downsample 路径会触发 planner_server SIGSEGV。terrain profile 先用全分辨率规划兜底。
+    text = _read_terrain_params_text()
+
+    downsample = re.search(r"downsample_costmap:\s*(\w+)", text)
+    assert downsample is not None
+    assert downsample.group(1) == "false"
+
+
+def test_sisyphus_bringup_contains_opt_in_terrain_nodes_only():
+    # 默认 launch 行为仍可回退；terrain 节点只挂在 start_terrain_obstacles 分支上。
+    launch_file = Path(__file__).parents[1] / "launch" / "sisyphus_bringup.launch.py"
+    text = launch_file.read_text(encoding="utf-8")
+
+    assert 'package="loam_interface"' in text
+    assert 'package="terrain_analysis"' in text
+    assert 'package="terrain_analysis_ext"' in text
+    assert "if _is_enabled(start_terrain_obstacles_str):" in text
+    assert "nav2_params_terrain.yaml" in text
+
+
+ALL_NAV2_PROFILES = (
+    "nav2_params.yaml",
+    "nav2_params_terrain.yaml",
+    "nav2_params_terrain_static.yaml",
+)
+
+TERRAIN_PROFILES = ("nav2_params_terrain.yaml", "nav2_params_terrain_static.yaml")
+
+
+def _load_profile(name):
+    path = Path(__file__).parents[1] / "config" / name
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def test_loam_interface_prefix_is_identity_in_this_repo_odom_semantics():
+    # 本仓 odom 就是 Point-LIO 的 camera_init（pose_adapter 直接把 /aft_mapped_to_init
+    # 当 odom->lio_body 使用），因此 loam_interface 左乘的 TF(base_frame <- lidar_frame)
+    # 必须是单位变换。照抄上游的 fake_yaw_base/mid360_frame 会额外引入 URDF 的
+    # roll -58.065° + 平移 [0, 0.18, 0.38]，把整幅障碍点云倾斜，墙面被挤出 costmap
+    # 高度窗口而地面被判成障碍。两个 frame 同名 => TF 查询返回单位变换。
+    for profile in TERRAIN_PROFILES:
+        loam = _load_profile(profile)["loam_interface"]["ros__parameters"]
+        assert loam["base_frame"] == loam["lidar_frame"], profile
+        assert loam["base_frame"] != "fake_yaw_base", profile
+        assert loam["odom_frame"] == "odom", profile
+
+
+def test_goal_checker_does_not_require_unreachable_yaw():
+    # fake_yaw_base 的 yaw 在 pose_adapter 启动时锁定，且 MPPI wz_max/wz_min 均为 0，
+    # 底盘无法消除任何目标朝向误差。严格 yaw 容差会让位置已到达的 Goal 永远判不了成功。
+    for profile in ALL_NAV2_PROFILES:
+        controller = _load_profile(profile)["controller_server"]["ros__parameters"]
+        checker_names = controller["goal_checker_plugins"]
+        for name in checker_names:
+            checker = controller[name]
+            if checker["plugin"] == "nav2_controller::PositionGoalChecker":
+                continue
+            assert checker["yaw_goal_tolerance"] > math.pi, (profile, name)
+
+
+def test_mppi_keeps_yaw_out_of_nav2_control():
+    # 上一个测试的前提：角速度必须仍然锁死，否则 XY-only 容差就不再是正确修法。
+    for profile in ALL_NAV2_PROFILES:
+        follow_path = _load_profile(profile)["controller_server"]["ros__parameters"]["FollowPath"]
+        assert follow_path["wz_max"] == 0.0, profile
+        assert follow_path["wz_min"] == 0.0, profile
+
+
+def test_intensity_voxel_z_range_covers_configured_max_obstacle_height():
+    # nav2_voxel_grid 用 uint32 位图存一列，硬上限 16 层，且 IntensityVoxelLayer 把
+    # unknown_threshold 算成 cfg + (16 - z_voxels)，所以只能放大 z_resolution。
+    # z_voxels * z_resolution 必须覆盖本层声明的 max_obstacle_height，否则高于该
+    # 范围的墙体/护栏根本不会进 costmap，而 2.0 m 配置形同虚设。
+    for profile in TERRAIN_PROFILES:
+        config = _load_profile(profile)
+        for costmap_key in ("local_costmap", "global_costmap"):
+            layer = config[costmap_key][costmap_key]["ros__parameters"]["intensity_voxel_layer"]
+            assert layer["z_voxels"] <= 16, (profile, costmap_key)
+            z_span = layer["z_voxels"] * layer["z_resolution"]
+            assert z_span >= layer["max_obstacle_height"] - 1e-9, (
+                profile,
+                costmap_key,
+                z_span,
+                layer["max_obstacle_height"],
+            )
+
+
+def test_recovery_actions_are_reachable_not_shadowed_by_costmap_clear():
+    # ClearEntireCostmap 几乎每 tick 都返回 SUCCESS。若把它和 BackUp/Wait 平铺在
+    # ReactiveFallback 下，Fallback 会在第一个成功的子节点短路，BackUp 与 Wait 成为
+    # 永不可达的死代码。恢复动作必须挂在 RoundRobin 下才能逐级升级。
+    tree_file = Path(__file__).parents[1] / "behavior_trees" / "navigate_w_recovery.xml"
+    root = ET.fromstring(tree_file.read_text(encoding="utf-8"))
+
+    fallbacks = root.iter("ReactiveFallback")
+    recovery_fallback = next(fb for fb in fallbacks if fb.get("name") == "RecoveryFallback")
+
+    direct_children = [child.tag for child in recovery_fallback]
+    assert "BackUp" not in direct_children
+    assert "Wait" not in direct_children
+    assert "ClearEntireCostmap" not in direct_children
+
+    round_robin = recovery_fallback.find("RoundRobin")
+    assert round_robin is not None
+    escalation = [child.tag for child in round_robin]
+    assert escalation.index("BackUp") < escalation.index("Wait")
+    assert len(list(round_robin.iter("ClearEntireCostmap"))) == 2
+
+
+def test_map_server_fails_fast_on_missing_map_file():
+    # map_server 拿不到 yaml 时不会退出，而是停在 unconfigured 并拖住整个 Nav2
+    # lifecycle，现场只能看到"节点起了但一直不 active"。必须在 launch 层直接报错。
+    launch_file = Path(__file__).parents[1] / "launch" / "sisyphus_bringup.launch.py"
+    text = launch_file.read_text(encoding="utf-8")
+
+    assert "os.path.isfile(map_str)" in text
+    assert "start_map_server=true 但地图文件不存在" in text

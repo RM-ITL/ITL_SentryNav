@@ -1,0 +1,23 @@
+# 旧 C 板底盘坐标接口的临时验证覆盖；只由 legacy_nav_validation=true 加载。
+controller_server:
+  ros__parameters:
+    progress_checker:
+      required_movement_radius: 0.05
+      movement_time_allowance: 10.0
+
+    # NUC 的 Humble nav2_controller 未注册 PositionGoalChecker；用大于 pi 的
+    # yaw 容差在现有 SimpleGoalChecker 上实现临时的“只验 XY”。
+    goal_checker_plugins: [xy_only_goal_checker]
+    xy_only_goal_checker:
+      plugin: nav2_controller::SimpleGoalChecker
+      xy_goal_tolerance: 0.10
+      yaw_goal_tolerance: 6.30
+      stateful: true
+
+    FollowPath:
+      vx_max: 0.35
+      vx_min: -0.35
+      vy_max: 0.35
+      vy_min: -0.35
+      wz_max: 0.0
+      wz_min: 0.0

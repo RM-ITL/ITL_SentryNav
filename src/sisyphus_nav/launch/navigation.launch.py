@@ -12,8 +12,10 @@ cmd_vel_nav2_result downstream).
 
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
+from launch.conditions import IfCondition, UnlessCondition
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
+from launch_ros.descriptions import ParameterFile
 from launch_ros.substitutions import FindPackageShare
 
 LIFECYCLE_NODES = [
@@ -29,6 +31,19 @@ LIFECYCLE_NODES = [
 def generate_launch_description() -> LaunchDescription:
     use_sim_time = LaunchConfiguration("use_sim_time")
     params_file = LaunchConfiguration("params_file")
+    legacy_nav_validation = LaunchConfiguration("legacy_nav_validation")
+    validation_override_file = PathJoinSubstitution([
+        FindPackageShare("sisyphus_nav"),
+        "config",
+        "nav2_legacy_validation_overrides.yaml",
+    ])
+    controller_kwargs = {
+        "package": "nav2_controller",
+        "executable": "controller_server",
+        "name": "controller_server",
+        "output": "screen",
+        "remappings": [("cmd_vel", "cmd_vel_nav2_result")],
+    }
 
     return LaunchDescription([
         # ── Launch arguments ──────────────────────────────────────────
@@ -52,29 +67,43 @@ def generate_launch_description() -> LaunchDescription:
             ]),
             description="Full path to the Nav2 parameters YAML file.",
         ),
+        DeclareLaunchArgument(
+            "legacy_nav_validation",
+            default_value="false",
+            description="启用临时仅检查 XY 的 GoalChecker 和低速控制器覆盖。",
+        ),
 
         # ── Nav2 lifecycle nodes ─────────────────────────────────────
         Node(
-            package="nav2_controller",
-            executable="controller_server",
-            name="controller_server",
-            output="screen",
-            parameters=[params_file, {"use_sim_time": use_sim_time}],
-            remappings=[("cmd_vel", "cmd_vel_nav2_result")],
+            parameters=[
+                ParameterFile(params_file, allow_substs=True),
+                {"use_sim_time": use_sim_time},
+            ],
+            condition=UnlessCondition(legacy_nav_validation),
+            **controller_kwargs,
+        ),
+        Node(
+            parameters=[
+                ParameterFile(params_file, allow_substs=True),
+                ParameterFile(validation_override_file, allow_substs=True),
+                {"use_sim_time": use_sim_time},
+            ],
+            condition=IfCondition(legacy_nav_validation),
+            **controller_kwargs,
         ),
         Node(
             package="nav2_planner",
             executable="planner_server",
             name="planner_server",
             output="screen",
-            parameters=[params_file, {"use_sim_time": use_sim_time}],
+            parameters=[ParameterFile(params_file, allow_substs=True), {"use_sim_time": use_sim_time}],
         ),
         Node(
             package="nav2_behaviors",
             executable="behavior_server",
             name="behavior_server",
             output="screen",
-            parameters=[params_file, {"use_sim_time": use_sim_time}],
+            parameters=[ParameterFile(params_file, allow_substs=True), {"use_sim_time": use_sim_time}],
             remappings=[("cmd_vel", "cmd_vel_nav2_result")],
         ),
         Node(
@@ -82,21 +111,21 @@ def generate_launch_description() -> LaunchDescription:
             executable="bt_navigator",
             name="bt_navigator",
             output="screen",
-            parameters=[params_file, {"use_sim_time": use_sim_time}],
+            parameters=[ParameterFile(params_file, allow_substs=True), {"use_sim_time": use_sim_time}],
         ),
         Node(
             package="nav2_smoother",
             executable="smoother_server",
             name="smoother_server",
             output="screen",
-            parameters=[params_file, {"use_sim_time": use_sim_time}],
+            parameters=[ParameterFile(params_file, allow_substs=True), {"use_sim_time": use_sim_time}],
         ),
         Node(
             package="nav2_waypoint_follower",
             executable="waypoint_follower",
             name="waypoint_follower",
             output="screen",
-            parameters=[params_file, {"use_sim_time": use_sim_time}],
+            parameters=[ParameterFile(params_file, allow_substs=True), {"use_sim_time": use_sim_time}],
         ),
         # ── Lifecycle manager ────────────────────────────────────────
         Node(

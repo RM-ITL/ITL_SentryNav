@@ -7,19 +7,26 @@
     ├── PipelineSequence (navigation)
     │   ├── RateController 1 Hz → ComputePathToPose
     │   └── RateController 30 Hz → FollowPath
-    └── ReactiveFallback (recovery - tries each until one succeeds)
+    └── ReactiveFallback (recovery)
         ├── GoalUpdated (bail out if goal changed)
-        ├── ClearEntireCostmap (global)
-        ├── ClearEntireCostmap (local)
-        ├── BackUp (BackUpFreeSpace plugin, 0.15 m @ 0.15 m/s)
-        └── Wait (2 s)
+        └── RoundRobin (one different recovery per navigation failure)
+            ├── Sequence: ClearEntireCostmap(global) + ClearEntireCostmap(local)
+            ├── BackUp (BackUpFreeSpace plugin, 0.15 m @ 0.15 m/s)
+            └── Wait (2 s)
 
   Notes:
     - BackUp node uses pb_nav2_behaviors/BackUpFreeSpace plugin;
       the plugin mapping is configured in bt_navigator parameters, not in this XML.
-    - ReactiveFallback replaces RoundRobin: each recovery is tried in order,
-      and the first success short-circuits the remaining actions.
-    - Recovery escalation: clear stale data -> clear local -> back up -> wait.
+    - The recovery actions MUST sit under RoundRobin, not directly under
+      ReactiveFallback.  A Fallback stops at the first child that returns SUCCESS,
+      and ClearEntireCostmap succeeds on essentially every tick, so a flat
+      Fallback made BackUp and Wait unreachable dead code.  RoundRobin advances to
+      the next child on each entry, so the escalation actually progresses:
+      clear costmaps -> back up -> wait, one per navigation failure.
+    - Both ClearEntireCostmap calls are wrapped in a Sequence so that one recovery
+      round clears global and local together instead of consuming two rounds.
+      Note the terrain IntensityVoxelLayer declares isClearable()==false, so
+      clearing cannot wipe terrain obstacles; it only drops other layers' data.
     - V1 keeps chassis yaw independent via /cmd_spin, so Nav2 angular.z recovery is not used.
 -->
 <root BTCPP_format="3" main_tree_to_execute="MainTree">
@@ -35,12 +42,16 @@
       </PipelineSequence>
       <ReactiveFallback name="RecoveryFallback">
         <GoalUpdated/>
-        <ClearEntireCostmap name="ClearGlobalCostmap"
-                            service_name="global_costmap/clear_entirely_global_costmap"/>
-        <ClearEntireCostmap name="ClearLocalCostmap"
-                            service_name="local_costmap/clear_entirely_local_costmap"/>
-        <BackUp backup_dist="0.15" backup_speed="0.15"/>
-        <Wait wait_duration="2.0"/>
+        <RoundRobin name="RecoveryActions">
+          <Sequence name="ClearBothCostmaps">
+            <ClearEntireCostmap name="ClearGlobalCostmap"
+                                service_name="global_costmap/clear_entirely_global_costmap"/>
+            <ClearEntireCostmap name="ClearLocalCostmap"
+                                service_name="local_costmap/clear_entirely_local_costmap"/>
+          </Sequence>
+          <BackUp backup_dist="0.15" backup_speed="0.15"/>
+          <Wait wait_duration="2.0"/>
+        </RoundRobin>
       </ReactiveFallback>
     </RecoveryNode>
   </BehaviorTree>

@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Sentry NavigateThroughPoses behavior tree (V1 aligned).
+
+  改自 Nav2 官方 navigate_through_poses_w_replanning_and_recovery.xml，两处按本仓
+  V1 契约调整：
+    - 去掉 Spin recovery。cmd_vel_adapter 丢弃 Nav2 的 angular.z，底盘 yaw 由独立
+      /cmd_spin 拥有，且 MPPI wz_max/wz_min 均为 0，Spin 结构性无效。
+    - 恢复顺序与 navigate_w_recovery.xml 保持一致：清图 -> BackUp -> Wait。
+      BackUp 用 pb_nav2_behaviors/BackUpFreeSpace（映射在 bt_navigator 参数里）。
+
+  此前 bt_navigator 的 default_nav_through_poses_bt_xml 指向单目标树
+  navigate_w_recovery.xml（自标注为 S2.5 占位）：那棵树用 ComputePathToPose 读
+  {goal}，而 NavigateThroughPoses action 填的是 {goals} 数组，二者不匹配，
+  through-poses 请求实际按"只走第一个/取不到目标"处理。本文件是它的正确对应树。
+
+  结构:
+    RecoveryNode (6 retries)
+    ├── PipelineSequence
+    │   ├── RateController 0.333 Hz → RecoveryNode
+    │   │     ├── ReactiveSequence: RemovePassedGoals + ComputePathThroughPoses
+    │   │     └── ClearEntireCostmap (global, 上下文级)
+    │   └── RecoveryNode
+    │         ├── FollowPath
+    │         └── ClearEntireCostmap (local, 上下文级)
+    └── ReactiveFallback
+        ├── GoalUpdated
+        └── RoundRobin: 清两图 → BackUp → Wait
+-->
+<root BTCPP_format="3" main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <RecoveryNode number_of_retries="6" name="NavigateRecovery">
+      <PipelineSequence name="NavigateWithReplanning">
+        <RateController hz="0.333">
+          <RecoveryNode number_of_retries="1" name="ComputePathThroughPoses">
+            <ReactiveSequence>
+              <RemovePassedGoals input_goals="{goals}" output_goals="{goals}" radius="0.7"/>
+              <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="GridBased"/>
+            </ReactiveSequence>
+            <ClearEntireCostmap name="ClearGlobalCostmap-Context"
+                                service_name="global_costmap/clear_entirely_global_costmap"/>
+          </RecoveryNode>
+        </RateController>
+        <RecoveryNode number_of_retries="1" name="FollowPath">
+          <FollowPath path="{path}" controller_id="FollowPath"/>
+          <ClearEntireCostmap name="ClearLocalCostmap-Context"
+                              service_name="local_costmap/clear_entirely_local_costmap"/>
+        </RecoveryNode>
+      </PipelineSequence>
+      <ReactiveFallback name="RecoveryFallback">
+        <GoalUpdated/>
+        <RoundRobin name="RecoveryActions">
+          <Sequence name="ClearBothCostmaps">
+            <ClearEntireCostmap name="ClearGlobalCostmap-Subtree"
+                                service_name="global_costmap/clear_entirely_global_costmap"/>
+            <ClearEntireCostmap name="ClearLocalCostmap-Subtree"
+                                service_name="local_costmap/clear_entirely_local_costmap"/>
+          </Sequence>
+          <BackUp backup_dist="0.15" backup_speed="0.15"/>
+          <Wait wait_duration="2.0"/>
+        </RoundRobin>
+      </ReactiveFallback>
+    </RecoveryNode>
+  </BehaviorTree>
+</root>

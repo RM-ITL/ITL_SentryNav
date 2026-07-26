@@ -15,12 +15,14 @@ install(TARGETS odom_bridge DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY
   config
   behavior_trees
+  rviz
   DESTINATION share/${PROJECT_NAME}
 )
 
 install(DIRECTORY
   launch
   DESTINATION share/${PROJECT_NAME}
+  PATTERN "__pycache__" EXCLUDE
 )
 
 install(PROGRAMS

@@ -17,6 +17,7 @@ from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, Opaq
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
+from launch_ros.descriptions import ParameterFile
 from launch_ros.substitutions import FindPackageShare
 
 
@@ -34,19 +35,85 @@ def _resolve_rviz_config(rviz_config_raw: str) -> str:
         return ""
 
 
+def _select_params_file(
+    sisyphus_nav_dir: str,
+    params_file_raw: str,
+    start_terrain_obstacles_raw: str,
+    start_map_server_raw: str = "false",
+) -> str:
+    if params_file_raw:
+        return params_file_raw
+    if _is_enabled(start_map_server_raw):
+        profile = "nav2_params_terrain_static.yaml"
+    elif _is_enabled(start_terrain_obstacles_raw):
+        profile = "nav2_params_terrain.yaml"
+    else:
+        profile = "nav2_params.yaml"
+    return os.path.join(sisyphus_nav_dir, "config", profile)
+
+
 def _launch_setup(context, *args, **kwargs):
     use_sim_time_str = context.launch_configurations.get("use_sim_time", "false")
+    use_sim_time = _is_enabled(use_sim_time_str)
     map_str = context.launch_configurations.get("map", "")
     use_rviz_str = context.launch_configurations.get("use_rviz", "false")
     rviz_config_str = context.launch_configurations.get("rviz_config", "")
+    params_file_raw = context.launch_configurations.get("params_file", "")
+    start_terrain_obstacles_str = context.launch_configurations.get(
+        "start_terrain_obstacles", "false"
+    )
     start_localization_str = context.launch_configurations.get("start_localization", "true")
+    start_map_server_str = context.launch_configurations.get("start_map_server", "false")
     start_odom_bridge_str = context.launch_configurations.get("start_odom_bridge", "true")
     start_robot_state_publisher_str = context.launch_configurations.get(
         "start_robot_state_publisher", "true"
     )
+    legacy_nav_validation_str = context.launch_configurations.get(
+        "legacy_nav_validation", "false"
+    )
 
     sisyphus_nav_dir = get_package_share_directory("sisyphus_nav")
-    params_file = os.path.join(sisyphus_nav_dir, "config", "nav2_params.yaml")
+    params_file = _select_params_file(
+        sisyphus_nav_dir,
+        params_file_raw,
+        start_terrain_obstacles_str,
+        start_map_server_str,
+    )
+    terrain_params = ParameterFile(params_file, allow_substs=True)
+
+    map_server_actions = []
+    if _is_enabled(start_map_server_str):
+        if not map_str:
+            raise RuntimeError("start_map_server=true 时必须提供非空 map:=<yaml 路径>")
+        # 缺图必须 fail-fast。map_server 拿不到 yaml 时不会退出，而是停在 unconfigured，
+        # lifecycle_manager 随之卡住并拖住整个 Nav2 bringup，现场只能看到"节点起了但
+        # 一直不 active"。这里直接报错，把 world 名写错/地图没部署的情况立刻暴露。
+        if not os.path.isfile(map_str):
+            raise RuntimeError(
+                f"start_map_server=true 但地图文件不存在: {map_str}。"
+                " 请确认 world:= 与 sentry_localization/maps/<mode>/ 下的实际 stem 一致，"
+                " 或先执行 ./nav.sh deploy-map <world> 部署地图。"
+            )
+        map_server_actions = [
+            Node(
+                package="nav2_map_server",
+                executable="map_server",
+                name="map_server",
+                output="screen",
+                parameters=[{"yaml_filename": map_str, "use_sim_time": use_sim_time}],
+            ),
+            Node(
+                package="nav2_lifecycle_manager",
+                executable="lifecycle_manager",
+                name="lifecycle_manager_map_server",
+                output="screen",
+                parameters=[{
+                    "autostart": True,
+                    "node_names": ["map_server"],
+                    "use_sim_time": use_sim_time,
+                }],
+            ),
+        ]
 
     # ── Localization ──────────────────────────────────────────────
     localization = IncludeLaunchDescription(
@@ -61,6 +128,7 @@ def _launch_setup(context, *args, **kwargs):
             "use_sim_time": use_sim_time_str,
             "map": map_str,
             "params_file": params_file,
+            "legacy_nav_validation": legacy_nav_validation_str,
         }.items(),
     )
 
@@ -77,6 +145,7 @@ def _launch_setup(context, *args, **kwargs):
             "use_sim_time": use_sim_time_str,
             "map": map_str,
             "params_file": params_file,
+            "legacy_nav_validation": legacy_nav_validation_str,
         }.items(),
     )
 
@@ -91,6 +160,31 @@ def _launch_setup(context, *args, **kwargs):
             ("~/output_odom", "/odom"),
         ],
         parameters=[{"use_sim_time": LaunchConfiguration("use_sim_time")}],
+    )
+
+    # ── Optional terrain obstacle chain ────────────────────────────
+    loam_interface_node = Node(
+        package="loam_interface",
+        executable="loam_interface_node",
+        name="loam_interface",
+        output="screen",
+        parameters=[terrain_params, {"use_sim_time": LaunchConfiguration("use_sim_time")}],
+    )
+
+    terrain_analysis_node = Node(
+        package="terrain_analysis",
+        executable="terrainAnalysis",
+        name="terrain_analysis",
+        output="screen",
+        parameters=[terrain_params, {"use_sim_time": LaunchConfiguration("use_sim_time")}],
+    )
+
+    terrain_analysis_ext_node = Node(
+        package="terrain_analysis_ext",
+        executable="terrainAnalysisExt",
+        name="terrain_analysis_ext",
+        output="screen",
+        parameters=[terrain_params, {"use_sim_time": LaunchConfiguration("use_sim_time")}],
     )
 
     # ── Robot state publisher ─────────────────────────────────────
@@ -109,8 +203,11 @@ def _launch_setup(context, *args, **kwargs):
 
     # ── RViz (optional) ──────────────────────────────────────────
     actions = []
+    actions.extend(map_server_actions)
     if _is_enabled(start_localization_str):
         actions.append(localization)
+    if _is_enabled(start_terrain_obstacles_str):
+        actions.extend([loam_interface_node, terrain_analysis_node, terrain_analysis_ext_node])
     actions.append(navigation)
     if _is_enabled(start_odom_bridge_str):
         actions.append(odom_bridge_node)
@@ -156,9 +253,24 @@ def generate_launch_description() -> LaunchDescription:
                         "empty (tries sentry_nav2 then nav2_bringup default).",
         ),
         DeclareLaunchArgument(
+            "params_file",
+            default_value="",
+            description="Full path to Nav2/terrain parameters. Empty selects nav2_params.yaml, or nav2_params_terrain.yaml when start_terrain_obstacles is true.",
+        ),
+        DeclareLaunchArgument(
+            "start_terrain_obstacles",
+            default_value="false",
+            description="Start loam_interface + terrain_analysis + terrain_analysis_ext and use the terrain Nav2 profile when params_file is empty.",
+        ),
+        DeclareLaunchArgument(
             "start_localization",
             default_value="true",
             description="Start sisyphus_nav AMCL/map_server localization. Set false when an external localization owner publishes map->odom.",
+        ),
+        DeclareLaunchArgument(
+            "start_map_server",
+            default_value="false",
+            description="Start only Nav2 map_server without AMCL; used by Point-LIO lio_only navigation.",
         ),
         DeclareLaunchArgument(
             "start_odom_bridge",
@@ -169,6 +281,11 @@ def generate_launch_description() -> LaunchDescription:
             "start_robot_state_publisher",
             default_value="true",
             description="Start sentry_description RSP from sisyphus_nav. Set false when bringup already starts RSP.",
+        ),
+        DeclareLaunchArgument(
+            "legacy_nav_validation",
+            default_value="false",
+            description="启用临时低速、仅检查 XY 的 Nav2 控制器配置。",
         ),
         OpaqueFunction(function=_launch_setup),
     ])
