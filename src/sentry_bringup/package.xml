@@ -19,6 +19,9 @@
   <depend>sisyphus_nav</depend>
   <depend>sentry_bridge</depend>
   <depend>sentry_sensor_pipeline</depend>
+  <exec_depend>slam_toolbox</exec_depend>
+  <exec_depend>pointcloud_to_laserscan</exec_depend>
+  <exec_depend>nav2_map_server</exec_depend>
 
   <test_depend>ament_cmake_pytest</test_depend>
 

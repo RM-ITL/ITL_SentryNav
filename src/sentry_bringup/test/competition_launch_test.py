@@ -1,13 +1,25 @@
 import importlib.util
 from pathlib import Path
 
-from launch.actions import GroupAction, IncludeLaunchDescription
+import yaml
+from launch import LaunchContext
+from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription
+from launch.utilities import perform_substitutions
 from launch_ros.actions import Node
 
 
 def _load_competition_module():
     launch_file = Path(__file__).parents[1] / "launch" / "competition.launch.py"
     spec = importlib.util.spec_from_file_location("competition_launch", launch_file)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def _load_mapping_module():
+    launch_file = Path(__file__).parents[1] / "launch" / "mapping.launch.py"
+    spec = importlib.util.spec_from_file_location("mapping_launch", launch_file)
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
     spec.loader.exec_module(module)
@@ -32,7 +44,23 @@ def _node_executables(entities):
 
 
 def _include_argument_dict(include_action):
-    return {str(key): str(value) for key, value in include_action.launch_arguments}
+    return {str(key): value for key, value in include_action.launch_arguments}
+
+
+def _include_path(include_action):
+    source = include_action.launch_description_source
+    substitutions = getattr(source, "_LaunchDescriptionSource__location", None)
+    if substitutions is not None:
+        return perform_substitutions(LaunchContext(), substitutions)
+    return str(source.location)
+
+
+def _declare_launch_argument_names(launch_description):
+    names = set()
+    for entity in launch_description.entities:
+        if isinstance(entity, DeclareLaunchArgument):
+            names.add(getattr(entity, "name", getattr(entity, "_name", None)))
+    return names
 
 
 def test_competition_uses_cmd_vel_adapter_not_legacy_frame_nodes():
@@ -44,7 +72,7 @@ def test_competition_uses_cmd_vel_adapter_not_legacy_frame_nodes():
     assert "frame_publisher_node" not in executables
     assert "twist_transformer_node" not in executables
 
-    include_paths = [str(entity.launch_description_source.location) for entity in entities if isinstance(entity, IncludeLaunchDescription)]
+    include_paths = [_include_path(entity) for entity in entities if isinstance(entity, IncludeLaunchDescription)]
     assert any("sentry_frame_adapter" in path and "cmd_vel_adapter.launch.py" in path for path in include_paths)
 
 
@@ -56,8 +84,8 @@ def test_competition_disables_sisyphus_internal_tf_owners():
         entity
         for entity in entities
         if isinstance(entity, IncludeLaunchDescription)
-        and "sisyphus_nav" in str(entity.launch_description_source.location)
-        and "sisyphus_bringup.launch.py" in str(entity.launch_description_source.location)
+        and "sisyphus_nav" in _include_path(entity)
+        and "sisyphus_bringup.launch.py" in _include_path(entity)
     ]
 
     assert len(sisyphus_includes) == 1
@@ -66,3 +94,282 @@ def test_competition_disables_sisyphus_internal_tf_owners():
     assert launch_args["start_localization"] == "false"
     assert launch_args["start_odom_bridge"] == "false"
     assert launch_args["start_robot_state_publisher"] == "false"
+
+
+def test_competition_exposes_and_passes_terrain_obstacle_profile_switch():
+    module = _load_competition_module()
+    launch_description = module.generate_launch_description()
+    entities = _flatten_entities(launch_description.entities)
+
+    names = _declare_launch_argument_names(launch_description)
+    assert "start_terrain_obstacles" in names
+    assert "nav2_params_file" in names
+
+    sisyphus_includes = [
+        entity
+        for entity in entities
+        if isinstance(entity, IncludeLaunchDescription)
+        and "sisyphus_nav" in _include_path(entity)
+        and "sisyphus_bringup.launch.py" in _include_path(entity)
+    ]
+
+    assert len(sisyphus_includes) == 1
+    launch_args = _include_argument_dict(sisyphus_includes[0])
+
+    assert "params_file" in launch_args
+    assert "start_terrain_obstacles" in launch_args
+
+
+def test_competition_exposes_legacy_validation_as_explicit_opt_in():
+    module = _load_competition_module()
+    launch_description = module.generate_launch_description()
+    entities = _flatten_entities(launch_description.entities)
+
+    names = _declare_launch_argument_names(launch_description)
+    assert {"start_bridge", "cmd_vel_output_topic", "legacy_nav_validation"}.issubset(names)
+
+    adapter_includes = [
+        entity
+        for entity in entities
+        if isinstance(entity, IncludeLaunchDescription)
+        and "sentry_frame_adapter" in _include_path(entity)
+        and "cmd_vel_adapter.launch.py" in _include_path(entity)
+    ]
+    assert len(adapter_includes) == 1
+    assert "output_cmd_vel_topic" in _include_argument_dict(adapter_includes[0])
+
+    sisyphus_includes = [
+        entity
+        for entity in entities
+        if isinstance(entity, IncludeLaunchDescription)
+        and "sisyphus_nav" in _include_path(entity)
+        and "sisyphus_bringup.launch.py" in _include_path(entity)
+    ]
+    assert len(sisyphus_includes) == 1
+    assert "legacy_nav_validation" in _include_argument_dict(sisyphus_includes[0])
+
+    source = (Path(__file__).parents[1] / "launch" / "competition.launch.py").read_text(
+        encoding="utf-8"
+    )
+    assert '"start_bridge",\n            default_value="true"' in source
+    assert '"cmd_vel_output_topic",\n            default_value="/cmd_vel"' in source
+    assert '"legacy_nav_validation",\n            default_value="false"' in source
+    assert 'condition=IfCondition(LaunchConfiguration("start_bridge"))' in source
+
+
+def test_competition_passes_localization_mode_to_localization_launch():
+    module = _load_competition_module()
+    launch_description = module.generate_launch_description()
+    entities = _flatten_entities(launch_description.entities)
+
+    names = _declare_launch_argument_names(launch_description)
+    assert "localization_mode" in names
+
+    localization_includes = [
+        entity
+        for entity in entities
+        if isinstance(entity, IncludeLaunchDescription)
+        and "sentry_localization" in _include_path(entity)
+        and "localization.launch.py" in _include_path(entity)
+    ]
+
+    assert len(localization_includes) == 1
+    launch_args = _include_argument_dict(localization_includes[0])
+
+    assert "localization_mode" in launch_args
+
+
+def test_competition_has_real_mapping_branch_not_placeholder():
+    module = _load_competition_module()
+    launch_description = module.generate_launch_description()
+    entities = _flatten_entities(launch_description.entities)
+
+    executables = _node_executables(entities)
+    assert "slam_placeholder" not in executables
+
+    mapping_includes = [
+        entity
+        for entity in entities
+        if isinstance(entity, IncludeLaunchDescription)
+        and "sentry_bringup" in _include_path(entity)
+        and "mapping.launch.py" in _include_path(entity)
+    ]
+    assert len(mapping_includes) == 1
+
+
+def test_competition_defaults_to_lio_only_with_static_map_switch():
+    module = _load_competition_module()
+    launch_description = module.generate_launch_description()
+    names = _declare_launch_argument_names(launch_description)
+
+    assert "use_static_map" in names
+    source = (Path(__file__).parents[1] / "launch" / "competition.launch.py").read_text(
+        encoding="utf-8"
+    )
+    assert '"localization_mode",\n            default_value="lio_only"' in source
+    assert '"use_static_map",\n            default_value="true"' in source
+
+
+def test_mapping_launch_contains_grid_mapping_chain():
+    module = _load_mapping_module()
+    entities = _flatten_entities(module.generate_launch_description().entities)
+    executables = set(_node_executables(entities))
+
+    assert "pointcloud_to_laserscan_node" in executables
+    assert "sync_slam_toolbox_node" in executables
+    assert "terrainAnalysis" in executables
+    assert "terrainAnalysisExt" in executables
+
+
+def test_mapping_slam_toolbox_does_not_own_localization_tf():
+    config = yaml.safe_load(
+        (
+            Path(__file__).parents[2]
+            / "sentry_localization"
+            / "config"
+            / "slam_toolbox_lio_mapping.yaml"
+        ).read_text(encoding="utf-8")
+    )["slam_toolbox"]["ros__parameters"]
+
+    assert config["transform_publish_period"] == 0.0
+    assert config["use_scan_matching"] is False
+    assert config["do_loop_closing"] is False
+    assert config["base_frame"] == "fake_yaw_base"
+
+
+def test_mapping_projection_profile_is_lab_tunable_and_finite_range():
+    config = yaml.safe_load(
+        (
+            Path(__file__).parents[2]
+            / "sentry_localization"
+            / "config"
+            / "mapping_projection.yaml"
+        ).read_text(encoding="utf-8")
+    )["mapping_pointcloud_to_laserscan"]["ros__parameters"]
+
+    assert config["target_frame"] == "fake_yaw_base"
+    assert config["min_height"] == 0.05
+    assert config["max_height"] == 1.5
+    assert abs(config["angle_increment"] - 0.0174533) < 1e-9
+    assert config["range_min"] == 0.4
+    assert config["range_max"] == 6.0
+
+
+def test_competition_scopes_sensor_pipeline_input_cloud_argument():
+    module = _load_competition_module()
+    launch_description = module.generate_launch_description()
+
+    sensor_groups = []
+    for entity in launch_description.entities:
+        if not isinstance(entity, GroupAction):
+            continue
+        sub_includes = [
+            sub_entity
+            for sub_entity in _flatten_entities(entity.get_sub_entities())
+            if isinstance(sub_entity, IncludeLaunchDescription)
+        ]
+        if any(
+            "sentry_sensor_pipeline" in _include_path(include)
+            and "mid360_pipeline.launch.py" in _include_path(include)
+            for include in sub_includes
+        ):
+            sensor_groups.append(entity)
+
+    assert len(sensor_groups) == 1
+    assert getattr(sensor_groups[0], "_GroupAction__scoped") is True
+
+    sensor_includes = [
+        entity
+        for entity in _flatten_entities(sensor_groups[0].get_sub_entities())
+        if isinstance(entity, IncludeLaunchDescription)
+        and "mid360_pipeline.launch.py" in _include_path(entity)
+    ]
+    assert len(sensor_includes) == 1
+    input_cloud_topic = _include_argument_dict(sensor_includes[0])["input_cloud_topic"]
+    assert len(input_cloud_topic.variable_name) == 1
+    assert input_cloud_topic.variable_name[0].text == "livox_topic"
+
+    entities = _flatten_entities(launch_description.entities)
+    localization_includes = [
+        entity
+        for entity in entities
+        if isinstance(entity, IncludeLaunchDescription)
+        and "sentry_localization" in _include_path(entity)
+        and "localization.launch.py" in _include_path(entity)
+    ]
+
+    assert len(localization_includes) == 1
+    assert "input_cloud_topic" not in _include_argument_dict(localization_includes[0])
+
+
+def _declared_defaults(launch_description):
+    defaults = {}
+    context = LaunchContext()
+    for entity in launch_description.entities:
+        if isinstance(entity, DeclareLaunchArgument):
+            name = getattr(entity, "name", getattr(entity, "_name", None))
+            defaults[name] = perform_substitutions(context, entity.default_value)
+    return defaults
+
+
+def test_default_world_resolves_to_an_existing_map():
+    # use_static_map 默认 true，map_server 拿不到地图不会退出而是停在 unconfigured，
+    # 拖住整个 Nav2 lifecycle。旧默认 world="corridor" 在仓内没有对应 yaml/pgm，
+    # 完全默认启动无法自洽。默认 world 必须指向真实存在的地图 stem。
+    module = _load_competition_module()
+    defaults = _declared_defaults(module.generate_launch_description())
+
+    world = defaults["world"]
+    mode = defaults["mode"]
+    maps_dir = (
+        Path(__file__).parents[2] / "sentry_localization" / "maps" / mode
+    )
+    assert (maps_dir / f"{world}.yaml").is_file(), f"缺少地图 {maps_dir}/{world}.yaml"
+    assert (maps_dir / f"{world}.pgm").is_file(), f"缺少地图 {maps_dir}/{world}.pgm"
+
+
+def test_legacy_decision_spin_goes_through_type_bridge():
+    # legacy sentry_decision 发布 example_interfaces/Float32 的 cmd_spin，而本仓契约
+    # （NAVIGATION_INTERFACE §3.2）与 cmd_vel_adapter 都要求 std_msgs/Float64——跨包
+    # 跨类型，topic 根本不会连接；且状态机只在状态切换时发一次，远低于 adapter 的
+    # spin_timeout。因此 legacy 输出必须 remap 到 cmd_spin_legacy，由 cmd_spin_bridge
+    # 转换类型并定频重发，且两者生命周期一致。
+    module = _load_competition_module()
+    entities = _flatten_entities(module.generate_launch_description().entities)
+
+    decision = next(
+        entity
+        for entity in entities
+        if isinstance(entity, Node) and "sentry_decision" in str(entity.node_package)
+    )
+    context = LaunchContext()
+    remaps = [
+        (perform_substitutions(context, list(src)), perform_substitutions(context, list(dst)))
+        for src, dst in (decision._Node__remappings or [])
+    ]
+    assert ("cmd_spin", "cmd_spin_legacy") in remaps
+
+    assert "cmd_spin_bridge_node" in _node_executables(entities)
+
+    source = (Path(__file__).parents[1] / "launch" / "competition.launch.py").read_text(
+        encoding="utf-8"
+    )
+    # 桥必须和 legacy decision 挂同一个开关，否则默认链会多出一个空转节点。
+    assert source.count('IfCondition(LaunchConfiguration("start_legacy_decision"))') == 2
+
+
+def test_bridge_loudly_reports_missing_serial_io():
+    # sentry_bridge 仍无真串口 I/O：请求真串口时它会收下 cmd_vel 但全部丢弃，
+    # 不向底盘发送任何字节。此前只在启动时打一条 WARN，会被 Nav2/Point-LIO 的启动
+    # 日志淹没，现场容易误判"真串口已在工作"。且四路 health/status 目前无任何消费者
+    # （无 safety gate），日志是唯一的现场提示手段，因此必须是 ERROR + 周期重复。
+    source = (
+        Path(__file__).parents[2] / "sentry_bridge" / "src" / "sentry_bridge_node.cpp"
+    ).read_text(encoding="utf-8")
+
+    assert "RCLCPP_ERROR" in source
+    assert "NO serial I/O implemented" in source
+    assert "serial_unimplemented_timer_" in source
+    # 状态位也必须同步反映降级，不能只靠日志。
+    assert "status.online = !real_serial_requested" in source
+    assert "status.degraded = real_serial_requested" in source
