@@ -51,9 +51,16 @@
           <diffuse>0.35 0.35 0.35 1</diffuse>
         </material>
       </visual>
+      <!-- ⚠ 碰撞体刻意比 visual 矮并上抬：URDF 的 chassis_link 是 0.12 高、中心离地
+           0.06，也就是**箱体下沿正好贴地**。在仿真里若照抄成碰撞体，底盘会直接坐在
+           地面上、轮子不承重，于是麦轮产生不了牵引力——症状是插件已订阅话题、位姿
+           不再下坠，但车推不动（实测 4 s 只移动 1e-11 m）。
+           这里把碰撞体压到 0.08 高并上抬到中心 0.08（下沿 0.04，离地 4 cm），让四个
+           半径 0.06 的轮子承担全部载荷。visual 保持与 URDF 一致，不影响几何契约。 -->
       <collision name="collision">
+        <pose>0 0 0.02 0 0 0</pose>
         <geometry>
-          <box><size>0.42 0.30 0.12</size></box>
+          <box><size>0.42 0.30 0.08</size></box>
         </geometry>
       </collision>
     </link>
@@ -89,16 +96,32 @@
       </collision>
     </link>
 
-    <joint name="chassis_to_big_yaw" type="revolute">
+    <!-- ⚠ 这个 joint 不能省。base_footprint 是空 link（无 inertial/collision），
+         如果不用 fixed joint 把它和 chassis 连起来，SDF 里 chassis 及其子树就成了
+         一个与模型根**断开**的独立自由体，物理引擎不会给它做地面接触求解。
+         症状极具误导性：SDF 校验 Valid、插件正常加载并订阅话题、但整车持续自由落体
+         （实测掉到 z ≈ -19000 m），而同一世界里丢一个普通方块能正常停在地面上。
+         上游 pb2025 模型有对应的 base_to_chassis，本仓最初漏了。 -->
+    <joint name="base_to_chassis" type="fixed">
+      <parent>base_footprint</parent>
+      <child>chassis</child>
+    </joint>
+
+    <!-- ⚠ 必须是 fixed，不能是 revolute。
+         实车上底盘与云台 yaw 是独立的（云台锁朝向、底盘可小陀螺），但本仿真**没有**
+         任何东西驱动这个关节。写成 revolute 会让云台变成一个自由摆：实测它转到
+         0.99 rad，而 pose_adapter 把 fake_yaw_base 的 yaw 锁在启动值、big_yaw_link
+         跟随实际朝向，于是 TF(fake_yaw_base <- big_yaw_link) 里出现了几十度的**假**
+         yaw（实测 32.9°）。cmd_vel_adapter 照这个假 yaw 旋转速度，车就朝错误方向走：
+         症状是 path length 累计 114 m 而净位移只有 0.16 m——车在原地打转互相抵消。
+
+         改成 fixed 后，big_yaw 与 chassis 刚性连接、相对 yaw 恒为 0，于是
+         big_yaw_link 系速度与 chassis 系速度等价，mecanum 插件的解释才正确。
+         代价是本仿真只覆盖"云台不转"这一种工况——要验小陀螺必须先给这个关节加
+         JointController，并在插件前补一级 big_yaw_link -> chassis 旋转。 -->
+    <joint name="chassis_to_big_yaw" type="fixed">
       <parent>chassis</parent>
       <child>big_yaw</child>
-      <axis>
-        <xyz>0 0 1</xyz>
-        <limit>
-          <lower>-1e16</lower>
-          <upper>1e16</upper>
-        </limit>
-      </axis>
     </joint>
 
     <!-- ⚠ 与 URDF big_yaw_link_to_mid360_frame 逐字对应：
@@ -208,8 +231,13 @@
     <!-- 四个麦轮。半径 0.06 = 底盘半高，故轮轴与底盘中心同高、轮子正好触地。
          URDF 不建模轮子（实车 TF 树不需要），这里只为让 mecanum 插件能驱动。 -->
     <link name="front_left_wheel">
-      <pose relative_to="chassis">0.16 0.16 0 -1.5707963 0 0</pose>
+      <!-- ⚠ link 本身**不旋转**（与上游 pb2025 可工作模型一致）。曾把
+           -1.5707963 的 roll 放在 link pose 上，结果整车穿透地面掉到
+           z≈-5500 m：旋转 link 会同时转掉关节轴与接触几何的相对关系。
+           圆柱要立起来，旋转只加在 inertial / visual / collision 的 pose 上。 -->
+      <pose relative_to="front_left_wheel_joint">0 0 0 0 0 0</pose>
       <inertial>
+        <pose>0 0 0 1.5707963 0 0</pose>
         <mass>0.5</mass>
         <inertia>
           <ixx>0.0006</ixx><iyy>0.0006</iyy><izz>0.0009</izz>
@@ -217,15 +245,38 @@
         </inertia>
       </inertial>
       <visual name="visual">
+        <pose>0 0 0 1.5707963 0 0</pose>
         <geometry><cylinder><radius>0.06</radius><length>0.04</length></cylinder></geometry>
       </visual>
+      <!-- ⚠ 碰撞体用球而不是圆柱。躺倒的圆柱与地面是**线接触**，dartsim 下接触点
+           不稳定，轮子会原地打滑：实测关节转速正确（1.0/0.06 = 16.67 rad/s），但整车
+           5 s 只前进 0.14 m。球体是点接触、数值稳定，半径取与轮同值即可保证轮心离地
+           0.06。visual 仍用圆柱，外观不变。 -->
       <collision name="collision">
-        <geometry><cylinder><radius>0.06</radius><length>0.04</length></cylinder></geometry>
+        <geometry><sphere><radius>0.06</radius></sphere></geometry>
+        <surface>
+          <!-- ⚠ mu 不能照抄上游的 0.2。上游用的是带滚子的麦轮网格模型，靠滚子
+               几何提供横向自由度；本仓用光滑圆柱近似，0.2 的摩擦下轮子几乎全在
+               打滑——实测指令 1.0 m/s、实际只有约 0.005 m/s，Nav2 因此报
+               "Failed to make progress"（10 s 内没走够 required_movement_radius
+               的 0.5 m）而 abort。提到 1.0 让圆柱能真正驱动整车。 -->
+          <!-- ⚠ mu 要给足。上游用的是带滚子的麦轮 mesh，靠滚子几何提供横向自由度，
+               所以 0.2 就够；本仓用球体近似（见上方 collision 注释），四个点接触
+               承 17 kg，实测 mu=0.2 和 mu=1.0 时轮子都在原地打滑：关节转速完全
+               正确（0.8/0.06 = 13.33 rad/s），但整车 5 s 只前进 0.16 m。
+               提到 5.0 才能让球体真正驱动整车。这是球体近似的代价，不是物理真值。 -->
+          <friction><ode><mu>5.0</mu><mu2>5.0</mu2></ode></friction>
+        </surface>
       </collision>
     </link>
     <link name="front_right_wheel">
-      <pose relative_to="chassis">0.16 -0.16 0 -1.5707963 0 0</pose>
+      <!-- ⚠ link 本身**不旋转**（与上游 pb2025 可工作模型一致）。曾把
+           -1.5707963 的 roll 放在 link pose 上，结果整车穿透地面掉到
+           z≈-5500 m：旋转 link 会同时转掉关节轴与接触几何的相对关系。
+           圆柱要立起来，旋转只加在 inertial / visual / collision 的 pose 上。 -->
+      <pose relative_to="front_right_wheel_joint">0 0 0 0 0 0</pose>
       <inertial>
+        <pose>0 0 0 1.5707963 0 0</pose>
         <mass>0.5</mass>
         <inertia>
           <ixx>0.0006</ixx><iyy>0.0006</iyy><izz>0.0009</izz>
@@ -233,15 +284,38 @@
         </inertia>
       </inertial>
       <visual name="visual">
+        <pose>0 0 0 1.5707963 0 0</pose>
         <geometry><cylinder><radius>0.06</radius><length>0.04</length></cylinder></geometry>
       </visual>
+      <!-- ⚠ 碰撞体用球而不是圆柱。躺倒的圆柱与地面是**线接触**，dartsim 下接触点
+           不稳定，轮子会原地打滑：实测关节转速正确（1.0/0.06 = 16.67 rad/s），但整车
+           5 s 只前进 0.14 m。球体是点接触、数值稳定，半径取与轮同值即可保证轮心离地
+           0.06。visual 仍用圆柱，外观不变。 -->
       <collision name="collision">
-        <geometry><cylinder><radius>0.06</radius><length>0.04</length></cylinder></geometry>
+        <geometry><sphere><radius>0.06</radius></sphere></geometry>
+        <surface>
+          <!-- ⚠ mu 不能照抄上游的 0.2。上游用的是带滚子的麦轮网格模型，靠滚子
+               几何提供横向自由度；本仓用光滑圆柱近似，0.2 的摩擦下轮子几乎全在
+               打滑——实测指令 1.0 m/s、实际只有约 0.005 m/s，Nav2 因此报
+               "Failed to make progress"（10 s 内没走够 required_movement_radius
+               的 0.5 m）而 abort。提到 1.0 让圆柱能真正驱动整车。 -->
+          <!-- ⚠ mu 要给足。上游用的是带滚子的麦轮 mesh，靠滚子几何提供横向自由度，
+               所以 0.2 就够；本仓用球体近似（见上方 collision 注释），四个点接触
+               承 17 kg，实测 mu=0.2 和 mu=1.0 时轮子都在原地打滑：关节转速完全
+               正确（0.8/0.06 = 13.33 rad/s），但整车 5 s 只前进 0.16 m。
+               提到 5.0 才能让球体真正驱动整车。这是球体近似的代价，不是物理真值。 -->
+          <friction><ode><mu>5.0</mu><mu2>5.0</mu2></ode></friction>
+        </surface>
       </collision>
     </link>
     <link name="rear_left_wheel">
-      <pose relative_to="chassis">-0.16 0.16 0 -1.5707963 0 0</pose>
+      <!-- ⚠ link 本身**不旋转**（与上游 pb2025 可工作模型一致）。曾把
+           -1.5707963 的 roll 放在 link pose 上，结果整车穿透地面掉到
+           z≈-5500 m：旋转 link 会同时转掉关节轴与接触几何的相对关系。
+           圆柱要立起来，旋转只加在 inertial / visual / collision 的 pose 上。 -->
+      <pose relative_to="rear_left_wheel_joint">0 0 0 0 0 0</pose>
       <inertial>
+        <pose>0 0 0 1.5707963 0 0</pose>
         <mass>0.5</mass>
         <inertia>
           <ixx>0.0006</ixx><iyy>0.0006</iyy><izz>0.0009</izz>
@@ -249,15 +323,38 @@
         </inertia>
       </inertial>
       <visual name="visual">
+        <pose>0 0 0 1.5707963 0 0</pose>
         <geometry><cylinder><radius>0.06</radius><length>0.04</length></cylinder></geometry>
       </visual>
+      <!-- ⚠ 碰撞体用球而不是圆柱。躺倒的圆柱与地面是**线接触**，dartsim 下接触点
+           不稳定，轮子会原地打滑：实测关节转速正确（1.0/0.06 = 16.67 rad/s），但整车
+           5 s 只前进 0.14 m。球体是点接触、数值稳定，半径取与轮同值即可保证轮心离地
+           0.06。visual 仍用圆柱，外观不变。 -->
       <collision name="collision">
-        <geometry><cylinder><radius>0.06</radius><length>0.04</length></cylinder></geometry>
+        <geometry><sphere><radius>0.06</radius></sphere></geometry>
+        <surface>
+          <!-- ⚠ mu 不能照抄上游的 0.2。上游用的是带滚子的麦轮网格模型，靠滚子
+               几何提供横向自由度；本仓用光滑圆柱近似，0.2 的摩擦下轮子几乎全在
+               打滑——实测指令 1.0 m/s、实际只有约 0.005 m/s，Nav2 因此报
+               "Failed to make progress"（10 s 内没走够 required_movement_radius
+               的 0.5 m）而 abort。提到 1.0 让圆柱能真正驱动整车。 -->
+          <!-- ⚠ mu 要给足。上游用的是带滚子的麦轮 mesh，靠滚子几何提供横向自由度，
+               所以 0.2 就够；本仓用球体近似（见上方 collision 注释），四个点接触
+               承 17 kg，实测 mu=0.2 和 mu=1.0 时轮子都在原地打滑：关节转速完全
+               正确（0.8/0.06 = 13.33 rad/s），但整车 5 s 只前进 0.16 m。
+               提到 5.0 才能让球体真正驱动整车。这是球体近似的代价，不是物理真值。 -->
+          <friction><ode><mu>5.0</mu><mu2>5.0</mu2></ode></friction>
+        </surface>
       </collision>
     </link>
     <link name="rear_right_wheel">
-      <pose relative_to="chassis">-0.16 -0.16 0 -1.5707963 0 0</pose>
+      <!-- ⚠ link 本身**不旋转**（与上游 pb2025 可工作模型一致）。曾把
+           -1.5707963 的 roll 放在 link pose 上，结果整车穿透地面掉到
+           z≈-5500 m：旋转 link 会同时转掉关节轴与接触几何的相对关系。
+           圆柱要立起来，旋转只加在 inertial / visual / collision 的 pose 上。 -->
+      <pose relative_to="rear_right_wheel_joint">0 0 0 0 0 0</pose>
       <inertial>
+        <pose>0 0 0 1.5707963 0 0</pose>
         <mass>0.5</mass>
         <inertia>
           <ixx>0.0006</ixx><iyy>0.0006</iyy><izz>0.0009</izz>
@@ -265,37 +362,103 @@
         </inertia>
       </inertial>
       <visual name="visual">
+        <pose>0 0 0 1.5707963 0 0</pose>
         <geometry><cylinder><radius>0.06</radius><length>0.04</length></cylinder></geometry>
       </visual>
+      <!-- ⚠ 碰撞体用球而不是圆柱。躺倒的圆柱与地面是**线接触**，dartsim 下接触点
+           不稳定，轮子会原地打滑：实测关节转速正确（1.0/0.06 = 16.67 rad/s），但整车
+           5 s 只前进 0.14 m。球体是点接触、数值稳定，半径取与轮同值即可保证轮心离地
+           0.06。visual 仍用圆柱，外观不变。 -->
       <collision name="collision">
-        <geometry><cylinder><radius>0.06</radius><length>0.04</length></cylinder></geometry>
+        <geometry><sphere><radius>0.06</radius></sphere></geometry>
+        <surface>
+          <!-- ⚠ mu 不能照抄上游的 0.2。上游用的是带滚子的麦轮网格模型，靠滚子
+               几何提供横向自由度；本仓用光滑圆柱近似，0.2 的摩擦下轮子几乎全在
+               打滑——实测指令 1.0 m/s、实际只有约 0.005 m/s，Nav2 因此报
+               "Failed to make progress"（10 s 内没走够 required_movement_radius
+               的 0.5 m）而 abort。提到 1.0 让圆柱能真正驱动整车。 -->
+          <!-- ⚠ mu 要给足。上游用的是带滚子的麦轮 mesh，靠滚子几何提供横向自由度，
+               所以 0.2 就够；本仓用球体近似（见上方 collision 注释），四个点接触
+               承 17 kg，实测 mu=0.2 和 mu=1.0 时轮子都在原地打滑：关节转速完全
+               正确（0.8/0.06 = 13.33 rad/s），但整车 5 s 只前进 0.16 m。
+               提到 5.0 才能让球体真正驱动整车。这是球体近似的代价，不是物理真值。 -->
+          <friction><ode><mu>5.0</mu><mu2>5.0</mu2></ode></friction>
+        </surface>
       </collision>
     </link>
 
     <joint name="front_left_wheel_joint" type="revolute">
+      <pose relative_to="chassis">0.16 0.16 0 0 0 0</pose>
       <parent>chassis</parent><child>front_left_wheel</child>
-      <axis><xyz expressed_in="__model__">0 1 0</xyz>
-        <limit><lower>-1e16</lower><upper>1e16</upper></limit></axis>
+      <axis>
+        <xyz>0 1 0</xyz>
+        <limit>
+          <lower>-1e16</lower><upper>1e16</upper>
+          <!-- effort/velocity 必须显式给：缺省为 0 会让关节完全不受力，
+               症状是插件在跑、话题有发布者，但轮子关节角恒为 0。 -->
+          <effort>1e10</effort><velocity>1e10</velocity>
+        </limit>
+      </axis>
     </joint>
     <joint name="front_right_wheel_joint" type="revolute">
+      <pose relative_to="chassis">0.16 -0.16 0 0 0 0</pose>
       <parent>chassis</parent><child>front_right_wheel</child>
-      <axis><xyz expressed_in="__model__">0 1 0</xyz>
-        <limit><lower>-1e16</lower><upper>1e16</upper></limit></axis>
+      <axis>
+        <xyz>0 1 0</xyz>
+        <limit>
+          <lower>-1e16</lower><upper>1e16</upper>
+          <!-- effort/velocity 必须显式给：缺省为 0 会让关节完全不受力，
+               症状是插件在跑、话题有发布者，但轮子关节角恒为 0。 -->
+          <effort>1e10</effort><velocity>1e10</velocity>
+        </limit>
+      </axis>
     </joint>
     <joint name="rear_left_wheel_joint" type="revolute">
+      <pose relative_to="chassis">-0.16 0.16 0 0 0 0</pose>
       <parent>chassis</parent><child>rear_left_wheel</child>
-      <axis><xyz expressed_in="__model__">0 1 0</xyz>
-        <limit><lower>-1e16</lower><upper>1e16</upper></limit></axis>
+      <axis>
+        <xyz>0 1 0</xyz>
+        <limit>
+          <lower>-1e16</lower><upper>1e16</upper>
+          <!-- effort/velocity 必须显式给：缺省为 0 会让关节完全不受力，
+               症状是插件在跑、话题有发布者，但轮子关节角恒为 0。 -->
+          <effort>1e10</effort><velocity>1e10</velocity>
+        </limit>
+      </axis>
     </joint>
     <joint name="rear_right_wheel_joint" type="revolute">
+      <pose relative_to="chassis">-0.16 -0.16 0 0 0 0</pose>
       <parent>chassis</parent><child>rear_right_wheel</child>
-      <axis><xyz expressed_in="__model__">0 1 0</xyz>
-        <limit><lower>-1e16</lower><upper>1e16</upper></limit></axis>
+      <axis>
+        <xyz>0 1 0</xyz>
+        <limit>
+          <lower>-1e16</lower><upper>1e16</upper>
+          <!-- effort/velocity 必须显式给：缺省为 0 会让关节完全不受力，
+               症状是插件在跑、话题有发布者，但轮子关节角恒为 0。 -->
+          <effort>1e10</effort><velocity>1e10</velocity>
+        </limit>
+      </axis>
     </joint>
 
     <!-- 全向底盘。Ignition 自带插件，不依赖上游 rmoss_gz_plugins。
          odom_topic 只做参考真值（sim ground truth），导航链的 odom 仍由
-         Point-LIO 经 pose_adapter 产出，与实车路径一致。 -->
+         Point-LIO 经 pose_adapter 产出，与实车路径一致。
+
+         ⚠ 速度系语义（这是仿真与实车的一处实质差异，务必先读）：
+         本插件按**底盘系**（chassis，轮子所挂的 link）解释 cmd_vel_sim，
+         而 cmd_vel_adapter 输出的是 **big_yaw_link 系**速度。实车上这两者
+         相差一个云台相对底盘的 yaw，由外部 legacy_nav_bridge 做第二级旋转
+         （见 docs/plans/task-2026-07-18-*.md）。
+
+         仿真里两者**当前恰好等价**，因为 chassis_to_big_yaw 这个 revolute 关节
+         没有任何 JointController 驱动，big_yaw 与 chassis 始终保持相对静止
+         （相对 yaw 恒为 0）。也就是说：
+           * 本仿真验证的是"云台不转"这一种工况；
+           * 一旦要验小陀螺（底盘自旋而云台锁定朝向），必须先给该关节加驱动，
+             并在插件前面补一级 big_yaw_link -> chassis 的旋转，否则速度会被
+             按错误的系解释，表现为车走偏而不是走直。
+         这条限制同时意味着本仓最核心的架构特征（底盘 yaw 由 /cmd_spin 独立
+         拥有、MPPI 的 wz 锁 0）在当前仿真里**没有对应物**。 -->
     <plugin filename="ignition-gazebo-mecanum-drive-system"
             name="ignition::gazebo::systems::MecanumDrive">
       <front_left_joint>front_left_wheel_joint</front_left_joint>
@@ -305,9 +468,15 @@
       <wheel_separation>0.32</wheel_separation>
       <wheelbase>0.32</wheelbase>
       <wheel_radius>0.06</wheel_radius>
-      <!-- 实测：<topic> 会被解析为 /model/<name>/<topic>，而 <odom_topic> 是全局名。
-           两者前缀规则不同，config/ros_gz_bridge.yaml 已按实测值对应。 -->
-      <topic>cmd_vel_sim</topic>
+      <!-- ⚠ Ignition 6 的 MecanumDrive **没有** <topic> 参数（`strings` 该 .so 只有
+           front_left_joint / wheel_separation / wheelbase / wheel_radius /
+           odom_topic / child_frame_id / odom_publish_frequency）。命令话题被硬编码为
+           /model/<model_name>/cmd_vel。曾经在这里写过一个自定义 topic 标签，它被静默
+           忽略，症状是：话题有发布者、SDF 校验 Valid、JointStatePublisher 正常，但轮子
+           关节角恒为 0、Nav2 报 "Failed to make progress"。
+           所以 bridge 必须桥到 /model/sentry/cmd_vel。
+           <odom_topic> 是全局名（实测 /odometry_gt，不带 /model 前缀），与命令话题的
+           前缀规则不同。 -->
       <odom_topic>odometry_gt</odom_topic>
       <frame_id>odom_gt</frame_id>
       <child_frame_id>base_footprint_gt</child_frame_id>

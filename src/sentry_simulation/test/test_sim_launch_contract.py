@@ -115,3 +115,72 @@ def test_sensors_do_not_pin_explicit_gz_topics():
     sdf = (_pkg_dir() / "models" / "sentry" / "model.sdf").read_text(encoding="utf-8")
     assert "<topic>mid360/points</topic>" not in sdf
     assert "<topic>mid360/imu</topic>" not in sdf
+
+
+def _bringup_source() -> str:
+    return (_pkg_dir() / "launch" / "simulation_bringup.launch.py").read_text(
+        encoding="utf-8"
+    )
+
+
+def test_bringup_closes_the_control_loop():
+    # 曾经的缺陷：README 声明 cmd_vel_adapter 输出重映射到 /cmd_vel_sim，但 bringup
+    # 根本没启动 cmd_vel_adapter。结果是 Nav2 的速度停在 /cmd_vel_nav2_result、
+    # 车不动、Point-LIO 永远观测到静止，整个"规划→运动→重新观测"的环是断的。
+    # 静止下 MPPI 输出、goal checker、避障、TF 外推全都验不到。
+    source = _bringup_source()
+    assert "cmd_vel_adapter.launch.py" in source
+    assert '"output_cmd_vel_topic": "/cmd_vel_sim"' in source
+
+
+def test_bringup_reuses_the_real_vehicle_cmd_vel_adapter():
+    # 必须复用实车节点（同一套 TF 查询与失效语义），不能为仿真另写一个转发器——
+    # 否则 cmd_vel_adapter 的旋转方向/失效行为在仿真里得不到验证。
+    source = _bringup_source()
+    assert "sentry_frame_adapter" in source
+    # 不允许出现仿真专属的速度转发实现。
+    assert "cmd_vel_sim_publisher" not in source
+
+
+def test_cmd_vel_adapter_starts_after_pose_adapter_publishes_tf():
+    # cmd_vel_adapter 依赖 fake_yaw_base->big_yaw_link（由 pose_adapter 发）。
+    # 早于定位启动会让它持续输出零速并刷 tf_unavailable。
+    source = _bringup_source()
+    localization_at = source.index("actions=[localization]")
+    adapter_at = source.index("actions=[cmd_vel_adapter]")
+    navigation_at = source.index("actions=[navigation]")
+    assert localization_at < adapter_at < navigation_at
+
+
+def test_sim_frame_semantics_limitation_is_documented():
+    # mecanum 插件按 chassis 系解释速度，而 cmd_vel_adapter 输出 big_yaw_link 系。
+    # 当前二者等价只因为 chassis_to_big_yaw 关节无驱动（相对 yaw 恒 0）。
+    # 这条限制必须写在 SDF 里，否则将来加小陀螺时会以"车走偏"的形式暴露。
+    sdf = (_pkg_dir() / "models" / "sentry" / "model.sdf").read_text(encoding="utf-8")
+    # 注意匹配的是 systems::JointController，不能只查 "JointController"——
+    # SDF 里另有 JointStatePublisher（只读关节状态），名字含同一子串。
+    assert "systems::JointController" not in sdf, (
+        "给 chassis_to_big_yaw 加了驱动就必须在 mecanum 插件前补一级 "
+        "big_yaw_link -> chassis 旋转，否则速度会被按错误的系解释"
+    )
+    assert "big_yaw_link" in sdf and "chassis" in sdf
+    assert "小陀螺" in sdf
+    # 云台关节必须是 fixed。写成 revolute 而无驱动 => 它变成自由摆，把假 yaw 注入
+    # TF(fake_yaw_base <- big_yaw_link)，cmd_vel_adapter 照假 yaw 旋转速度，车原地
+    # 打转（实测 path 累计 114 m 而净位移 0.16 m）。
+    assert '<joint name="chassis_to_big_yaw" type="fixed">' in sdf
+
+
+def test_mecanum_command_topic_matches_ignitions_hardcoded_name(bridge_config):
+    # Ignition 6 的 MecanumDrive 没有 <topic> 参数，命令话题硬编码为
+    # /model/<model_name>/cmd_vel。写 <topic> 会被静默忽略，症状极具误导性：
+    # 话题有发布者、SDF 校验 Valid、JointStatePublisher 正常，但轮子关节角恒为 0，
+    # Nav2 只报 "Failed to make progress"。
+    topics = _by_ros_topic(bridge_config)
+    assert "/cmd_vel_sim" in topics
+    entry = topics["/cmd_vel_sim"]
+    assert entry["gz_topic_name"] == "/model/sentry/cmd_vel", entry["gz_topic_name"]
+    assert entry["direction"] == "ROS_TO_GZ"
+
+    sdf = (_pkg_dir() / "models" / "sentry" / "model.sdf").read_text(encoding="utf-8")
+    assert "<topic>cmd_vel_sim</topic>" not in sdf

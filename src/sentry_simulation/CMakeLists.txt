@@ -19,6 +19,14 @@ install(PROGRAMS
   RENAME verify_height_gate
 )
 
+# 闭环判据：发 goal 并断言车真的走到了、且避开障碍。verify_height_gate 只验静止
+# 几何，这条覆盖运动维度（MPPI 输出、goal checker、TF 外推、避障是否真生效）。
+install(PROGRAMS
+  test/verify_nav_loop.py
+  DESTINATION lib/${PROJECT_NAME}
+  RENAME verify_nav_loop
+)
+
 install(DIRECTORY
   config
   launch

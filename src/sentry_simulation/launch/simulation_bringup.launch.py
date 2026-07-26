@@ -75,6 +75,30 @@ def generate_launch_description() -> LaunchDescription:
         }.items(),
     )
 
+    # 控制下行。没有这一段，Nav2 的速度停在 /cmd_vel_nav2_result，车不动，
+    # Point-LIO 永远观测到静止，整个"规划→运动→重新观测"的环是断的——
+    # 于是 MPPI 输出是否合理、goal checker 能否判成功、避障是否真的避、
+    # TF 在运动中是否还成立，全都验不到。
+    #
+    # 复用实车的 cmd_vel_adapter（同一个节点、同一套 TF 查询与失效语义），
+    # 只把输出话题重映射到仿真桥的 /cmd_vel_sim。实车上这里接的是
+    # sentry_bridge（当前 mock，收下即丢弃）。
+    cmd_vel_adapter = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            PathJoinSubstitution(
+                [
+                    FindPackageShare("sentry_frame_adapter"),
+                    "launch",
+                    "cmd_vel_adapter.launch.py",
+                ]
+            )
+        ),
+        launch_arguments={
+            "use_sim_time": "true",
+            "output_cmd_vel_topic": "/cmd_vel_sim",
+        }.items(),
+    )
+
     navigation = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             PathJoinSubstitution(
@@ -101,6 +125,9 @@ def generate_launch_description() -> LaunchDescription:
             # /clock 之前时间恒为 0，此时启动的 TF 全部落在"过去"，容差判定会失败。
             TimerAction(period=6.0, actions=[sensor_pipeline]),
             TimerAction(period=8.0, actions=[localization]),
+            # cmd_vel_adapter 要等 pose_adapter 发出 fake_yaw_base->big_yaw_link，
+            # 否则它会在 TF 不可用时持续输出零速并刷 tf_unavailable 诊断。
+            TimerAction(period=12.0, actions=[cmd_vel_adapter]),
             # Nav2 lifecycle 要等 Point-LIO 出第一帧 odom，否则 costmap 激活时查不到 TF。
             TimerAction(period=16.0, actions=[navigation]),
         ]

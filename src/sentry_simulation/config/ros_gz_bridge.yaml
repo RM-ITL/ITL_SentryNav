@@ -44,8 +44,10 @@
   direction: GZ_TO_ROS
 
 # 速度下发。cmd_vel_adapter 输出 big_yaw_link 系速度，仿真里直接喂给 mecanum 插件。
+# gz 侧话题名不可改：Ignition 6 的 MecanumDrive 没有 <topic> 参数，硬编码
+# /model/<model_name>/cmd_vel（详见 models/sentry/model.sdf 该插件段注释）。
 - ros_topic_name: "/cmd_vel_sim"
-  gz_topic_name: "/model/sentry/cmd_vel_sim"
+  gz_topic_name: "/model/sentry/cmd_vel"
   ros_type_name: "geometry_msgs/msg/Twist"
   gz_type_name: "ignition.msgs.Twist"
   direction: ROS_TO_GZ

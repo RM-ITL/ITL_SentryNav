@@ -44,7 +44,10 @@ def _launch_setup(context, *args, **kwargs):
         raise RuntimeError(f"机器人模型不存在: {model_path}")
 
     # -s 表示 server-only（无 GUI）。沙盒/CI 环境无法渲染 GUI，且话题级断言不需要它。
-    gz_args = ["-r", "-v", "2"]
+    # -v 3 而不是 2：等级 2 会把 "MecanumDrive subscribing to twist messages on [...]"
+    # 这类插件加载信息压掉。插件加载失败时症状是"话题有发布者但轮子不转"，没有这条
+    # 日志就只能靠猜。3 级只多出 Msg 级别，不会淹没输出。
+    gz_args = ["-r", "-v", "3"]
     if headless not in ("false", "0", "no", "off"):
         gz_args.insert(0, "-s")
     gz_args.append(world_path)

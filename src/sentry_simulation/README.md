@@ -133,6 +133,53 @@ profile 的 costmap 都用 `robot_radius`。不匹配会让 `controller_server` 
 误判成 TF 或时间同步问题。上游 pb2025 同样用 `robot_radius` 且不设此项（默认 false）。
 已在四个 profile 统一改为 `false` 并加回归测试。
 
+## 控制闭环状态（2026-07-27，未完成）
+
+闭环的**接线**已打通，但端到端 goal 判据**尚未通过**。诚实记录当前边界。
+
+导航闭环没有独立的"反馈话题"，环是通过物理世界闭合的：
+
+```
+Nav2 规划 -> /cmd_vel_nav2_result -> cmd_vel_adapter -> /cmd_vel_sim
+  -> Gazebo mecanum 底盘运动 -> 雷达/IMU 观测到自身运动
+  -> Point-LIO -> pose_adapter -> /odom + TF -> Nav2 下一周期读到新位姿
+```
+
+车不动则 LIO 永远观测到静止，Nav2 永远读到同一位姿，环是断的。
+
+### 已修复并实测的四个模型缺陷
+
+这些都属于"SDF 校验 Valid、插件正常、话题有发布者，但车不动"的高误导性故障：
+
+| 缺陷 | 症状 | 修法 |
+|---|---|---|
+| 缺 `base_to_chassis` fixed joint | 整车自由落体到 z ≈ −19000 m（同世界里普通方块能正常落地） | 补该 joint 把空根 link 与 chassis 连起来 |
+| mecanum 的 `<topic>` 被静默忽略 | 话题有发布者但无订阅者、轮子关节角恒 0 | Ignition 6 硬编码 `/model/<name>/cmd_vel`，bridge 按此接 |
+| chassis 碰撞体贴地 | 底盘坐地、轮子不承重、无牵引力 | 碰撞体压到 0.08 高并上抬，让轮子承载 |
+| 轮子碰撞体用躺倒圆柱 | 线接触数值不稳，轮子原地打滑（关节转速正确但车不走） | 改球体（点接触）+ `mu` 提到 5.0 |
+
+修完后**直接向 gz 注入速度可稳定驱动**：0.8 m/s × 3 s 实测前进 1.72 m。
+
+### 仍未通过的判据
+
+`verify_nav_loop` 当前 FAIL。已排除的原因（都实测过）：
+
+- **不是**接线断：`/cmd_vel_sim` 有发布者，gz 侧收到正确数值。
+- **不是**适配器算错：15 s 窗口内 `/cmd_vel_nav2_result` 与 `/cmd_vel_sim` 的速度模长
+  max 与 mean **逐位相同**（0.6308 / 0.1330），旋转是保模长的。
+- **不是**假 yaw：`chassis_to_big_yaw` 已改 fixed 后，
+  `TF(fake_yaw_base <- big_yaw_link)` 的 yaw 从 32.9° 降到 0.03°。
+- **不是**自体点云：`/terrain_map` 最近点 1.25 m，0.5 m 内无点。
+- **不是**障碍阻塞：local costmap 仅 5 个 lethal 格，9562 格 free。
+
+**现象**：MPPI 输出的速度均值只有 0.133 m/s（`vx_max` 是 1.5），车 10 s 内走不完
+`progress_checker` 要求的 0.5 m，于是 `Failed to make progress` → abort → 恢复行为
+（`Wait` 正常执行）→ 再次 abort → `Goal failed`。净位移约 0.5 m。
+
+下一步该查的方向（未做）：MPPI 的 critic 权重/`time_steps`/`model_dt` 是否让它在
+仿真的 10 Hz 点云更新率下过度保守；以及 `progress_checker` 的 0.5 m/10 s 门槛是否
+本身就与当前实际速度不匹配。注意这两条**同样可能是实车问题**，不是仿真专属。
+
 ## 已知限制
 
 - 仿真的 `gpu_lidar` 出的是规则网格点云，没有 Livox 的非重复扫描图样，也没有逐点
