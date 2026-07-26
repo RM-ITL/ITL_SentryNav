@@ -230,17 +230,40 @@ void SmallGicpRelocalizationNode::performRegistration()
         "rejecting this result.",
         delta_trans, max_correction_translation_, std::abs(delta_rot), max_correction_rotation_);
       registration_valid_ = false;
+      noteRejection("correction jump");
     } else {
       result_t_ = previous_result_t_ = result.T_target_source;
       last_registration_time_ = this->now();
       registration_valid_ = true;
+      consecutive_rejections_ = 0;
     }
   } else {
     RCLCPP_WARN(this->get_logger(), "GICP did not converge.");
     registration_valid_ = false;
+    noteRejection("no convergence");
   }
 
   accumulated_cloud_->clear();
+}
+
+void SmallGicpRelocalizationNode::noteRejection(const char * reason)
+{
+  // ITL_SentryNav fork: 门控是 fail-closed 且**无自动逃生路径**——真实修正量确实
+  // 超过 max_correction_translation 时（例如车被搬动、或先验地图与现场偏差过大），
+  // 每一帧都会被拒，registration_valid_ 永远回不到 true，map->odom 就此停发，
+  // Nav2 的整条全局链（map 系目标、global costmap、静态层）随之失效。
+  // 唯一出路是操作员发 /initialpose 重置初值。既然设计上不打算放宽门控，
+  // 至少要让这个状态在日志里明确到"该人工干预了"，而不是持续刷 WARN 让人以为在自愈。
+  ++consecutive_rejections_;
+  if (consecutive_rejections_ < kRejectionEscalationCount) {
+    return;
+  }
+  RCLCPP_ERROR_THROTTLE(
+    this->get_logger(), *this->get_clock(), 2000,
+    "Relocalization has been rejected %d consecutive times (latest reason: %s). "
+    "map->odom is NOT being published and there is no automatic recovery from this state: "
+    "Nav2's global chain is down. Publish /initialpose to reset the registration seed.",
+    consecutive_rejections_, reason);
 }
 
 void SmallGicpRelocalizationNode::publishTransform()
@@ -329,6 +352,8 @@ void SmallGicpRelocalizationNode::initialPoseCallback(
     // 否则新初值会被 registration_valid_/新鲜度门控挡住而无法生效。
     last_registration_time_ = this->now();
     registration_valid_ = true;
+    // 人工干预视为逃生成功，清零计数器，否则下一次偶发拒绝会立刻触发 ERROR 升级。
+    consecutive_rejections_ = 0;
   } catch (tf2::TransformException & ex) {
     RCLCPP_WARN(
       this->get_logger(), "Could not transform initial pose from %s to %s: %s",

@@ -44,6 +44,8 @@ private:
   void registeredPcdCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
   void loadGlobalMap(const std::string & file_name);
   void performRegistration();
+  /// 记录一次配准被拒；连续拒绝达阈值后升级为 ERROR，提示门控无自动逃生、需 /initialpose。
+  void noteRejection(const char * reason);
   void publishTransform();
   void initialPoseCallback(const geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr msg);
 
@@ -86,6 +88,10 @@ private:
   double max_correction_rotation_{0.5};
   /// 配准结果最大有效期（秒），超过则停止发布。
   double registration_timeout_{3.0};
+  /// 连续被拒次数；门控无自动逃生路径，累计到阈值后把日志升级为 ERROR 提示人工干预。
+  int consecutive_rejections_{0};
+  /// 连续拒绝多少次后升级日志等级。500ms 周期 × 6 ≈ 3 s，与 registration_timeout_ 同量级。
+  static constexpr int kRejectionEscalationCount = 6;
 
   Eigen::Isometry3d result_t_;
   Eigen::Isometry3d previous_result_t_;

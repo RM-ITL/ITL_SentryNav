@@ -13,7 +13,12 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
+from launch.actions import (
+    DeclareLaunchArgument,
+    IncludeLaunchDescription,
+    LogInfo,
+    OpaqueFunction,
+)
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
@@ -80,6 +85,23 @@ def _launch_setup(context, *args, **kwargs):
         start_map_server_str,
     )
     terrain_params = ParameterFile(params_file, allow_substs=True)
+
+    # 落到 nav2_params.yaml 意味着这一趟没有任何障碍输入：该 profile 的 obstacle_layer
+    # 订阅 `scan`，而本仓导航分支不存在 /scan 发布者，costmap 恒为空。Nav2 仍会规划并
+    # 输出控制量，等于无感知行驶。文件顶部有注释警告，但注释在运行时不可见——现场只会
+    # 看到"节点都起来了、路径也有"，因此这里必须打一条运行时可见的告警。
+    profile_warnings = []
+    if os.path.basename(params_file) == "nav2_params.yaml":
+        profile_warnings.append(
+            LogInfo(
+                msg=(
+                    "[sisyphus_bringup] 警告：正在使用无障碍输入的 profile "
+                    f"{params_file}。该 profile 的 costmap 订阅 `scan`，本仓导航分支没有 "
+                    "/scan 发布者，costmap 将恒为空——Nav2 会照常规划和输出速度，但完全"
+                    "不感知障碍（fail-open）。正式障碍链请设置 start_terrain_obstacles:=true。"
+                )
+            )
+        )
 
     map_server_actions = []
     if _is_enabled(start_map_server_str):
@@ -203,6 +225,8 @@ def _launch_setup(context, *args, **kwargs):
 
     # ── RViz (optional) ──────────────────────────────────────────
     actions = []
+    # 告警放最前，确保在 Nav2/Point-LIO 的启动日志之前出现。
+    actions.extend(profile_warnings)
     actions.extend(map_server_actions)
     if _is_enabled(start_localization_str):
         actions.append(localization)

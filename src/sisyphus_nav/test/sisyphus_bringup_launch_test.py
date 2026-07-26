@@ -221,6 +221,22 @@ def test_params_file_selection_keeps_default_profile_reversible():
     )
 
 
+def test_obstacle_free_profile_emits_a_runtime_warning():
+    # nav2_params.yaml 的 obstacle_layer 订阅 `scan`，而导航分支没有 /scan 发布者，
+    # costmap 恒为空、Nav2 fail-open。文件顶部的注释在运行时不可见，现场只会看到
+    # "节点起了、路径也有"，所以落到该 profile 时必须有一条运行时可见的告警。
+    source = (Path(__file__).parents[1] / "launch" / "sisyphus_bringup.launch.py").read_text(
+        encoding="utf-8"
+    )
+    assert "LogInfo" in source
+    assert "profile_warnings" in source
+    assert "nav2_params.yaml" in source
+    # 告警必须先于其它 action 加入，否则会被 Nav2/Point-LIO 的启动日志淹没。
+    assert source.index("actions.extend(profile_warnings)") < source.index(
+        "actions.extend(map_server_actions)"
+    )
+
+
 def test_navigation_does_not_launch_dead_velocity_smoother():
     module = _load_navigation_module()
     entities = module.generate_launch_description().entities
