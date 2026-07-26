@@ -20,6 +20,11 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("spin_timeout_s", default_value="0.2"),
         DeclareLaunchArgument("tf_timeout_s", default_value="0.5"),
         DeclareLaunchArgument("publish_rate_hz", default_value="50.0"),
+        DeclareLaunchArgument(
+            "output_cmd_vel_topic",
+            default_value="/cmd_vel",
+            description="适配后 big_yaw_link 速度输出；默认保持正式 /cmd_vel 接口。",
+        ),
     ]
 
     node = Node(
@@ -38,6 +43,7 @@ def generate_launch_description() -> LaunchDescription:
                 "publish_rate_hz": LaunchConfiguration("publish_rate_hz"),
             }
         ],
+        remappings=[("cmd_vel", LaunchConfiguration("output_cmd_vel_topic"))],
     )
 
     return LaunchDescription([*args, node])

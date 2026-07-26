@@ -39,4 +39,12 @@ geometry_msgs::msg::Twist makeCmdVelAdapterOutput(
   return rotateLinearVelocity(input, state.yaw, state.cmd_spin);
 }
 
+double makeBridgedSpin(double latest_spin, bool received_any, bool input_fresh)
+{
+  if (!received_any || !input_fresh) {
+    return 0.0;
+  }
+  return latest_spin;
+}
+
 }  // namespace sentry_frame_adapter

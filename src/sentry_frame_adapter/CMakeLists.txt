@@ -6,6 +6,7 @@ if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 endif()
 
 find_package(ament_cmake REQUIRED)
+find_package(example_interfaces REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(rclcpp REQUIRED)
@@ -17,6 +18,7 @@ find_package(tf2_geometry_msgs REQUIRED)
 find_package(tf2_ros REQUIRED)
 
 set(dependencies
+  example_interfaces
   geometry_msgs
   nav_msgs
   rclcpp
@@ -39,6 +41,7 @@ target_compile_features(${PROJECT_NAME}_core PUBLIC cxx_std_17)
 ament_target_dependencies(${PROJECT_NAME}_core geometry_msgs)
 
 add_library(${PROJECT_NAME}_nodes
+  src/cmd_spin_bridge_node.cpp
   src/cmd_vel_adapter_node.cpp
   src/frame_publisher_node.cpp
   src/twist_transformer_node.cpp
@@ -59,6 +62,10 @@ add_executable(twist_transformer_node src/twist_transformer_main.cpp)
 target_link_libraries(twist_transformer_node ${PROJECT_NAME}_nodes)
 ament_target_dependencies(twist_transformer_node ${dependencies})
 
+add_executable(cmd_spin_bridge_node src/cmd_spin_bridge_main.cpp)
+target_link_libraries(cmd_spin_bridge_node ${PROJECT_NAME}_nodes)
+ament_target_dependencies(cmd_spin_bridge_node ${dependencies})
+
 add_executable(cmd_vel_adapter_node src/cmd_vel_adapter_main.cpp)
 target_link_libraries(cmd_vel_adapter_node ${PROJECT_NAME}_nodes)
 ament_target_dependencies(cmd_vel_adapter_node ${dependencies})
@@ -66,6 +73,7 @@ ament_target_dependencies(cmd_vel_adapter_node ${dependencies})
 install(TARGETS
   ${PROJECT_NAME}_core
   ${PROJECT_NAME}_nodes
+  cmd_spin_bridge_node
   cmd_vel_adapter_node
   frame_publisher_node
   twist_transformer_node
@@ -100,6 +108,10 @@ if(BUILD_TESTING)
   ament_add_gtest(controller_inactive_outputs_zero test/controller_inactive_outputs_zero_test.cpp)
   target_link_libraries(controller_inactive_outputs_zero ${PROJECT_NAME}_core)
   ament_target_dependencies(controller_inactive_outputs_zero geometry_msgs)
+
+  ament_add_gtest(cmd_spin_bridge test/cmd_spin_bridge_test.cpp)
+  target_link_libraries(cmd_spin_bridge ${PROJECT_NAME}_core)
+  ament_target_dependencies(cmd_spin_bridge geometry_msgs)
 endif()
 
 ament_export_include_directories(include)
