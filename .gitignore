@@ -18,3 +18,7 @@ __pycache__/
 .DS_Store
 Thumbs.db
 outputs/
+
+# 机器生成的临时产物（nav.sh 的部署来源快照等），每次部署重新生成，不进版本库
+tmp/
+.pytest_cache/
