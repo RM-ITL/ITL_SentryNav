@@ -23,6 +23,7 @@
   <xacro:box_link name="big_yaw_link" length="0.18" width="0.18" height="0.08" r="0.75" g="0.25" b="0.25" />
   <xacro:box_link name="small_yaw_link" length="0.12" width="0.12" height="0.06" r="0.25" g="0.55" b="0.80" />
   <xacro:box_link name="mid360_frame" length="0.08" width="0.08" height="0.05" r="0.20" g="0.70" b="0.35" />
+  <link name="mid360_imu_frame" />
   <xacro:box_link name="chassis_link" length="0.42" width="0.30" height="0.12" r="0.35" g="0.35" b="0.35" />
   <xacro:box_link name="base_link" length="0.20" width="0.16" height="0.08" r="0.60" g="0.60" b="0.60" />
 
@@ -44,7 +45,13 @@
   <joint name="big_yaw_link_to_mid360_frame" type="fixed">
     <parent link="big_yaw_link" />
     <child link="mid360_frame" />
-    <origin xyz="0.08 0 0.04" rpy="0 0 0" />
+    <origin xyz="0 0.18 0.18" rpy="-1.013416985 0 0" />
+  </joint>
+
+  <joint name="mid360_frame_to_mid360_imu_frame" type="fixed">
+    <parent link="mid360_frame" />
+    <child link="mid360_imu_frame" />
+    <origin xyz="0.011 0.02329 -0.04412" rpy="0 0 0" />
   </joint>
 
   <joint name="fake_yaw_base_to_chassis_link" type="fixed">
