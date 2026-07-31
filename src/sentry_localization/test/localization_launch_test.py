@@ -228,7 +228,9 @@ def test_relocalization_does_not_block_forever_on_missing_tf():
     code = "\n".join(code_lines)
 
     assert "while (true)" not in code
-    assert "kInitialTfMaxAttempts" in code
+    # 常量名 2026-07-30 由 kInitialTfMaxAttempts 改为 INITIAL_TF_MAX_ATTEMPTS，
+    # 以满足该 fork 继承的上游 .clang-tidy（ClassConstantCase = UPPER_CASE）。
+    assert "INITIAL_TF_MAX_ATTEMPTS" in code
     assert "rclcpp::ok()" in code
 
 

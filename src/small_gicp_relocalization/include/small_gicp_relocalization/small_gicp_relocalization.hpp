@@ -75,8 +75,9 @@ private:
 
   // ITL_SentryNav fork: 重定位 fail-closed 门控。上游无任何质量判据，缺 PCD /
   // GICP 不收敛 / 结果过期时仍会广播恒等 map->odom（fail-open 安全缺口）。
-  /// 初始重定位 TF 的最大等待次数（秒）；超时视为初始化失败而不是无限死等。
-  static constexpr int kInitialTfMaxAttempts = 30;
+  /// 初始重定位 TF 的最大重试次数；超时视为初始化失败而不是无限死等。
+  /// 单次约 2 s（lookupTransform 1 s 超时 + 失败后 sleep 1 s），故上限约 60 s。
+  static constexpr int INITIAL_TF_MAX_ATTEMPTS = 30;
   /// 先验地图是否成功加载且非空；false 时禁止发布 map->odom。
   bool global_map_valid_{false};
   /// 是否已有一次通过跳变门控的成功配准；false 时禁止发布 map->odom。
@@ -91,7 +92,7 @@ private:
   /// 连续被拒次数；门控无自动逃生路径，累计到阈值后把日志升级为 ERROR 提示人工干预。
   int consecutive_rejections_{0};
   /// 连续拒绝多少次后升级日志等级。500ms 周期 × 6 ≈ 3 s，与 registration_timeout_ 同量级。
-  static constexpr int kRejectionEscalationCount = 6;
+  static constexpr int REJECTION_ESCALATION_COUNT = 6;
 
   Eigen::Isometry3d result_t_;
   Eigen::Isometry3d previous_result_t_;

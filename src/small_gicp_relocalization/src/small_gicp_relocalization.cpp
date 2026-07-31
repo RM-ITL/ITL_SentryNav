@@ -144,7 +144,7 @@ void SmallGicpRelocalizationNode::loadGlobalMap(const std::string & file_name)
   // 由 global_map_valid_ 关闭 TF 发布（fail-closed）而不是带着未对齐的地图继续跑。
   Eigen::Affine3d odom_to_lidar_odom;
   bool extrinsic_ready = false;
-  for (int attempt = 0; attempt < kInitialTfMaxAttempts && rclcpp::ok(); ++attempt) {
+  for (int attempt = 0; attempt < INITIAL_TF_MAX_ATTEMPTS && rclcpp::ok(); ++attempt) {
     try {
       auto tf_stamped = tf_buffer_->lookupTransform(
         base_frame_, lidar_frame_, this->now(), rclcpp::Duration::from_seconds(1.0));
@@ -158,9 +158,8 @@ void SmallGicpRelocalizationNode::loadGlobalMap(const std::string & file_name)
     } catch (tf2::TransformException & ex) {
       RCLCPP_WARN_THROTTLE(
         this->get_logger(), *this->get_clock(), 1000,
-        "Initial TF %s <- %s unavailable yet: %s. Retrying (%d/%d)...",
-        base_frame_.c_str(), lidar_frame_.c_str(), ex.what(), attempt + 1,
-        kInitialTfMaxAttempts);
+        "Initial TF %s <- %s unavailable yet: %s. Retrying (%d/%d)...", base_frame_.c_str(),
+        lidar_frame_.c_str(), ex.what(), attempt + 1, INITIAL_TF_MAX_ATTEMPTS);
       rclcpp::sleep_for(std::chrono::seconds(1));
     }
   }
@@ -169,7 +168,7 @@ void SmallGicpRelocalizationNode::loadGlobalMap(const std::string & file_name)
     RCLCPP_ERROR(
       this->get_logger(),
       "Initial TF %s <- %s never became available after %d attempts; relocalization disabled.",
-      base_frame_.c_str(), lidar_frame_.c_str(), kInitialTfMaxAttempts);
+      base_frame_.c_str(), lidar_frame_.c_str(), INITIAL_TF_MAX_ATTEMPTS);
     global_map_valid_ = false;
     return;
   }
@@ -222,8 +221,8 @@ void SmallGicpRelocalizationNode::performRegistration()
     const double delta_trans = delta.translation().norm();
     const double delta_rot = Eigen::AngleAxisd(delta.rotation()).angle();
 
-    if (delta_trans > max_correction_translation_ || std::abs(delta_rot) > max_correction_rotation_)
-    {
+    if (
+      delta_trans > max_correction_translation_ || std::abs(delta_rot) > max_correction_rotation_) {
       RCLCPP_WARN(
         this->get_logger(),
         "GICP converged but correction jumped (trans=%.3f m > %.3f, rot=%.3f rad > %.3f); "
@@ -255,7 +254,7 @@ void SmallGicpRelocalizationNode::noteRejection(const char * reason)
   // 唯一出路是操作员发 /initialpose 重置初值。既然设计上不打算放宽门控，
   // 至少要让这个状态在日志里明确到"该人工干预了"，而不是持续刷 WARN 让人以为在自愈。
   ++consecutive_rejections_;
-  if (consecutive_rejections_ < kRejectionEscalationCount) {
+  if (consecutive_rejections_ < REJECTION_ESCALATION_COUNT) {
     return;
   }
   RCLCPP_ERROR_THROTTLE(
@@ -278,8 +277,7 @@ void SmallGicpRelocalizationNode::publishTransform()
   if (!global_map_valid_) {
     RCLCPP_ERROR_THROTTLE(
       this->get_logger(), *this->get_clock(), 5000,
-      "Prior map invalid; refusing to publish %s -> %s.", map_frame_.c_str(),
-      odom_frame_.c_str());
+      "Prior map invalid; refusing to publish %s -> %s.", map_frame_.c_str(), odom_frame_.c_str());
     return;
   }
 
@@ -295,8 +293,8 @@ void SmallGicpRelocalizationNode::publishTransform()
   if (registration_age > registration_timeout_) {
     RCLCPP_WARN_THROTTLE(
       this->get_logger(), *this->get_clock(), 5000,
-      "Last GICP result is %.2f s old (> %.2f s); refusing to publish %s -> %s.",
-      registration_age, registration_timeout_, map_frame_.c_str(), odom_frame_.c_str());
+      "Last GICP result is %.2f s old (> %.2f s); refusing to publish %s -> %s.", registration_age,
+      registration_timeout_, map_frame_.c_str(), odom_frame_.c_str());
     return;
   }
 
