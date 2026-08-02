@@ -1,0 +1,110 @@
+# competition.launch.py 参数权威表
+
+本文是 `sentry_bringup/launch/competition.launch.py` 全部 launch 参数的**唯一权威出处**。
+其他文档（`docs/guide/`、包 README、learning 章节）引用本文，不复制参数表。
+
+> **下面「参数总表」的表格由 `test/launch_args_doc_test.py` 锁定**：参数名、默认值必须与
+> `competition.launch.py` 逐条一致，少一个、多一个、默认值不符都会让测试失败。
+> 改 launch 默认值必须同步改这张表。表格格式（`| \`名字\` | \`默认值\` | 说明 |`）不要改。
+
+最近核实：2026-07-30
+核实方式：`colcon test --packages-select sentry_bringup`
+
+## 最短用法
+
+默认值已全部收敛到安全侧，**不带任何参数即可启动**：
+
+```bash
+ros2 launch sentry_bringup competition.launch.py
+```
+
+NUC 上通常只需要多加一个 `use_rviz:=false`，RViz 改在操作手电脑用
+`./nav.sh local-rviz true` 起。
+
+## 参数总表
+
+| 参数 | 默认值 | 说明 |
+|---|---|---|
+| `world` | `full_test_20260719` | 地图 stem，对应 `sentry_localization/maps/<mode>/<world>.yaml`。**必须真实存在**，否则 fail-fast。`slam:=true` 时不生效 |
+| `mode` | `reality` | 地图子目录，`reality` 或 `simulation` |
+| `slam` | `false` | `true` 切到二维栅格建图链，不启动 Nav2 控制与 bridge |
+| `use_static_map` | `true` | 启动独立 `map_server`；**任何情况下都不启动 AMCL** |
+| `use_serial` | `false` | 是否请求真实串口。真串口 I/O 尚未实现 |
+| `mock_serial` | `true` | bridge 以 mock 模式运行 |
+| `start_bridge` | `true` | 是否启动正式 `sentry_bridge`。仅当隔离的旧协议桥独占串口时设 `false` |
+| `cmd_vel_output_topic` | `/cmd_vel` | `cmd_vel_adapter` 的输出话题（`big_yaw_link` 语义） |
+| `legacy_nav_validation` | `false` | 叠加旧 C 板临时验证 profile：XY-only goal checker + `vx/vy` 限 0.35 + `wz=0` |
+| `use_odin` | `false` | **只声明不读取，无任何运行时效果**，见下方「死参数」 |
+| `use_rviz` | `true` | 是否启动本机 RViz。NUC 上应设 `false` |
+| `localization_mode` | `lio_only` | `lio_only` 发恒等静态 `map->odom`；`relocalization` 走 small_gicp + PCD |
+| `start_terrain_obstacles` | `true` | 正式障碍链。设 `false` 会退到**没有真实障碍输入**的 profile |
+| `nav2_params_file` | `""` | 显式指定 Nav2 参数文件。留空让 `sisyphus_bringup` 按规则选 profile |
+| `start_legacy_decision` | `false` | 启动 symlink 的旧 `sentry_decision`，并同时启动 `cmd_spin_bridge` 做类型转换与定频重发 |
+| `livox_topic` | `/livox/lidar/pointcloud` | 供 health 监控与规范化使用的 PointCloud2 侧输出 |
+
+## 按用途分组的说明
+
+### 地图与运行模式
+
+`slam:=false`（默认）是导航链，`slam:=true` 是建图链，两者互斥：建图分支只 include
+`mapping.launch.py`，**不启动** `localization.launch.py` 和 `sisyphus_bringup`。
+
+因此 `slam:=true` 时 `world` 完全不生效——没有任何环节去读地图 stem，建图产物的命名由
+`map_saver_cli -f` 决定。
+
+导航时 `world` 必须指向真实存在的地图。仓内目前只有 `full_test_20260719`。若指向不存在的
+stem（例如历史文档里常见的 `corridor`），`sisyphus_bringup` 在 `start_map_server` 分支会
+抛 `RuntimeError` 并提示 `./nav.sh deploy-map`。
+
+> 这个 fail-fast 是 2026-07-26 有意加的。在此之前缺图会让 `map_server` 拿不到地图而无法
+> activate，整个 Nav2 lifecycle 静默卡住——现象是"节点都起来了但全都不 active"，很容易
+> 被误判成 TF 或时间同步问题。宁可立刻报错。
+
+### Nav2 profile 是被间接选中的
+
+没有"选 profile"的参数。`sisyphus_bringup._select_params_file` 三级优先级：
+
+| 条件 | 选中的 profile | 障碍源 |
+|---|---|---|
+| 显式传 `nav2_params_file` | 该文件 | — |
+| 否则 `use_static_map:=true` | `nav2_params_terrain_static.yaml` | terrain + static layer |
+| 否则 `start_terrain_obstacles:=true` | `nav2_params_terrain.yaml` | terrain，rolling global |
+| 否则 | `nav2_params.yaml` | **`/scan`——本车没有这个话题** |
+
+默认两个开关都是 `true`，所以**默认运行时 profile 是 `nav2_params_terrain_static.yaml`**。
+
+`use_sim_time:=true` 时改选 `nav2_params_simulation.yaml`（由实车配置派生，测试逐键断言
+除白名单外完全一致）。
+
+> ⚠ 把 `start_terrain_obstacles` 和 `use_static_map` 同时设成 `false` 会选中
+> `nav2_params.yaml`。该 profile 的两个 costmap 订阅不存在的 `/scan`，Nav2 会在**没有任何
+> 真实障碍输入**的退化 costmap 上照常规划并输出控制量，不会报错。文件头有安全警告。
+
+### 执行器链
+
+`use_serial` / `mock_serial` 目前只影响日志与 `BridgeStatus`：`sentry_bridge` **没有实现
+真串口 I/O**，`cmd_vel` 收下即丢弃。请求真串口（`use_serial:=true mock_serial:=false`）时
+会每 5 s 打一条 ERROR 说明没有字节下发。
+
+`cmd_vel_output_topic` 用于把正式 adapter 的输出隔离出去（旧 C 板验证时改到
+`/validation/cmd_vel_big_yaw`），此时通常配合 `start_bridge:=false` 让隔离的桥独占串口。
+
+### 死参数：`use_odin`
+
+`competition.launch.py` 里没有任何 `LaunchConfiguration("use_odin")`——它只被声明，从不
+被读取。它是"Odin 不在默认依赖图里"这条契约的书面声明（`sentry_odin_overlay` 被
+`COLCON_IGNORE` 排除，SDK 依赖封闭在该包内），**不是运行时开关**，传 `true` 不会有任何效果。
+
+自己验证：
+
+```bash
+grep -c 'LaunchConfiguration("use_odin")' src/sentry_bringup/launch/competition.launch.py
+# 期望输出 0
+```
+
+## 相关文档
+
+- 现场操作流程：`docs/guide/README.md`
+- 链路与 TF owner 事实：`docs/current/运行链路.md`
+- 无实车验证：`src/sentry_simulation/README.md`
+- 参数背后的架构取舍：`docs/DECISIONS.md`
