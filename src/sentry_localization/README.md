@@ -31,26 +31,37 @@ Point-LIO 原生 TF 已关闭。`camera_init/body` 是消息边界标签，不�
 建图启动：
 
 ```bash
-ros2 launch sentry_bringup competition.launch.py \
-  world:=corridor mode:=reality slam:=true use_rviz:=false
+ros2 launch sentry_bringup competition.launch.py slam:=true use_rviz:=false
 ```
+
+`slam:=true` 时 `world` **不生效**：该分支只启动 `mapping.launch.py`，不启动
+`sisyphus_bringup`，也不启动 `localization.launch.py`，因此没有任何环节读地图 stem。
+建图产物的命名由下面的 `map_saver_cli -f` 决定。
 
 操作手电脑使用 `./nav.sh local-rviz true` 订阅 NUC 上的 `/map`。
 
 LaserScan 二维切片参数位于 `config/mapping_projection.yaml`。实验室默认值为高度
 `0.05–1.5m`、角分辨率 `1°`、距离 `0.4–6.0m`；修改 YAML 后重启建图即可生效。
 
-固定云台、低速人工遥控覆盖场地，确认 RViz `/map` 无明显重影后保存：
+固定云台、低速人工遥控覆盖场地，确认 RViz `/map` 无明显重影后保存（`<场地名>` 自取，
+后续 `nav.sh export-map/deploy-map` 用同一个名字）：
 
 ```bash
-ros2 run nav2_map_server map_saver_cli -f ~/corridor
+ros2 run nav2_map_server map_saver_cli -f ~/<场地名>
 ```
 
-导航启动（地图部署到 `maps/reality/corridor.{yaml,pgm}` 后）：
+导航启动。`world` 必须是 `maps/<mode>/` 下**真实存在**的 stem，否则
+`sisyphus_bringup` 在 `start_map_server` 分支会 `RuntimeError` fail-fast 并提示
+`./nav.sh deploy-map`（2026-07-26 有意加的门禁，避免 map_server 拿不到图导致整个
+Nav2 lifecycle 静默卡住）。当前仓内默认且唯一可用的是 `full_test_20260719`：
 
 ```bash
+# 用默认地图，其余默认值已是安全侧
+ros2 launch sentry_bringup competition.launch.py use_rviz:=false
+
+# 或显式指定已部署的地图
 ros2 launch sentry_bringup competition.launch.py \
-  world:=corridor mode:=reality slam:=false \
+  world:=<已部署的场地名> mode:=reality slam:=false \
   localization_mode:=lio_only use_static_map:=true \
-  start_terrain_obstacles:=true
+  start_terrain_obstacles:=true use_rviz:=false
 ```
