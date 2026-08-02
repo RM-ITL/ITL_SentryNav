@@ -28,40 +28,19 @@ Point-LIO 原生 TF 已关闭。`camera_init/body` 是消息边界标签，不�
 - 导航时 map_server 加载 `maps/<mode>/<world>.yaml`，不启动 AMCL；
 - PCD 仅为未来 GICP 重定位预留，不属于第一版建图产物。
 
-建图启动：
+建图与导航的完整现场流程（含健康门、闭合误差判据、地图检查与部署）见
+`docs/guide/02-真车建图.md` 与 `docs/guide/03-真车导航.md`；launch 参数见
+`src/sentry_bringup/LAUNCH_ARGS.md`。这里只记本包的约定：
 
-```bash
-ros2 launch sentry_bringup competition.launch.py slam:=true use_rviz:=false
-```
-
-`slam:=true` 时 `world` **不生效**：该分支只启动 `mapping.launch.py`，不启动
-`sisyphus_bringup`，也不启动 `localization.launch.py`，因此没有任何环节读地图 stem。
-建图产物的命名由下面的 `map_saver_cli -f` 决定。
-
-操作手电脑使用 `./nav.sh local-rviz true` 订阅 NUC 上的 `/map`。
+- `slam:=true` 时 `world` **不生效**——该分支只 include `mapping.launch.py`，不启动
+  `sisyphus_bringup` 也不启动本包的 `localization.launch.py`，没有任何环节读地图 stem。
+  产物命名由 `map_saver_cli -f` 决定。
+- 导航时 `world` 必须是 `maps/<mode>/` 下**真实存在**的 stem，否则 `sisyphus_bringup`
+  在 `start_map_server` 分支会 `RuntimeError` fail-fast 并提示 `./nav.sh deploy-map`。
+  这是 2026-07-26 有意加的门禁——在此之前缺图会让 map_server 无法 activate、整个 Nav2
+  lifecycle 静默卡住。仓内目前只有 `full_test_20260719`。
 
 LaserScan 二维切片参数位于 `config/mapping_projection.yaml`。实验室默认值为高度
-`0.05–1.5m`、角分辨率 `1°`、距离 `0.4–6.0m`；修改 YAML 后重启建图即可生效。
-
-固定云台、低速人工遥控覆盖场地，确认 RViz `/map` 无明显重影后保存（`<场地名>` 自取，
-后续 `nav.sh export-map/deploy-map` 用同一个名字）：
-
-```bash
-ros2 run nav2_map_server map_saver_cli -f ~/<场地名>
-```
-
-导航启动。`world` 必须是 `maps/<mode>/` 下**真实存在**的 stem，否则
-`sisyphus_bringup` 在 `start_map_server` 分支会 `RuntimeError` fail-fast 并提示
-`./nav.sh deploy-map`（2026-07-26 有意加的门禁，避免 map_server 拿不到图导致整个
-Nav2 lifecycle 静默卡住）。当前仓内默认且唯一可用的是 `full_test_20260719`：
-
-```bash
-# 用默认地图，其余默认值已是安全侧
-ros2 launch sentry_bringup competition.launch.py use_rviz:=false
-
-# 或显式指定已部署的地图
-ros2 launch sentry_bringup competition.launch.py \
-  world:=<已部署的场地名> mode:=reality slam:=false \
-  localization_mode:=lio_only use_static_map:=true \
-  start_terrain_obstacles:=true use_rviz:=false
-```
+`0.05–1.5m`、角分辨率 `1°`、距离 `0.4–6.0m`。本机和 NUC 都用 `--symlink-install`，
+修改该 YAML 后**无需重新编译**，但必须停止并重新启动建图才能生效。调参对照表见
+`docs/guide/02-真车建图.md` 第 8 节。

@@ -29,19 +29,15 @@ include 本包的 `sisyphus_bringup.launch.py`。
 
 ```bash
 # 构建
-cd /home/wzoun/E_Drive/Linux_Data/Workspace/ros2/ITL_SentryNav
 colcon build --packages-select sisyphus_nav --symlink-install
 source install/setup.zsh
 
-# 正常入口（整栈）
-ros2 launch sentry_bringup competition.launch.py use_rviz:=false
-
-# 仅本包（调试用；需自行保证 TF 与 /odom 已就绪）
-ros2 launch sisyphus_nav sisyphus_bringup.launch.py map:=/path/to/map.yaml
-
-# 验证
+# 验证参数
 ./install/sisyphus_nav/lib/sisyphus_nav/verify_params.sh
 ```
+
+启动命令与现场流程见 `docs/guide/README.md`；launch 参数见
+`src/sentry_bringup/LAUNCH_ARGS.md`。
 
 ## 参数 profile 的选择规则
 
@@ -61,19 +57,18 @@ ros2 launch sisyphus_nav sisyphus_bringup.launch.py map:=/path/to/map.yaml
 
 ## 操作手电脑远程 RViz
 
-NUC 只运行导航，启动时保持 `use_rviz:=false`。操作手电脑构建一次本包后，在仓库根目录执行：
+本包提供 `local_rviz.launch.py`（布尔参数 `use_local_rviz`，`false` 是显式 no-op）。
+它只启动本机 RViz，**不 include competition 或 Nav2，不持有 NUC 导航进程的生命周期**——
+关闭窗口不会停止 NUC 上的导航。
 
-```bash
-./nav.sh local-rviz true
-```
+显示 NUC 正在发布的 `/map`、TF、机器人模型、`/odom`、全局/局部 costmap、`/plan` 和
+footprint，并通过 Nav2 Goal 工具发送 `NavigateToPose`。四路高频 PointCloud2 已配置但
+默认关闭，避免无线链路被点云占满（原始点云实测约 5.2 MB/s）。
 
-也可以直接使用布尔 launch 参数：
+> `/odom` 由 `pose_adapter` 以 **Best Effort** QoS 发布，RViz 侧必须同为 Best Effort；
+> Reliable 订阅不会降级兼容，会一条都收不到。
 
-```bash
-ros2 launch sisyphus_nav local_rviz.launch.py use_local_rviz:=true
-```
-
-该入口显示 NUC 正在发布的 `/map`、TF、机器人模型、`/odom`、全局/局部 costmap、`/plan` 和 footprint，并通过 Nav2 Goal 工具发送 `NavigateToPose`。四路 PointCloud2 已配置但默认关闭，避免无线链路被大流量点云占满。笔记本和 NUC 必须位于允许 DDS 发现的网络，且 `ROS_DOMAIN_ID` 一致；详细操作和排障见 `docs/current/远程RViz与Goal下发.md`。
+启动命令、DDS 环境与跨机排障见 `docs/guide/03-真车导航.md` 第 3、10、11 节。
 
 ## 文件结构
 

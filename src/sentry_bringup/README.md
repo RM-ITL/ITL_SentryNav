@@ -1,20 +1,19 @@
 # sentry_bringup
 
+> **操作流程不在本文。** 怎么建图、怎么跑导航、怎么排障，见 `docs/guide/README.md`。
+> launch 参数的完整表见同目录的 `LAUNCH_ARGS.md`（唯一权威表，被测试锁定）。
+> 本文只说这个包的**边界与入口**。
+
 ## 二维栅格建图
 
 `competition.launch.py slam:=true` 已接入真实建图链：Point-LIO/pose_adapter 提供纯里程计，terrain 点云转换为 LaserScan，slam_toolbox 生成 `/map`。该分支不启动 Nav2 控制链和 bridge，使用人工遥控完成采集。
 
-```bash
-ros2 launch sentry_bringup competition.launch.py slam:=true use_rviz:=false
-ros2 run nav2_map_server map_saver_cli -f ~/<场地名>
-```
-
 `slam:=true` 时 `world` 不生效（该分支不启动 `sisyphus_bringup` 和 `localization`）；
-产物命名由 `map_saver_cli -f` 决定，之后用 `./nav.sh export-map/deploy-map <场地名>` 部署。
+产物命名由 `map_saver_cli -f` 决定，之后用 `./nav.sh export-map/deploy-map` 部署。
 
-地图 RViz 在操作手电脑单独执行 `./nav.sh local-rviz true`；NUC 不启动 GUI。
+完整现场流程（含健康门、闭合误差判据、投影调参）见 `docs/guide/02-真车建图.md`。
 
-第一版导航默认 `localization_mode:=lio_only`、`use_static_map:=true`：map_server 提供静态拓扑，Point-LIO 提供定位，不启动 AMCL/GICP。完整现场流程见 `docs/current/二维栅格建图流程.md`。
+第一版导航默认 `localization_mode:=lio_only`、`use_static_map:=true`：map_server 提供静态拓扑，Point-LIO 提供定位，不启动 AMCL/GICP。
 
 `sentry_bringup` is the launch composition package for the current `ITL_SentryNav` phase-1 navigation stack. It exposes the supported entrypoints and keeps runtime orchestration separate from package business logic.
 
@@ -74,14 +73,11 @@ Defaults are already on the safe side — the entrypoint runs with no arguments 
 ros2 launch sentry_bringup competition.launch.py --show-args
 ```
 
-For a real end-to-end run without a vehicle, use the Ignition simulation instead of the
-legacy mock entries — it drives the same localization and Nav2 launches:
+This proves the launch file parses and the arguments exist. It proves **nothing** about
+nodes activating, plugins loading, or TF closing.
 
-```bash
-ros2 launch sentry_simulation simulation_bringup.launch.py
-ros2 run sentry_simulation verify_height_gate
-ros2 run sentry_simulation verify_nav_loop
-```
+For a real end-to-end run without a vehicle, use the Ignition simulation — it drives the
+same localization and Nav2 launches. See `docs/guide/01-仿真验证.md`.
 
 ## No Odin default
 
