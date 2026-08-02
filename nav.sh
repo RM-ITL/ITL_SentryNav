@@ -217,9 +217,12 @@ normalize_bool() {
 }
 
 cmd_local_rviz() {
-    local enabled profile rviz_name rviz_config
+    local enabled profile rviz_name rviz_config use_sim_time
     enabled="$(normalize_bool "${1:-true}")"
     profile="${2:-navigation}"
+    # 仿真下必须为 true：仿真节点的时间戳是 sim time（从 0 开始），wall time 是 1.7e9
+    # 量级，两者相差十几亿秒，RViz 会把所有 TF 判成过期，机器人和 TF 一律显示不出来。
+    use_sim_time="$(normalize_bool "${3:-false}")"
     case "$profile" in
         navigation)
             rviz_name="远程导航"
@@ -253,10 +256,12 @@ cmd_local_rviz() {
 
     info "启动本地 ${rviz_name} RViz（关闭窗口不会停止 NUC 导航）"
     info "DDS: ROS_DOMAIN_ID=${ROS_DOMAIN_ID}, RMW_IMPLEMENTATION=${RMW_IMPLEMENTATION}, ROS_LOCALHOST_ONLY=0"
+    info "use_sim_time=${use_sim_time}"
     info "NUC 导航应使用相同 ROS_DOMAIN_ID；competition.launch.py 请保持 use_rviz:=false"
     ros2 launch sisyphus_nav local_rviz.launch.py \
         use_local_rviz:="${enabled}" \
         rviz_config:="${rviz_config}" \
+        use_sim_time:="${use_sim_time}" \
         ros_domain_id:="${ROS_DOMAIN_ID}" \
         rmw_implementation:="${RMW_IMPLEMENTATION}"
 }
@@ -376,6 +381,7 @@ cmd_help() {
     echo "  local-rviz [true|false]        本地显示运行地图/TF/代价地图/路径，并可发送 Goal"
     echo "  rviz [true|false]              local-rviz 的短别名"
     echo "  raw-rviz [true|false]          本地只看 /livox/lidar/pointcloud，Fixed Frame=mid360_frame"
+    echo "  sim-rviz [true|false]          同 local-rviz 但 use_sim_time:=true（仿真必须用这个）"
     echo "  环境变量: SENTRY_ROS_DOMAIN_ID（默认 0）、SENTRY_RMW_IMPLEMENTATION（默认 rmw_fastrtps_cpp）"
     echo ""
     echo "二维栅格地图管理（NUC 上 slam:=true 建图后用）:"
@@ -414,6 +420,7 @@ case "${1:-help}" in
     build)        cmd_build ;;
     local-rviz|rviz) cmd_local_rviz "${2:-true}" "navigation" ;;
     raw-rviz)     cmd_local_rviz "${2:-true}" "raw" ;;
+    sim-rviz)     cmd_local_rviz "${2:-true}" "navigation" "true" ;;
     pull-slam)    cmd_pull_slam "${2:-}" "${3:-}" ;;
     export-map)   cmd_export_map "${2:-}" "${3:-}" ;;
     activate-slam) cmd_activate_slam "${2:-}" ;;

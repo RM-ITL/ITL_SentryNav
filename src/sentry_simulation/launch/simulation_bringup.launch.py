@@ -133,6 +133,11 @@ def generate_launch_description() -> LaunchDescription:
             # RSP 已在本文件最先启动，这里不能再起一份（两个 RSP 会重复发同一批静态 TF）。
             "start_robot_state_publisher": "false",
             "use_rviz": use_rviz,
+            # 必须显式传：sisyphus_bringup 在 rviz_config 为空时会去找
+            # nav2_bringup/rviz/nav2_default_view.rviz，而本机并未安装 nav2_bringup，
+            # 于是它 fallback 成空字符串、RViz 以无配置启动——开出来是一个只有 Grid 的
+            # 空白窗口，看不到 TF、机器人、costmap 和路径。指向本仓自己的配置。
+            "rviz_config": LaunchConfiguration("rviz_config"),
         }.items(),
     )
 
@@ -141,6 +146,16 @@ def generate_launch_description() -> LaunchDescription:
             DeclareLaunchArgument("world", default_value="height_gate_test"),
             DeclareLaunchArgument("headless", default_value="true"),
             DeclareLaunchArgument("use_rviz", default_value="false"),
+            DeclareLaunchArgument(
+                "rviz_config",
+                default_value=PathJoinSubstitution(
+                    [FindPackageShare("sisyphus_nav"), "rviz", "remote_navigation.rviz"]
+                ),
+                description=(
+                    "RViz 配置。默认用本仓的 remote_navigation.rviz（Fixed Frame=map，"
+                    "含 TF/机器人/地图/costmap/plan）。留空会退化成无配置的空白 RViz。"
+                ),
+            ),
             gazebo,
             # RSP 紧随 Gazebo：它只发 URDF 静态 TF，不依赖任何运行时数据，越早越好。
             # 晚于两个 adapter 会让它们卡在等待 big_yaw_link 的状态（见上方注释）。

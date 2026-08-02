@@ -199,3 +199,58 @@ def test_robot_state_publisher_starts_before_the_tf_consumers():
 
     # 不能同时起两份 RSP（会重复发同一批静态 TF）。
     assert '"start_robot_state_publisher": "false"' in source
+
+
+def _navigation_include_block() -> str:
+    """只取 navigation = IncludeLaunchDescription(...) 这一段。
+
+    必须限定范围：整个文件里 "use_sim_time": "true" 出现在四个 include 块中，
+    "remote_navigation.rviz" 也出现在 DeclareLaunchArgument 的默认值里。
+    在全文上做 `in source` 断言会恒真——那是装饰判据，不是判据。
+    """
+    source = _bringup_source()
+    start = source.index("navigation = IncludeLaunchDescription(")
+    end = source.index("return LaunchDescription(", start)
+    return source[start:end]
+
+
+def test_bringup_passes_an_explicit_rviz_config():
+    # 曾经的缺陷：bringup 只透传 use_rviz、不透传 rviz_config。
+    # sisyphus_bringup 在 rviz_config 为空时会去找
+    # nav2_bringup/rviz/nav2_default_view.rviz，而本机并未安装 nav2_bringup
+    # （`ros2 pkg prefix nav2_bringup` → Package not found）。它的 except 分支
+    # 返回空字符串，RViz 于是以 `arguments=[]` 启动——开出来是一个只有 Grid 的
+    # 空白窗口：没有 TF、没有机器人模型、没有 costmap、没有 /plan。
+    #
+    # 现象极具误导性：进程起来了、日志无报错、话题也都在发，只是 RViz 里什么都没有，
+    # 很容易被当成"仿真没跑起来"而去查 Gazebo 或定位链。
+    block = _navigation_include_block()
+    assert '"rviz_config"' in block, (
+        "simulation_bringup 必须在 navigation 的 launch_arguments 里显式透传"
+        " rviz_config；只声明 DeclareLaunchArgument 而不传下去等于没传，"
+        " sisyphus_bringup 会 fallback 到未安装的 nav2_bringup，退化成空白 RViz。"
+    )
+
+
+def test_bringup_rviz_config_defaults_to_the_in_repo_view():
+    """默认必须指向本仓自己的配置（Fixed Frame=map，含 TF/机器人/地图/costmap/plan）。
+
+    断言的是 PathJoinSubstitution 里的**路径片段**，不是文件里出现过这个文件名——
+    description 文本里也写着 remote_navigation.rviz，只做子串查找会恒真。
+    """
+    source = _bringup_source()
+    assert '"rviz", "remote_navigation.rviz"' in source, (
+        "rviz_config 的 default_value 必须是 PathJoinSubstitution([...,"
+        ' "rviz", "remote_navigation.rviz"])。'
+    )
+
+
+def test_bringup_rviz_runs_on_simulation_time():
+    # RViz 必须以 use_sim_time 运行。仿真节点的时间戳是 sim time（从 0 开始），
+    # 而 wall time 是 1.7e9 量级；两者相差十几亿秒，RViz 会把所有 TF 判成过期，
+    # 机器人和 TF 一律显示不出来。
+    #
+    # RViz 节点在 sisyphus_bringup 内部以传入的 use_sim_time 作为 parameters 启动，
+    # 所以这里断言的是 navigation 块里传下去的那个值。
+    block = _navigation_include_block()
+    assert '"use_sim_time": "true"' in block
