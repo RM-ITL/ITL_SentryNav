@@ -30,7 +30,9 @@
 
 # 仿真真值 odom。仅用于对照 Point-LIO 漂移，不进导航链——导航链必须走与实车相同的
 # Point-LIO -> pose_adapter 路径，否则等于绕过被验证对象。
-# MecanumDrive 的 <odom_topic> 是全局名（不带 /model/<name> 前缀），实测为 /odometry_gt。
+# 2026-08-05：提供方由 MecanumDrive 的 <odom_topic> 改为独立的 OdometryPublisher。
+# 换的原因是实测发现原来那条**只 advertise、从不发布消息**，所以本话题一直是空的
+# （gz 侧 `ign topic -e /odometry_gt` 采不到任何数据），此前无人察觉。
 - ros_topic_name: "/sim/odometry_gt"
   gz_topic_name: "/odometry_gt"
   ros_type_name: "nav_msgs/msg/Odometry"
@@ -43,11 +45,25 @@
   gz_type_name: "ignition.msgs.Model"
   direction: GZ_TO_ROS
 
-# 速度下发。cmd_vel_adapter 输出 big_yaw_link 系速度，仿真里直接喂给 mecanum 插件。
-# gz 侧话题名不可改：Ignition 6 的 MecanumDrive 没有 <topic> 参数，硬编码
-# /model/<model_name>/cmd_vel（详见 models/sentry/model.sdf 该插件段注释）。
-- ros_topic_name: "/cmd_vel_sim"
+# 速度下发。2026-08-05 起链路多了一级：
+#   cmd_vel_adapter -> /cmd_vel_sim (big_yaw_link 系)
+#     -> sim_chassis_executor（读云台关节真值做第二级旋转，模拟电控）
+#     -> /cmd_vel_chassis_sim (chassis 系)  -> 本条桥 -> VelocityControl
+# 桥的是 executor 的输出，不是 adapter 的输出。
+#
+# gz 侧话题名不可改：VelocityControl 挂在 model 上时命令话题为
+# /model/<model_name>/cmd_vel（实测确认，spawn yaw=90° 发 vx 车沿世界 +y 走，
+# 说明它按 model 局部系解释，而 model 根 base_footprint 与 chassis 刚性连接）。
+- ros_topic_name: "/cmd_vel_chassis_sim"
   gz_topic_name: "/model/sentry/cmd_vel"
   ros_type_name: "geometry_msgs/msg/Twist"
   gz_type_name: "ignition.msgs.Twist"
+  direction: ROS_TO_GZ
+
+# 云台 yaw 目标角（rad）。gz 侧话题由 model.sdf 的 JointPositionController <topic> 显式指定。
+# 第一步没有发布者，云台由控制器保持在零位；云台指令发布者属于第二步。
+- ros_topic_name: "/sim/gimbal_yaw_cmd"
+  gz_topic_name: "/model/sentry/gimbal_yaw_cmd"
+  ros_type_name: "std_msgs/msg/Float64"
+  gz_type_name: "ignition.msgs.Double"
   direction: ROS_TO_GZ

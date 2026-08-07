@@ -123,6 +123,34 @@ def _bringup_source() -> str:
     )
 
 
+def _motion_probe_source() -> str:
+    return (_pkg_dir() / "launch" / "motion_probe_bringup.launch.py").read_text(
+        encoding="utf-8"
+    )
+
+
+def test_motion_probe_bypasses_nav2_and_cmd_vel_adapter():
+    source = _motion_probe_source()
+    assert "gazebo.launch.py" in source
+    assert "localization.launch.py" in source
+    assert "sim_chassis_executor" in source
+    assert "sisyphus_bringup.launch.py" not in source
+    assert "cmd_vel_adapter.launch.py" not in source
+
+
+def test_motion_probe_keeps_the_same_tf_ownership_and_sim_time_contract():
+    source = _motion_probe_source()
+    assert "robot_state_publisher.launch.py" in source
+    assert '"localization_mode": "lio_only"' in source
+    assert '"use_sim_time": "true"' in source
+    assert '"use_sim_time": True' in source
+
+
+def test_navigation_disables_the_legacy_odom_bridge():
+    block = _navigation_include_block()
+    assert '"start_odom_bridge": "false"' in block
+
+
 def test_bringup_closes_the_control_loop():
     # 曾经的缺陷：README 声明 cmd_vel_adapter 输出重映射到 /cmd_vel_sim，但 bringup
     # 根本没启动 cmd_vel_adapter。结果是 Nav2 的速度停在 /cmd_vel_nav2_result、
@@ -147,43 +175,65 @@ def test_cmd_vel_adapter_starts_after_pose_adapter_publishes_tf():
     # 早于定位启动会让它持续输出零速并刷 tf_unavailable。
     source = _bringup_source()
     localization_at = source.index("actions=[localization]")
-    adapter_at = source.index("actions=[cmd_vel_adapter]")
+    adapter_at = source.index("actions=[cmd_vel_adapter")
     navigation_at = source.index("actions=[navigation]")
     assert localization_at < adapter_at < navigation_at
 
 
-def test_sim_frame_semantics_limitation_is_documented():
-    # mecanum 插件按 chassis 系解释速度，而 cmd_vel_adapter 输出 big_yaw_link 系。
-    # 当前二者等价只因为 chassis_to_big_yaw 关节无驱动（相对 yaw 恒 0）。
-    # 这条限制必须写在 SDF 里，否则将来加小陀螺时会以"车走偏"的形式暴露。
+def test_gimbal_joint_is_driven_and_speed_is_reframed():
+    """云台关节可转动的三个前提必须**同时**成立，缺一不可。
+
+    2026-08-05 前 chassis_to_big_yaw 是 fixed，因为：revolute 而无驱动 => 云台成自由摆
+    （实测转到 0.99 rad）=> 假 yaw 注入 TF(fake_yaw_base <- big_yaw_link) => cmd_vel_adapter
+    照假 yaw 旋转速度 => 车原地打转（实测 path 累计 114 m 而净位移仅 0.16 m）。
+
+    现在允许 revolute，前提是驱动与第二级旋转都到位。少任何一件都必须退回 fixed。
+    """
     sdf = (_pkg_dir() / "models" / "sentry" / "model.sdf").read_text(encoding="utf-8")
-    # 注意匹配的是 systems::JointController，不能只查 "JointController"——
-    # SDF 里另有 JointStatePublisher（只读关节状态），名字含同一子串。
-    assert "systems::JointController" not in sdf, (
-        "给 chassis_to_big_yaw 加了驱动就必须在 mecanum 插件前补一级 "
-        "big_yaw_link -> chassis 旋转，否则速度会被按错误的系解释"
-    )
+
+    # 前提 1：关节可转
+    assert '<joint name="chassis_to_big_yaw" type="revolute">' in sdf
+
+    # 前提 2：有位置控制器驱动它，无指令时保持零位（不退化成自由摆的保证）。
+    # 注意匹配 systems::JointPositionController —— SDF 里另有 JointStatePublisher
+    # （只读关节状态、不驱动），名字含同一子串，只查 "Joint" 会误判。
+    assert "systems::JointPositionController" in sdf
+    assert "<joint_name>chassis_to_big_yaw</joint_name>" in sdf
+
+    # 前提 3：launch 起了 sim_chassis_executor 做 big_yaw_link -> chassis 的第二级旋转。
+    # 没有它，VelocityControl 会把 big_yaw_link 系速度当底盘系执行，云台一转车就走偏。
+    source = _bringup_source()
+    assert "sim_chassis_executor" in source
     assert "big_yaw_link" in sdf and "chassis" in sdf
-    assert "小陀螺" in sdf
-    # 云台关节必须是 fixed。写成 revolute 而无驱动 => 它变成自由摆，把假 yaw 注入
-    # TF(fake_yaw_base <- big_yaw_link)，cmd_vel_adapter 照假 yaw 旋转速度，车原地
-    # 打转（实测 path 累计 114 m 而净位移 0.16 m）。
-    assert '<joint name="chassis_to_big_yaw" type="fixed">' in sdf
 
 
-def test_mecanum_command_topic_matches_ignitions_hardcoded_name(bridge_config):
-    # Ignition 6 的 MecanumDrive 没有 <topic> 参数，命令话题硬编码为
-    # /model/<model_name>/cmd_vel。写 <topic> 会被静默忽略，症状极具误导性：
-    # 话题有发布者、SDF 校验 Valid、JointStatePublisher 正常，但轮子关节角恒为 0，
-    # Nav2 只报 "Failed to make progress"。
+def test_chassis_command_goes_through_the_executor(bridge_config):
+    """桥到 Gazebo 的必须是 executor 的输出（chassis 系），不能是 adapter 的输出。
+
+    cmd_vel_adapter 输出 big_yaw_link 系速度；VelocityControl 按 model 局部系
+    （= 底盘系）解释。中间必须经 sim_chassis_executor 做第二级旋转。直接把
+    /cmd_vel_sim 桥过去 => 跳过第二级 => 云台非零角时车走偏而不是走直。
+    """
     topics = _by_ros_topic(bridge_config)
-    assert "/cmd_vel_sim" in topics
-    entry = topics["/cmd_vel_sim"]
+    assert "/cmd_vel_chassis_sim" in topics
+    entry = topics["/cmd_vel_chassis_sim"]
     assert entry["gz_topic_name"] == "/model/sentry/cmd_vel", entry["gz_topic_name"]
     assert entry["direction"] == "ROS_TO_GZ"
 
-    sdf = (_pkg_dir() / "models" / "sentry" / "model.sdf").read_text(encoding="utf-8")
-    assert "<topic>cmd_vel_sim</topic>" not in sdf
+    # adapter 的输出不得直接进 gz —— 锁住"不能绕过 executor"
+    assert "/cmd_vel_sim" not in topics
+
+
+def test_gazebo_joint_states_never_reach_the_robot_state_publisher(bridge_config):
+    """红线保护：Gazebo 关节状态必须带 /sim 前缀，不能桥到 /joint_states。
+
+    URDF 里 big_yaw_joint 是 continuous。一旦云台关节出现在 /joint_states 上，
+    robot_state_publisher 就会发布 fake_yaw_base -> big_yaw_link，与 pose_adapter
+    形成双 TF owner，直接违反红线 3/4。症状是 TF 抖动、时好时坏，极难定位。
+    """
+    topics = _by_ros_topic(bridge_config)
+    assert "/sim/joint_states" in topics
+    assert "/joint_states" not in topics
 
 
 def test_robot_state_publisher_starts_before_the_tf_consumers():
@@ -194,7 +244,7 @@ def test_robot_state_publisher_starts_before_the_tf_consumers():
     source = _bringup_source()
     rsp_at = source.index("actions=[robot_state_publisher]")
     loc_at = source.index("actions=[localization]")
-    adapter_at = source.index("actions=[cmd_vel_adapter]")
+    adapter_at = source.index("actions=[cmd_vel_adapter")
     assert rsp_at < loc_at < adapter_at
 
     # 不能同时起两份 RSP（会重复发同一批静态 TF）。
@@ -254,3 +304,34 @@ def test_bringup_rviz_runs_on_simulation_time():
     # 所以这里断言的是 navigation 块里传下去的那个值。
     block = _navigation_include_block()
     assert '"use_sim_time": "true"' in block
+
+
+def test_fault_injection_launch_uses_real_nodes_and_isolated_topics():
+    source = (_pkg_dir() / "launch" / "fault_injection_bringup.launch.py").read_text(
+        encoding="utf-8"
+    )
+
+    for executable in (
+        "mid360_pipeline_node",
+        "pose_adapter_node",
+        "cmd_vel_adapter_node",
+        "sim_chassis_executor",
+    ):
+        assert f'executable="{executable}"' in source
+    assert '"use_sim_time": True' in source
+    assert '"/fault/cmd_vel_nav2_result"' in source
+    assert '"/fault/frame_status"' in source
+    assert '"cmd_vel_timeout_s": 0.3' in source
+    assert '"input_timeout_s": 0.3' in source
+
+
+def test_gimbal_probe_reuses_motion_chain_and_real_cmd_vel_adapter():
+    source = (_pkg_dir() / "launch" / "gimbal_probe_bringup.launch.py").read_text(
+        encoding="utf-8"
+    )
+
+    assert '"motion_probe_bringup.launch.py"' in source
+    assert 'FindPackageShare("sentry_frame_adapter")' in source
+    assert '"cmd_vel_adapter.launch.py"' in source
+    assert '"output_cmd_vel_topic": "/cmd_vel_sim"' in source
+    assert "TimerAction(period=14.0, actions=[cmd_vel_adapter])" in source

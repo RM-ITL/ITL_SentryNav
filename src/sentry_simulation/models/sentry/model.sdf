@@ -18,7 +18,10 @@
     * 上游把 mid360 挂在 gimbal_yaw 上、离地 0.3806 m；本仓实车是 0.49690 m。
       沿用上游数值会让仿真的 odom 原点高度与配置里的 +0.4969 落地平移不匹配。
     * 上游用自定义插件 MecanumDrive2 / LightBarController / ProjectileShooter，
-      本仓只用 Ignition 自带 mecanum-drive-system，不引入外部插件依赖。
+      本仓只用 Ignition 自带插件（VelocityControl / JointPositionController /
+      OdometryPublisher / JointStatePublisher），不引入外部插件依赖。
+      底盘执行器为什么不是 MecanumDrive、也不照抄 MecanumDrive2，见文件末尾
+      VelocityControl 段的实测记录。
     * 不建模云台 pitch、装甲板、发射机构、灯条：导航验证不需要，少一处几何就少一处
       与 URDF 不同步的风险。
 -->
@@ -107,21 +110,34 @@
       <child>chassis</child>
     </joint>
 
-    <!-- ⚠ 必须是 fixed，不能是 revolute。
-         实车上底盘与云台 yaw 是独立的（云台锁朝向、底盘可小陀螺），但本仿真**没有**
-         任何东西驱动这个关节。写成 revolute 会让云台变成一个自由摆：实测它转到
-         0.99 rad，而 pose_adapter 把 fake_yaw_base 的 yaw 锁在启动值、big_yaw_link
-         跟随实际朝向，于是 TF(fake_yaw_base <- big_yaw_link) 里出现了几十度的**假**
-         yaw（实测 32.9°）。cmd_vel_adapter 照这个假 yaw 旋转速度，车就朝错误方向走：
-         症状是 path length 累计 114 m 而净位移只有 0.16 m——车在原地打转互相抵消。
+    <!-- 云台 yaw 轴。2026-08-05 由 fixed 改为 revolute。
+         轴心在 big_yaw link 原点（离地 0.36）、沿 z，对应 URDF 的 big_yaw_joint；
+         后者是 continuous，故这里也不设实际限位（±1e16）。
 
-         改成 fixed 后，big_yaw 与 chassis 刚性连接、相对 yaw 恒为 0，于是
-         big_yaw_link 系速度与 chassis 系速度等价，mecanum 插件的解释才正确。
-         代价是本仿真只覆盖"云台不转"这一种工况——要验小陀螺必须先给这个关节加
-         JointController，并在插件前补一级 big_yaw_link -> chassis 旋转。 -->
-    <joint name="chassis_to_big_yaw" type="fixed">
+         ⚠ revolute 有一个**硬前提：必须有东西驱动它**。
+         历史教训：曾经写成无驱动的 revolute，云台成了自由摆，实测转到 0.99 rad。
+         而 pose_adapter 把 fake_yaw_base 的 yaw 锁在启动值、big_yaw_link 跟随实际朝向，
+         于是 TF(fake_yaw_base <- big_yaw_link) 出现几十度的**假** yaw（实测 32.9°），
+         cmd_vel_adapter 照假 yaw 旋转速度，车朝错误方向走——症状是 path length 累计
+         114 m 而净位移只有 0.16 m。当时的处置是退回 fixed。
+
+         现在两个前提同时到位，才允许 revolute：
+           1. 下方 JointPositionController 驱动本关节（无指令时保持 0，不会自由摆）
+           2. sentry_simulation/sim_chassis_executor 读本关节实际角，把 cmd_vel_adapter
+              输出的 big_yaw_link 系速度转成 chassis 系再下发（模拟电控的第二级旋转）
+         少任何一件都必须退回 fixed。 -->
+    <joint name="chassis_to_big_yaw" type="revolute">
       <parent>chassis</parent>
       <child>big_yaw</child>
+      <axis>
+        <xyz>0 0 1</xyz>
+        <limit>
+          <lower>-1e16</lower><upper>1e16</upper>
+          <!-- effort/velocity 必须显式给：缺省为 0 会让关节完全不受力，
+               症状是控制器在跑、话题有发布者，但关节角恒为 0。 -->
+          <effort>1e6</effort><velocity>1e6</velocity>
+        </limit>
+      </axis>
     </joint>
 
     <!-- ⚠ 与 URDF big_yaw_link_to_mid360_frame 逐字对应：
@@ -229,7 +245,8 @@
     </joint>
 
     <!-- 四个麦轮。半径 0.06 = 底盘半高，故轮轴与底盘中心同高、轮子正好触地。
-         URDF 不建模轮子（实车 TF 树不需要），这里只为让 mecanum 插件能驱动。 -->
+         URDF 不建模轮子（实车 TF 树不需要）。2026-08-05 起底盘执行器是 VelocityControl，
+         轮子不参与驱动，这里只提供支撑与视觉。 -->
     <link name="front_left_wheel">
       <!-- ⚠ link 本身**不旋转**（与上游 pb2025 可工作模型一致）。曾把
            -1.5707963 的 roll 放在 link pose 上，结果整车穿透地面掉到
@@ -248,24 +265,21 @@
         <pose>0 0 0 1.5707963 0 0</pose>
         <geometry><cylinder><radius>0.06</radius><length>0.04</length></cylinder></geometry>
       </visual>
-      <!-- ⚠ 必须用圆柱，不能用球。曾为了规避"线接触数值不稳"改成球体，结果**横移
-           彻底失效**：mecanum 插件确实按 -,+,+,- 的横移模式驱动四轮（实测各轮
-           ±13.33 rad/s 完全正确），但球体在各方向都自由滚动，四个相反力矩直接抵消，
-           车侧向位移为 0（实测 y 变化 1e-12）。而目标点在 -y 方向，于是 Nav2 永远
-           到不了。真麦轮靠斜置滚子把这个模式转成侧向推力，圆柱 + 低摩擦是它的
-           标准近似（上游 pb2025 同样用圆柱）。 -->
+      <!-- 2026-08-05 起轮子**不参与驱动**（底盘执行器换成 VelocityControl），
+           这里只提供支撑与视觉。保留圆柱是为了让车身离地高度正确（半径 0.06 =
+           底盘半高），不再承担运动学职责。
+           历史记录：MecanumDrive 时代曾试图靠轮子几何实现横移，圆柱和球体都失败，
+           各向异性摩擦(fdir1)也只能得到极限环振荡。完整实测见文件末尾。 -->
       <collision name="collision">
         <pose>0 0 0 1.5707963 0 0</pose>
         <geometry><cylinder><radius>0.06</radius><length>0.04</length></cylinder></geometry>
         <surface>
-          <!-- ⚠ mu 不能照抄上游的 0.2。上游用的是带滚子的麦轮网格模型，靠滚子
-               几何提供横向自由度；本仓用光滑圆柱近似，0.2 的摩擦下轮子几乎全在
-               打滑——实测指令 1.0 m/s、实际只有约 0.005 m/s，Nav2 因此报
-               "Failed to make progress"（10 s 内没走够 required_movement_radius
-               的 0.5 m）而 abort。提到 1.0 让圆柱能真正驱动整车。 -->
-          <!-- ⚠ mu 保持低值（与上游 pb2025 一致）。这不是"摩擦不够"，而是麦轮近似的
-               核心：圆柱在低摩擦下既能被驱动前进，又允许侧向滑移，横移模式才能生效。
-               把 mu 提高（试过 1.0 / 5.0）会锁死侧向滑移，横移直接失效。 -->
+          <!-- 轮子不再驱动，mu 只影响支撑接触，取值不敏感。
+               ⚠ 2026-08-05 实测结论，避免后来人再往调 mu 的方向走：**各向同性摩擦下，
+               mu 取任何值都不可能产生横移**（基线 0.6 实测净位移 0.0001 m）。横移的
+               必要条件是摩擦的**方向性**（fdir1），不是摩擦大小；而即便加上方向性，
+               圆柱的线接触也只能得到极限环振荡。此前这里并存两条互相矛盾的 mu 注释
+               （一条说"提到 1.0"、一条说"保持低值"），是两轮调参各自留下的，已删除。 -->
           <friction><ode><mu>0.6</mu><mu2>0.6</mu2></ode></friction>
         </surface>
       </collision>
@@ -288,24 +302,21 @@
         <pose>0 0 0 1.5707963 0 0</pose>
         <geometry><cylinder><radius>0.06</radius><length>0.04</length></cylinder></geometry>
       </visual>
-      <!-- ⚠ 必须用圆柱，不能用球。曾为了规避"线接触数值不稳"改成球体，结果**横移
-           彻底失效**：mecanum 插件确实按 -,+,+,- 的横移模式驱动四轮（实测各轮
-           ±13.33 rad/s 完全正确），但球体在各方向都自由滚动，四个相反力矩直接抵消，
-           车侧向位移为 0（实测 y 变化 1e-12）。而目标点在 -y 方向，于是 Nav2 永远
-           到不了。真麦轮靠斜置滚子把这个模式转成侧向推力，圆柱 + 低摩擦是它的
-           标准近似（上游 pb2025 同样用圆柱）。 -->
+      <!-- 2026-08-05 起轮子**不参与驱动**（底盘执行器换成 VelocityControl），
+           这里只提供支撑与视觉。保留圆柱是为了让车身离地高度正确（半径 0.06 =
+           底盘半高），不再承担运动学职责。
+           历史记录：MecanumDrive 时代曾试图靠轮子几何实现横移，圆柱和球体都失败，
+           各向异性摩擦(fdir1)也只能得到极限环振荡。完整实测见文件末尾。 -->
       <collision name="collision">
         <pose>0 0 0 1.5707963 0 0</pose>
         <geometry><cylinder><radius>0.06</radius><length>0.04</length></cylinder></geometry>
         <surface>
-          <!-- ⚠ mu 不能照抄上游的 0.2。上游用的是带滚子的麦轮网格模型，靠滚子
-               几何提供横向自由度；本仓用光滑圆柱近似，0.2 的摩擦下轮子几乎全在
-               打滑——实测指令 1.0 m/s、实际只有约 0.005 m/s，Nav2 因此报
-               "Failed to make progress"（10 s 内没走够 required_movement_radius
-               的 0.5 m）而 abort。提到 1.0 让圆柱能真正驱动整车。 -->
-          <!-- ⚠ mu 保持低值（与上游 pb2025 一致）。这不是"摩擦不够"，而是麦轮近似的
-               核心：圆柱在低摩擦下既能被驱动前进，又允许侧向滑移，横移模式才能生效。
-               把 mu 提高（试过 1.0 / 5.0）会锁死侧向滑移，横移直接失效。 -->
+          <!-- 轮子不再驱动，mu 只影响支撑接触，取值不敏感。
+               ⚠ 2026-08-05 实测结论，避免后来人再往调 mu 的方向走：**各向同性摩擦下，
+               mu 取任何值都不可能产生横移**（基线 0.6 实测净位移 0.0001 m）。横移的
+               必要条件是摩擦的**方向性**（fdir1），不是摩擦大小；而即便加上方向性，
+               圆柱的线接触也只能得到极限环振荡。此前这里并存两条互相矛盾的 mu 注释
+               （一条说"提到 1.0"、一条说"保持低值"），是两轮调参各自留下的，已删除。 -->
           <friction><ode><mu>0.6</mu><mu2>0.6</mu2></ode></friction>
         </surface>
       </collision>
@@ -328,24 +339,21 @@
         <pose>0 0 0 1.5707963 0 0</pose>
         <geometry><cylinder><radius>0.06</radius><length>0.04</length></cylinder></geometry>
       </visual>
-      <!-- ⚠ 必须用圆柱，不能用球。曾为了规避"线接触数值不稳"改成球体，结果**横移
-           彻底失效**：mecanum 插件确实按 -,+,+,- 的横移模式驱动四轮（实测各轮
-           ±13.33 rad/s 完全正确），但球体在各方向都自由滚动，四个相反力矩直接抵消，
-           车侧向位移为 0（实测 y 变化 1e-12）。而目标点在 -y 方向，于是 Nav2 永远
-           到不了。真麦轮靠斜置滚子把这个模式转成侧向推力，圆柱 + 低摩擦是它的
-           标准近似（上游 pb2025 同样用圆柱）。 -->
+      <!-- 2026-08-05 起轮子**不参与驱动**（底盘执行器换成 VelocityControl），
+           这里只提供支撑与视觉。保留圆柱是为了让车身离地高度正确（半径 0.06 =
+           底盘半高），不再承担运动学职责。
+           历史记录：MecanumDrive 时代曾试图靠轮子几何实现横移，圆柱和球体都失败，
+           各向异性摩擦(fdir1)也只能得到极限环振荡。完整实测见文件末尾。 -->
       <collision name="collision">
         <pose>0 0 0 1.5707963 0 0</pose>
         <geometry><cylinder><radius>0.06</radius><length>0.04</length></cylinder></geometry>
         <surface>
-          <!-- ⚠ mu 不能照抄上游的 0.2。上游用的是带滚子的麦轮网格模型，靠滚子
-               几何提供横向自由度；本仓用光滑圆柱近似，0.2 的摩擦下轮子几乎全在
-               打滑——实测指令 1.0 m/s、实际只有约 0.005 m/s，Nav2 因此报
-               "Failed to make progress"（10 s 内没走够 required_movement_radius
-               的 0.5 m）而 abort。提到 1.0 让圆柱能真正驱动整车。 -->
-          <!-- ⚠ mu 保持低值（与上游 pb2025 一致）。这不是"摩擦不够"，而是麦轮近似的
-               核心：圆柱在低摩擦下既能被驱动前进，又允许侧向滑移，横移模式才能生效。
-               把 mu 提高（试过 1.0 / 5.0）会锁死侧向滑移，横移直接失效。 -->
+          <!-- 轮子不再驱动，mu 只影响支撑接触，取值不敏感。
+               ⚠ 2026-08-05 实测结论，避免后来人再往调 mu 的方向走：**各向同性摩擦下，
+               mu 取任何值都不可能产生横移**（基线 0.6 实测净位移 0.0001 m）。横移的
+               必要条件是摩擦的**方向性**（fdir1），不是摩擦大小；而即便加上方向性，
+               圆柱的线接触也只能得到极限环振荡。此前这里并存两条互相矛盾的 mu 注释
+               （一条说"提到 1.0"、一条说"保持低值"），是两轮调参各自留下的，已删除。 -->
           <friction><ode><mu>0.6</mu><mu2>0.6</mu2></ode></friction>
         </surface>
       </collision>
@@ -368,24 +376,21 @@
         <pose>0 0 0 1.5707963 0 0</pose>
         <geometry><cylinder><radius>0.06</radius><length>0.04</length></cylinder></geometry>
       </visual>
-      <!-- ⚠ 必须用圆柱，不能用球。曾为了规避"线接触数值不稳"改成球体，结果**横移
-           彻底失效**：mecanum 插件确实按 -,+,+,- 的横移模式驱动四轮（实测各轮
-           ±13.33 rad/s 完全正确），但球体在各方向都自由滚动，四个相反力矩直接抵消，
-           车侧向位移为 0（实测 y 变化 1e-12）。而目标点在 -y 方向，于是 Nav2 永远
-           到不了。真麦轮靠斜置滚子把这个模式转成侧向推力，圆柱 + 低摩擦是它的
-           标准近似（上游 pb2025 同样用圆柱）。 -->
+      <!-- 2026-08-05 起轮子**不参与驱动**（底盘执行器换成 VelocityControl），
+           这里只提供支撑与视觉。保留圆柱是为了让车身离地高度正确（半径 0.06 =
+           底盘半高），不再承担运动学职责。
+           历史记录：MecanumDrive 时代曾试图靠轮子几何实现横移，圆柱和球体都失败，
+           各向异性摩擦(fdir1)也只能得到极限环振荡。完整实测见文件末尾。 -->
       <collision name="collision">
         <pose>0 0 0 1.5707963 0 0</pose>
         <geometry><cylinder><radius>0.06</radius><length>0.04</length></cylinder></geometry>
         <surface>
-          <!-- ⚠ mu 不能照抄上游的 0.2。上游用的是带滚子的麦轮网格模型，靠滚子
-               几何提供横向自由度；本仓用光滑圆柱近似，0.2 的摩擦下轮子几乎全在
-               打滑——实测指令 1.0 m/s、实际只有约 0.005 m/s，Nav2 因此报
-               "Failed to make progress"（10 s 内没走够 required_movement_radius
-               的 0.5 m）而 abort。提到 1.0 让圆柱能真正驱动整车。 -->
-          <!-- ⚠ mu 保持低值（与上游 pb2025 一致）。这不是"摩擦不够"，而是麦轮近似的
-               核心：圆柱在低摩擦下既能被驱动前进，又允许侧向滑移，横移模式才能生效。
-               把 mu 提高（试过 1.0 / 5.0）会锁死侧向滑移，横移直接失效。 -->
+          <!-- 轮子不再驱动，mu 只影响支撑接触，取值不敏感。
+               ⚠ 2026-08-05 实测结论，避免后来人再往调 mu 的方向走：**各向同性摩擦下，
+               mu 取任何值都不可能产生横移**（基线 0.6 实测净位移 0.0001 m）。横移的
+               必要条件是摩擦的**方向性**（fdir1），不是摩擦大小；而即便加上方向性，
+               圆柱的线接触也只能得到极限环振荡。此前这里并存两条互相矛盾的 mu 注释
+               （一条说"提到 1.0"、一条说"保持低值"），是两轮调参各自留下的，已删除。 -->
           <friction><ode><mu>0.6</mu><mu2>0.6</mu2></ode></friction>
         </surface>
       </collision>
@@ -444,47 +449,72 @@
       </axis>
     </joint>
 
-    <!-- 全向底盘。Ignition 自带插件，不依赖上游 rmoss_gz_plugins。
-         odom_topic 只做参考真值（sim ground truth），导航链的 odom 仍由
-         Point-LIO 经 pose_adapter 产出，与实车路径一致。
+    <!-- 底盘执行器。2026-08-05 由 MecanumDrive 换为 VelocityControl。
+         订阅 /model/sentry/cmd_vel，直接写 LinearVelocityCmd 组件，由 Physics 走
+         SetFreeGroupWorldVelocity 设定刚体速度。**速度指令是 model 局部系**
+         （model 根 base_footprint 与 chassis 刚性连接，故等价于底盘系）。
 
-         ⚠ 速度系语义（这是仿真与实车的一处实质差异，务必先读）：
-         本插件按**底盘系**（chassis，轮子所挂的 link）解释 cmd_vel_sim，
-         而 cmd_vel_adapter 输出的是 **big_yaw_link 系**速度。实车上这两者
-         相差一个云台相对底盘的 yaw，由外部 legacy_nav_bridge 做第二级旋转
-         （见 docs/plans/task-2026-07-18-*.md）。
+         为什么换掉 MecanumDrive（2026-08-05 探针实验，13 次运行）：
+           * 它按运动学逆解设四个轮关节转速，靠轮地摩擦驱动车。前进/自旋可用
+             （实测 8s×0.5 → 3.982 m），但**横移完全失效**（实测净位移 0.0001 m）：
+             圆柱轮在 -,+,+,- 模式下四轮纵向力互相抵消，产生不了侧向推力。
+           * 试过用各向异性摩擦近似麦轮（fdir1 设 X 型 45° + mu/mu2 拉开）。各向异性
+             确实生效（把 fdir1 设成滚动方向、mu=0.001，前进位移降到 9.6%），方向学
+             也正确（翻转布局 dy 严格反号），但横移是**低频极限环振荡**：路程 4.43 m
+             而净位移仅 0.093 m。加 WheelSlip 的 slip compliance 也没解决，且参数从
+             1.0 调到 0.1 结果几乎不变、低速(0.15 m/s)同样振荡 —— 参数不敏感说明
+             问题在结构：缺的是滚子那个**运动学自由度**，不是摩擦的方向性；且圆柱是
+             线接触，接触线各点滑移方向不同，单一 fdir1 描述不了。
+           * 上游 pb2025 的 MecanumDrive2 能横移，是因为它读 chassis 实际速度做 PID、
+             用 AddWorldWrench 直接给底盘施力，**完全绕过轮子**（其 PostUpdate 里
+             "检查轮子是否触地"至今是 TODO）；它的 wheel_*.dae 只用于 visual，
+             碰撞体同样是圆柱。即它不是几何更真，而是物理更假。
 
-         仿真里两者**当前恰好等价**，因为 chassis_to_big_yaw 这个 revolute 关节
-         没有任何 JointController 驱动，big_yaw 与 chassis 始终保持相对静止
-         （相对 yaw 恒为 0）。也就是说：
-           * 本仿真验证的是"云台不转"这一种工况；
-           * 一旦要验小陀螺（底盘自旋而云台锁定朝向），必须先给该关节加驱动，
-             并在插件前面补一级 big_yaw_link -> chassis 的旋转，否则速度会被
-             按错误的系解释，表现为车走偏而不是走直。
-         这条限制同时意味着本仓最核心的架构特征（底盘 yaw 由 /cmd_spin 独立
-         拥有、MPPI 的 wz 锁 0）在当前仿真里**没有对应物**。 -->
-    <plugin filename="ignition-gazebo-mecanum-drive-system"
-            name="ignition::gazebo::systems::MecanumDrive">
-      <front_left_joint>front_left_wheel_joint</front_left_joint>
-      <front_right_joint>front_right_wheel_joint</front_right_joint>
-      <back_left_joint>rear_left_wheel_joint</back_left_joint>
-      <back_right_joint>rear_right_wheel_joint</back_right_joint>
-      <wheel_separation>0.32</wheel_separation>
-      <wheelbase>0.32</wheelbase>
-      <wheel_radius>0.06</wheel_radius>
-      <!-- ⚠ Ignition 6 的 MecanumDrive **没有** <topic> 参数（`strings` 该 .so 只有
-           front_left_joint / wheel_separation / wheelbase / wheel_radius /
-           odom_topic / child_frame_id / odom_publish_frequency）。命令话题被硬编码为
-           /model/<model_name>/cmd_vel。曾经在这里写过一个自定义 topic 标签，它被静默
-           忽略，症状是：话题有发布者、SDF 校验 Valid、JointStatePublisher 正常，但轮子
-           关节角恒为 0、Nav2 报 "Failed to make progress"。
-           所以 bridge 必须桥到 /model/sentry/cmd_vel。
-           <odom_topic> 是全局名（实测 /odometry_gt，不带 /model 前缀），与命令话题的
-           前缀规则不同。 -->
-      <odom_topic>odometry_gt</odom_topic>
-      <frame_id>odom_gt</frame_id>
-      <child_frame_id>base_footprint_gt</child_frame_id>
+         VelocityControl 实测特性：
+           * 速度精确：6s×0.5 → 2.988 m（0.4% 误差，与 MecanumDrive 的 0.45% 相当）
+           * **碰撞仍然生效**：撞墙停在 x=2.680（墙 3.0 − 墙半厚 0.1 − 车半长 0.21
+             ≈ 2.69），此后 240 个采样点纹丝不动，无穿透无抖动、无反弹
+           * 无惯性：停止指令后立即停，不滑行
+           * 局部系：spawn yaw=90° 时发 vx=+0.5，车沿世界 +y 走 2.984 m
+
+         ⚠ 取舍：放弃了轮地动力学与加减速特性。按本仓边界（执行器边界到 sentry_bridge
+         为止，底盘控制归电控），这是**语义正确**而非妥协；但它意味着仿真的路径跟踪
+         精度**优于实车**，不能用来判断实车跟踪性能或标定 MPPI 的加减速参数。
+         四个轮子保留，只作视觉与支撑，不参与驱动。 -->
+    <plugin filename="ignition-gazebo-velocity-control-system"
+            name="ignition::gazebo::systems::VelocityControl">
+    </plugin>
+
+    <!-- 云台 yaw 位置控制器。
+         <topic> 显式指定，不依赖默认格式
+         （默认是 /model/<name>/joint/<joint>/<index>/cmd_pos，索引段容易记错）。
+         无指令时目标位置为 0，关节被保持在零位——这正是 revolute 不退化成自由摆的保证。
+         第一步（2026-08-05）没有发布者，云台保持零位；云台指令发布者属于第二步。 -->
+    <plugin filename="ignition-gazebo-joint-position-controller-system"
+            name="ignition::gazebo::systems::JointPositionController">
+      <joint_name>chassis_to_big_yaw</joint_name>
+      <topic>/model/sentry/gimbal_yaw_cmd</topic>
+      <p_gain>20.0</p_gain>
+      <i_gain>0.5</i_gain>
+      <d_gain>2.0</d_gain>
+      <i_max>5.0</i_max>
+      <i_min>-5.0</i_min>
+    </plugin>
+
+    <!-- 真值里程计。原先由 MecanumDrive 的 <odom_topic> 提供，但 2026-08-05 实测
+         发现那条话题**只 advertise、从不发布消息**（gz 侧 `ign topic -e /odometry_gt`
+         采不到任何数据），所以 /sim/odometry_gt 一直是空的，此前无人察觉。
+         改用独立的 OdometryPublisher：它从 model 世界位姿直接算，比轮式里程计更准，
+         且不依赖底盘执行器的实现。
+         ⚠ 仅供对照 Point-LIO 漂移，**不进导航链**——导航链必须走与实车相同的
+         Point-LIO -> pose_adapter 路径，否则等于绕过被验证对象。 -->
+    <plugin filename="ignition-gazebo-odometry-publisher-system"
+            name="ignition::gazebo::systems::OdometryPublisher">
+      <odom_frame>odom_gt</odom_frame>
+      <robot_base_frame>base_footprint_gt</robot_base_frame>
       <odom_publish_frequency>50</odom_publish_frequency>
+      <odom_topic>odometry_gt</odom_topic>
+      <dimensions>3</dimensions>
     </plugin>
 
     <plugin filename="ignition-gazebo-joint-state-publisher-system"

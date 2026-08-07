@@ -12,11 +12,27 @@ install(PROGRAMS
   RENAME sim_cloud_adapter
 )
 
+# 速度链第二级旋转（模拟电控）：big_yaw_link 系 -> chassis 系。
+# 让 cmd_vel_adapter 的第一级旋转可以被端到端检验。
+install(PROGRAMS
+  ${PROJECT_NAME}/sim_chassis_executor.py
+  DESTINATION lib/${PROJECT_NAME}
+  RENAME sim_chassis_executor
+)
+
 # 运行时判据脚本：需要仿真+定位+terrain 链已在运行才有意义，不是 pytest 用例。
 install(PROGRAMS
   test/verify_height_gate.py
   DESTINATION lib/${PROJECT_NAME}
   RENAME verify_height_gate
+)
+
+# 几何真值判据：verify_height_gate 只验 z 方向的标量，整体旋转仍可能让它通过。
+# 这条断言 terrain 点云的姿态（地面法向）与位置（障碍落在 SDF footprint 内）。
+install(PROGRAMS
+  test/verify_terrain_geometry.py
+  DESTINATION lib/${PROJECT_NAME}
+  RENAME verify_terrain_geometry
 )
 
 # 闭环判据：发 goal 并断言车真的走到了、且避开障碍。verify_height_gate 只验静止
@@ -25,6 +41,27 @@ install(PROGRAMS
   test/verify_nav_loop.py
   DESTINATION lib/${PROJECT_NAME}
   RENAME verify_nav_loop
+)
+
+# 运动链诊断：绕过 Nav2，分别对照执行器输出、Gazebo 真值、LIO odom 与 TF。
+install(PROGRAMS
+  test/verify_motion_chain.py
+  DESTINATION lib/${PROJECT_NAME}
+  RENAME verify_motion_chain
+)
+
+# 隔离故障注入：独占 /clock，验证真实节点的断流、超时、回拨和恢复语义。
+install(PROGRAMS
+  test/verify_fault_injection.py
+  DESTINATION lib/${PROJECT_NAME}
+  RENAME verify_fault_injection
+)
+
+# 全仿真非零云台判据：真实关节 + Point-LIO TF + 两级速度旋转 + 物理停车。
+install(PROGRAMS
+  test/verify_gimbal_decoupling.py
+  DESTINATION lib/${PROJECT_NAME}
+  RENAME verify_gimbal_decoupling
 )
 
 install(DIRECTORY
@@ -47,6 +84,8 @@ if(BUILD_TESTING)
   # 否则仿真里验出来的高度门结论迁移不到实车。
   ament_add_pytest_test(sim_geometry_matches_urdf test/test_sim_geometry_matches_urdf.py)
   ament_add_pytest_test(sim_launch_contract test/test_sim_launch_contract.py)
+  ament_add_pytest_test(sim_chassis_executor test/test_sim_chassis_executor.py)
+  ament_add_pytest_test(terrain_geometry_math test/test_terrain_geometry_math.py)
 endif()
 
 ament_package()

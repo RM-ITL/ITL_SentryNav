@@ -27,6 +27,7 @@ from launch.actions import (
 )
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
+from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
 
 
@@ -81,7 +82,7 @@ def generate_launch_description() -> LaunchDescription:
     # TF 在运动中是否还成立，全都验不到。
     #
     # 复用实车的 cmd_vel_adapter（同一个节点、同一套 TF 查询与失效语义），
-    # 只把输出话题重映射到仿真桥的 /cmd_vel_sim。实车上这里接的是
+    # 只把输出话题重映射到 /cmd_vel_sim。实车上这里接的是
     # sentry_bridge（当前 mock，收下即丢弃）。
     cmd_vel_adapter = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
@@ -97,6 +98,28 @@ def generate_launch_description() -> LaunchDescription:
             "use_sim_time": "true",
             "output_cmd_vel_topic": "/cmd_vel_sim",
         }.items(),
+    )
+
+    # 速度链的第二级旋转，模拟实车电控：读云台关节真值，把 cmd_vel_adapter 输出的
+    # big_yaw_link 系速度转成 chassis 系，交给 Gazebo 的 VelocityControl。
+    #
+    # 它是**已知正确的参考实现**，作用是让上游 cmd_vel_adapter 的第一级旋转能被端到端
+    # 检验：两级串起来 v_C = R(φ)·R(θ)ᵀ·v_F，θ=φ 时车的世界系运动方向应与云台角无关。
+    # 详见 sentry_simulation/sim_chassis_executor.py 的模块注释。
+    chassis_executor = Node(
+        package="sentry_simulation",
+        executable="sim_chassis_executor",
+        name="sim_chassis_executor",
+        output="screen",
+        parameters=[
+            {
+                "use_sim_time": True,
+                "input_topic": "/cmd_vel_sim",
+                "output_topic": "/cmd_vel_chassis_sim",
+                "joint_states_topic": "/sim/joint_states",
+                "gimbal_joint_name": "chassis_to_big_yaw",
+            }
+        ],
     )
 
     # ⚠ robot_state_publisher 必须**最先**起，不能留给 sisyphus_bringup。
@@ -130,6 +153,15 @@ def generate_launch_description() -> LaunchDescription:
             "start_terrain_obstacles": "true",
             # 定位由上面的 localization 独占，避免两处都起 Point-LIO。
             "start_localization": "false",
+            # ⚠ 必须显式关掉（默认 true）。odom_bridge 是 pre-S2.5 legacy 路径，
+            # 它也发布 odom -> fake_yaw_base，与 pose_adapter 构成**双 TF owner**，
+            # 直接违反红线 3。实车入口 competition.launch.py 一直传 false，
+            # 而本文件此前漏了这一项（2026-08-05 修）。
+            # 症状极具误导性：TF 读到的 roll 在 0 和 -58.06°（雷达安装角）之间随
+            # 采样时刻跳变，看起来像 Point-LIO 重力对齐失败或 IMU 单位错——
+            # 实际是两条 TF 在同一条边上交替被读到。verify_nav_loop 表现为
+            # 路程 178 m 而净位移仅 3.9 m（车按错误姿态解释速度、来回乱走）。
+            "start_odom_bridge": "false",
             # RSP 已在本文件最先启动，这里不能再起一份（两个 RSP 会重复发同一批静态 TF）。
             "start_robot_state_publisher": "false",
             "use_rviz": use_rviz,
@@ -166,7 +198,9 @@ def generate_launch_description() -> LaunchDescription:
             TimerAction(period=8.0, actions=[localization]),
             # cmd_vel_adapter 要等 pose_adapter 发出 fake_yaw_base->big_yaw_link，
             # 否则它会在 TF 不可用时持续输出零速并刷 tf_unavailable 诊断。
-            TimerAction(period=12.0, actions=[cmd_vel_adapter]),
+            # sim_chassis_executor 与它同档启动：它订阅 adapter 的输出，且只依赖
+            # /sim/joint_states（Gazebo 起来就有），不需要更晚。
+            TimerAction(period=12.0, actions=[cmd_vel_adapter, chassis_executor]),
             # Nav2 lifecycle 要等 Point-LIO 出第一帧 odom，否则 costmap 激活时查不到 TF。
             TimerAction(period=16.0, actions=[navigation]),
         ]
