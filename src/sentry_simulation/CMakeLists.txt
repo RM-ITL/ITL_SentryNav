@@ -71,6 +71,14 @@ install(PROGRAMS
   RENAME verify_safety_gate
 )
 
+# 绕障判据：目标正后方挡着障碍，断言车绕过去而不是撞上去。
+# verify_nav_loop 走无障碍直线，它的 clearance 判据在那条路线上不可能失败。
+install(PROGRAMS
+  test/verify_obstacle_avoidance.py
+  DESTINATION lib/${PROJECT_NAME}
+  RENAME verify_obstacle_avoidance
+)
+
 install(DIRECTORY
   config
   launch
