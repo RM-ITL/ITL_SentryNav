@@ -1,5 +1,6 @@
 #include "sentry_localization/pose_adapter_math.hpp"
 
+#include <cmath>
 #include <sstream>
 
 #include "tf2/LinearMath/Matrix3x3.h"
@@ -10,6 +11,12 @@
 
 namespace sentry_localization
 {
+
+bool isFreshAge(double age_s, double timeout_s)
+{
+  return std::isfinite(age_s) && std::isfinite(timeout_s) && timeout_s >= 0.0 &&
+         age_s >= 0.0 && age_s <= timeout_s;
+}
 
 double extractYaw(const tf2::Transform & t)
 {

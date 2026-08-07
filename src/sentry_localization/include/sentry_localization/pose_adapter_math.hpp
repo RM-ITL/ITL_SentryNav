@@ -10,6 +10,9 @@
 namespace sentry_localization
 {
 
+/// 检查消息年龄是否严格位于 [0, timeout]；未来时间戳不允许被当作新鲜数据。
+bool isFreshAge(double age_s, double timeout_s);
+
 /// pose_adapter 反推结果：odom 链的两条动态 TF。
 struct FakePoseResult
 {

@@ -1,6 +1,7 @@
 #ifndef SENTRY_FRAME_ADAPTER__CMD_VEL_ADAPTER_NODE_HPP_
 #define SENTRY_FRAME_ADAPTER__CMD_VEL_ADAPTER_NODE_HPP_
 
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -26,6 +27,7 @@ private:
   void cmdSpinCallback(const std_msgs::msg::Float64::SharedPtr msg);
   void publishCurrentCommand();
   void publishStatus(bool tf_available, bool tf_fresh, bool cmd_vel_fresh);
+  void resetAfterClockRewind();
   bool lookupYaw(double & yaw_rad, rclcpp::Time & tf_stamp);
 
   std::string source_frame_;
@@ -37,6 +39,8 @@ private:
   geometry_msgs::msg::Twist latest_cmd_vel_;
   rclcpp::Time last_cmd_vel_time_;
   rclcpp::Time last_cmd_spin_time_;
+  int64_t last_clock_time_ns_{0};
+  bool has_clock_sample_{false};
 
   rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr cmd_vel_sub_;
   rclcpp::Subscription<std_msgs::msg::Float64>::SharedPtr cmd_spin_sub_;

@@ -1,6 +1,7 @@
 #ifndef SENTRY_SENSOR_PIPELINE__MID360_PIPELINE_NODE_HPP_
 #define SENTRY_SENSOR_PIPELINE__MID360_PIPELINE_NODE_HPP_
 
+#include <cstdint>
 #include <deque>
 #include <memory>
 #include <string>
@@ -24,6 +25,7 @@ private:
   void onHealthTick();
 
   void pruneWindow(std::deque<rclcpp::Time> & window, const rclcpp::Time & now);
+  void observeClock(const rclcpp::Time & now);
 
   std::string input_cloud_topic_;
   std::string input_imu_topic_;
@@ -53,6 +55,8 @@ private:
   rclcpp::Time last_imu_stamp_;
   bool received_any_cloud_;
   bool received_any_imu_;
+  int64_t last_clock_time_ns_{0};
+  bool has_clock_sample_{false};
 };
 
 }  // namespace sentry_sensor_pipeline

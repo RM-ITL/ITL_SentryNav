@@ -1,6 +1,7 @@
 #ifndef SENTRY_LOCALIZATION__POSE_ADAPTER_NODE_HPP_
 #define SENTRY_LOCALIZATION__POSE_ADAPTER_NODE_HPP_
 
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -29,6 +30,7 @@ private:
   bool ensureExtrinsic();
   void onHealthTick();
   void publishHealth(bool healthy, const std::string & diagnostic);
+  void resetAfterClockRewind();
 
   // 参数
   std::string input_odom_topic_;
@@ -52,6 +54,8 @@ private:
   bool input_frames_valid_{false};
   std::string input_frame_diagnostic_;
   rclcpp::Time last_odom_time_;
+  int64_t last_clock_time_ns_{0};
+  bool has_clock_sample_{false};
 
   // ROS
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;

@@ -5,6 +5,12 @@
 namespace sentry_frame_adapter
 {
 
+bool isFreshAge(double age_s, double timeout_s)
+{
+  return std::isfinite(age_s) && std::isfinite(timeout_s) && timeout_s >= 0.0 &&
+         age_s >= 0.0 && age_s <= timeout_s;
+}
+
 geometry_msgs::msg::Twist zeroTwist()
 {
   return geometry_msgs::msg::Twist{};

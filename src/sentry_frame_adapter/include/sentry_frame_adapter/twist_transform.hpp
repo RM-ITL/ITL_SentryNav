@@ -6,6 +6,10 @@
 namespace sentry_frame_adapter
 {
 
+/// 只有有限且位于 [0, timeout] 的时间差才算新鲜。
+/// 负 age 表示消息来自当前时钟的未来，常见于 /clock 回拨后缓存未清。
+bool isFreshAge(double age_s, double timeout_s);
+
 struct AdapterInputState
 {
   bool has_fresh_joint_state{false};

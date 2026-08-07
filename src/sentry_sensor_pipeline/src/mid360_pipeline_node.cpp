@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <stdexcept>
 
 #include "sentry_sensor_pipeline/mid360_message_contract.hpp"
 
@@ -38,6 +40,12 @@ Mid360PipelineNode::Mid360PipelineNode(const rclcpp::NodeOptions & options)
   min_imu_hz_ = declare_parameter<double>("min_imu_hz", 100.0);
   window_s_ = declare_parameter<double>("window_s", 1.0);
   health_publish_hz_ = declare_parameter<double>("health_publish_hz", 10.0);
+  if (!std::isfinite(window_s_) || window_s_ <= 0.0) {
+    throw std::invalid_argument("window_s 必须是有限且 > 0 的数");
+  }
+  if (!std::isfinite(health_publish_hz_) || health_publish_hz_ <= 0.0) {
+    throw std::invalid_argument("health_publish_hz 必须是有限且 > 0 的数");
+  }
 
   const auto sensor_qos = rclcpp::SensorDataQoS();
   const auto reliable_qos = rclcpp::QoS(10).reliable();
@@ -78,6 +86,7 @@ void Mid360PipelineNode::pruneWindow(std::deque<rclcpp::Time> & window, const rc
 void Mid360PipelineNode::onCloud(sensor_msgs::msg::PointCloud2::ConstSharedPtr msg)
 {
   const auto now = this->now();
+  observeClock(now);
   cloud_arrivals_.push_back(now);
   pruneWindow(cloud_arrivals_, now);
   last_cloud_stamp_ = rclcpp::Time(msg->header.stamp, RCL_ROS_TIME);
@@ -88,6 +97,7 @@ void Mid360PipelineNode::onCloud(sensor_msgs::msg::PointCloud2::ConstSharedPtr m
 void Mid360PipelineNode::onImu(sensor_msgs::msg::Imu::ConstSharedPtr msg)
 {
   const auto now = this->now();
+  observeClock(now);
   imu_arrivals_.push_back(now);
   pruneWindow(imu_arrivals_, now);
   last_imu_stamp_ = rclcpp::Time(msg->header.stamp, RCL_ROS_TIME);
@@ -98,6 +108,7 @@ void Mid360PipelineNode::onImu(sensor_msgs::msg::Imu::ConstSharedPtr msg)
 void Mid360PipelineNode::onHealthTick()
 {
   const auto now = this->now();
+  observeClock(now);
   pruneWindow(cloud_arrivals_, now);
   pruneWindow(imu_arrivals_, now);
 
@@ -128,6 +139,21 @@ void Mid360PipelineNode::onHealthTick()
     health.diagnostic = reason;
   }
   health_pub_->publish(health);
+}
+
+void Mid360PipelineNode::observeClock(const rclcpp::Time & now)
+{
+  if (has_clock_sample_ && now.nanoseconds() < last_clock_time_ns_) {
+    RCLCPP_WARN(get_logger(), "检测到 ROS 时钟回拨，清空 Mid360 频率窗口并等待新数据");
+    cloud_arrivals_.clear();
+    imu_arrivals_.clear();
+    received_any_cloud_ = false;
+    received_any_imu_ = false;
+    last_cloud_stamp_ = rclcpp::Time(0, 0, RCL_ROS_TIME);
+    last_imu_stamp_ = rclcpp::Time(0, 0, RCL_ROS_TIME);
+  }
+  last_clock_time_ns_ = now.nanoseconds();
+  has_clock_sample_ = true;
 }
 
 }  // namespace sentry_sensor_pipeline

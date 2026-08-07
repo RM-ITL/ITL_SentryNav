@@ -1,6 +1,8 @@
 #include "sentry_localization/pose_adapter_node.hpp"
 
 #include <chrono>
+#include <cmath>
+#include <stdexcept>
 
 #include "sentry_localization/pose_adapter_math.hpp"
 #include "tf2/LinearMath/Quaternion.h"
@@ -27,6 +29,9 @@ PoseAdapterNode::PoseAdapterNode(const rclcpp::NodeOptions & options)
     declare_parameter<std::string>("expected_lio_child_frame_id", "body");
   lio_timeout_s_ = declare_parameter<double>("lio_timeout_s", 0.5);
   z_offset_ = declare_parameter<double>("z_offset", 0.20);
+  if (!std::isfinite(lio_timeout_s_) || lio_timeout_s_ < 0.0) {
+    throw std::invalid_argument("lio_timeout_s 必须是有限且 >= 0 的数");
+  }
 
   tf_buffer_ = std::make_unique<tf2_ros::Buffer>(get_clock());
   tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
@@ -80,7 +85,12 @@ bool PoseAdapterNode::ensureExtrinsic()
 
 void PoseAdapterNode::onOdom(nav_msgs::msg::Odometry::ConstSharedPtr msg)
 {
-  last_odom_time_ = rclcpp::Time(msg->header.stamp);
+  const rclcpp::Time incoming_time(msg->header.stamp, get_clock()->get_clock_type());
+  if (received_any_ && incoming_time < last_odom_time_) {
+    RCLCPP_WARN(get_logger(), "检测到 LIO 时间戳回拨，清空动态定位状态并重新锁定 yaw");
+    resetAfterClockRewind();
+  }
+  last_odom_time_ = incoming_time;
   received_any_ = true;
 
   input_frame_diagnostic_ = validateOdometryFrameContract(
@@ -133,6 +143,14 @@ void PoseAdapterNode::onOdom(nav_msgs::msg::Odometry::ConstSharedPtr msg)
 
 void PoseAdapterNode::onHealthTick()
 {
+  const auto stamp_now = now();
+  if (has_clock_sample_ && stamp_now.nanoseconds() < last_clock_time_ns_) {
+    RCLCPP_WARN(get_logger(), "检测到 ROS 时钟回拨，清空动态定位状态并等待新里程计");
+    resetAfterClockRewind();
+  }
+  last_clock_time_ns_ = stamp_now.nanoseconds();
+  has_clock_sample_ = true;
+
   bool healthy = false;
   std::string diag;
   if (!received_any_) {
@@ -141,13 +159,23 @@ void PoseAdapterNode::onHealthTick()
     diag = input_frame_diagnostic_;
   } else if (!extrinsic_ready_) {
     diag = "waiting static extrinsic";
-  } else if ((now() - last_odom_time_).seconds() > lio_timeout_s_) {
+  } else if (!isFreshAge((stamp_now - last_odom_time_).seconds(), lio_timeout_s_)) {
     diag = "lio odom timeout";
   } else {
     healthy = true;
     diag = "ok";
   }
   publishHealth(healthy, diag);
+}
+
+void PoseAdapterNode::resetAfterClockRewind()
+{
+  received_any_ = false;
+  input_frames_valid_ = false;
+  input_frame_diagnostic_.clear();
+  yaw_init_locked_ = false;
+  yaw_init_ = 0.0;
+  last_odom_time_ = rclcpp::Time(0, 0, get_clock()->get_clock_type());
 }
 
 void PoseAdapterNode::publishHealth(bool healthy, const std::string & diagnostic)

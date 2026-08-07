@@ -1,3 +1,5 @@
+#include <limits>
+
 #include <gtest/gtest.h>
 
 #include "nav_msgs/msg/odometry.hpp"
@@ -9,6 +11,7 @@ namespace
 {
 using sentry_localization::computeFakePose;
 using sentry_localization::extractYaw;
+using sentry_localization::isFreshAge;
 using sentry_localization::makeFakeOdometry;
 using sentry_localization::validateOdometryFrameContract;
 
@@ -125,6 +128,16 @@ TEST(PoseAdapterMath, FakeOdometryCarriesRotatedTwistAndCovariance)
   EXPECT_NEAR(output.twist.twist.linear.y, 1.0, 1e-9);
   EXPECT_NEAR(output.twist.twist.angular.z, 2.0, 1e-9);
   EXPECT_NEAR(output.twist.covariance[0], 0.84, 1e-9);
+}
+
+TEST(PoseAdapterMath, FreshnessRejectsFutureAndInvalidAges)
+{
+  EXPECT_TRUE(isFreshAge(0.0, 0.5));
+  EXPECT_TRUE(isFreshAge(0.5, 0.5));
+  EXPECT_FALSE(isFreshAge(-0.001, 0.5));
+  EXPECT_FALSE(isFreshAge(0.501, 0.5));
+  EXPECT_FALSE(isFreshAge(std::numeric_limits<double>::quiet_NaN(), 0.5));
+  EXPECT_FALSE(isFreshAge(std::numeric_limits<double>::infinity(), 0.5));
 }
 
 int main(int argc, char ** argv)

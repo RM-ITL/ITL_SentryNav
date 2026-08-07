@@ -1,6 +1,8 @@
 #include "sentry_frame_adapter/cmd_vel_adapter_node.hpp"
 
 #include <chrono>
+#include <cmath>
+#include <stdexcept>
 
 #include "sentry_frame_adapter/twist_transform.hpp"
 #include "tf2/LinearMath/Matrix3x3.h"
@@ -14,7 +16,7 @@ namespace
 
 bool isFresh(const rclcpp::Time & stamp, const rclcpp::Time & now, double timeout_s)
 {
-  return stamp.nanoseconds() > 0 && (now - stamp).seconds() <= timeout_s;
+  return stamp.nanoseconds() > 0 && isFreshAge((now - stamp).seconds(), timeout_s);
 }
 
 }  // namespace
@@ -28,6 +30,16 @@ CmdVelAdapterNode::CmdVelAdapterNode(const rclcpp::NodeOptions & options)
   spin_timeout_s_ = declare_parameter<double>("spin_timeout_s", 0.2);
   tf_timeout_s_ = declare_parameter<double>("tf_timeout_s", 0.5);
   const double publish_rate_hz = declare_parameter<double>("publish_rate_hz", 50.0);
+  if (
+    !std::isfinite(cmd_vel_timeout_s_) || cmd_vel_timeout_s_ < 0.0 ||
+    !std::isfinite(spin_timeout_s_) || spin_timeout_s_ < 0.0 ||
+    !std::isfinite(tf_timeout_s_) || tf_timeout_s_ < 0.0)
+  {
+    throw std::invalid_argument("cmd_vel/spin/tf timeout 必须是有限且 >= 0 的数");
+  }
+  if (!std::isfinite(publish_rate_hz) || publish_rate_hz <= 0.0) {
+    throw std::invalid_argument("publish_rate_hz 必须是有限且 > 0 的数");
+  }
 
   last_cmd_vel_time_ = rclcpp::Time(0, 0, get_clock()->get_clock_type());
   last_cmd_spin_time_ = rclcpp::Time(0, 0, get_clock()->get_clock_type());
@@ -92,6 +104,13 @@ bool CmdVelAdapterNode::lookupYaw(double & yaw_rad, rclcpp::Time & tf_stamp)
 void CmdVelAdapterNode::publishCurrentCommand()
 {
   const auto stamp_now = now();
+  if (has_clock_sample_ && stamp_now.nanoseconds() < last_clock_time_ns_) {
+    RCLCPP_WARN(get_logger(), "检测到 ROS 时钟回拨，清空速度缓存与 TF buffer 并立即归零");
+    resetAfterClockRewind();
+  }
+  last_clock_time_ns_ = stamp_now.nanoseconds();
+  has_clock_sample_ = true;
+
   const bool cmd_vel_fresh = isFresh(last_cmd_vel_time_, stamp_now, cmd_vel_timeout_s_);
   const bool spin_fresh = isFresh(last_cmd_spin_time_, stamp_now, spin_timeout_s_);
 
@@ -115,6 +134,15 @@ void CmdVelAdapterNode::publishCurrentCommand()
   const auto input = cmd_vel_fresh ? latest_cmd_vel_ : zeroTwist();
   cmd_vel_pub_->publish(makeCmdVelAdapterOutput(input, state));
   publishStatus(tf_available, tf_fresh, cmd_vel_fresh);
+}
+
+void CmdVelAdapterNode::resetAfterClockRewind()
+{
+  latest_cmd_vel_ = zeroTwist();
+  cmd_spin_rad_s_ = 0.0;
+  last_cmd_vel_time_ = rclcpp::Time(0, 0, get_clock()->get_clock_type());
+  last_cmd_spin_time_ = rclcpp::Time(0, 0, get_clock()->get_clock_type());
+  tf_buffer_->clear();
 }
 
 void CmdVelAdapterNode::publishStatus(bool tf_available, bool tf_fresh, bool cmd_vel_fresh)

@@ -1,4 +1,5 @@
 #include <cmath>
+#include <limits>
 
 #include <gtest/gtest.h>
 
@@ -97,4 +98,16 @@ TEST(CmdVelAdapter, ZerosWhenCmdVelStale)
   const auto output = sentry_frame_adapter::makeCmdVelAdapterOutput(makeInputTwist(1.0, 2.0, 3.0), state);
 
   expectZeroTwist(output);
+}
+
+TEST(CmdVelAdapter, FreshnessRejectsFutureAndInvalidAges)
+{
+  EXPECT_TRUE(sentry_frame_adapter::isFreshAge(0.0, 0.5));
+  EXPECT_TRUE(sentry_frame_adapter::isFreshAge(0.5, 0.5));
+  EXPECT_FALSE(sentry_frame_adapter::isFreshAge(-0.001, 0.5));
+  EXPECT_FALSE(sentry_frame_adapter::isFreshAge(0.501, 0.5));
+  EXPECT_FALSE(
+    sentry_frame_adapter::isFreshAge(std::numeric_limits<double>::quiet_NaN(), 0.5));
+  EXPECT_FALSE(
+    sentry_frame_adapter::isFreshAge(std::numeric_limits<double>::infinity(), 0.5));
 }
