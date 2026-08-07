@@ -691,6 +691,25 @@ def test_mppi_keeps_yaw_out_of_nav2_control():
         assert follow_path["wz_min"] == 0.0, profile
 
 
+def test_mppi_has_no_attraction_critic_dead_zone():
+    # Humble MPPI 中，GoalCritic 仅在距局部路径终点小于该阈值时启用，
+    # PathFollowCritic 则在小于自身阈值时停用。Goal=0.5、PathFollow=1.5 会让
+    # 0.5~1.5 m 区间没有任何吸引轨迹靠近目标的 critic，实测表现为横移、绕路或停滞。
+    for profile in ALL_NAV2_PROFILES:
+        follow_path = _load_profile(profile)["controller_server"]["ros__parameters"][
+            "FollowPath"
+        ]
+        goal_threshold = follow_path["GoalCritic"]["threshold_to_consider"]
+        path_follow_threshold = follow_path["PathFollowCritic"][
+            "threshold_to_consider"
+        ]
+        assert goal_threshold >= path_follow_threshold, (
+            profile,
+            goal_threshold,
+            path_follow_threshold,
+        )
+
+
 def test_intensity_voxel_z_range_covers_configured_max_obstacle_height():
     # nav2_voxel_grid 用 uint32 位图存一列，硬上限 16 层，且 IntensityVoxelLayer 把
     # unknown_threshold 算成 cfg + (16 - z_voxels)，所以只能放大 z_resolution。
