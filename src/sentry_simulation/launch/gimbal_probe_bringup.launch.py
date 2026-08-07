@@ -1,0 +1,45 @@
+# pyright: reportMissingImports=false, reportAttributeAccessIssue=false
+
+"""启动真实仿真运动链并接入 cmd_vel_adapter，用于非零云台端到端判据。"""
+
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, TimerAction
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
+from launch_ros.substitutions import FindPackageShare
+
+
+def generate_launch_description() -> LaunchDescription:
+    motion_chain = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            PathJoinSubstitution(
+                [FindPackageShare("sentry_simulation"), "launch", "motion_probe_bringup.launch.py"]
+            )
+        ),
+        launch_arguments={
+            "world": LaunchConfiguration("world"),
+            "headless": LaunchConfiguration("headless"),
+        }.items(),
+    )
+
+    cmd_vel_adapter = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            PathJoinSubstitution(
+                [FindPackageShare("sentry_frame_adapter"), "launch", "cmd_vel_adapter.launch.py"]
+            )
+        ),
+        launch_arguments={
+            "use_sim_time": "true",
+            "output_cmd_vel_topic": "/cmd_vel_sim",
+        }.items(),
+    )
+
+    return LaunchDescription(
+        [
+            DeclareLaunchArgument("world", default_value="height_gate_test"),
+            DeclareLaunchArgument("headless", default_value="true"),
+            motion_chain,
+            # motion probe 内定位 t=8 s、executor t=12 s；adapter 再晚两秒，避免启动瞬态。
+            TimerAction(period=14.0, actions=[cmd_vel_adapter]),
+        ]
+    )

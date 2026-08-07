@@ -20,7 +20,7 @@
 闭环路径（没有独立的"反馈话题"，环是通过物理世界闭合的）：
 
     Nav2 规划 -> cmd_vel_nav2_result -> cmd_vel_adapter -> /cmd_vel_sim
-      -> Gazebo mecanum 底盘真的动 -> 雷达/IMU 观测到自身运动
+      -> sim_chassis_executor -> VelocityControl -> 雷达/IMU 观测到自身运动
       -> Point-LIO -> pose_adapter -> /odom + TF -> Nav2 下一周期读到新位姿
 
 所以只要车不动，LIO 就永远观测到静止，Nav2 永远读到同一个位姿——环是断的。
@@ -39,25 +39,14 @@ import time
 import rclpy
 from geometry_msgs.msg import PoseStamped, Twist
 from nav2_msgs.action import NavigateToPose
+from nav_msgs.msg import Odometry, Path
 from rclpy.action import ActionClient
 from rclpy.qos import qos_profile_sensor_data
+from action_msgs.msg import GoalStatus
 
-# 目标点：必须是车**沿当前朝向直线可达**的位置，不能要求转向或横移。
-# 这不是随便挑的，而是 V1 架构 + 当前仿真能力的交集：
-#
-#   1. MPPI 的 wz_max/wz_min 都是 0——V1 里底盘转向不归 Nav2，由 /cmd_spin 独立拥有，
-#      而仿真里**没有任何节点发布 /cmd_spin**。所以车不能转向。
-#   2. 仿真底盘也**做不到纯横移**：mecanum 插件确实按 -,+,+,- 驱动四轮（实测各轮
-#      ±13.33 rad/s 完全正确），但圆柱/球体近似都无法把该模式转成侧向推力，真麦轮
-#      靠斜置滚子实现（上游用带滚子的 wheel_*.dae 网格 + 自定义 MecanumDrive2）。
-#
-#   => 不能转 + 不能横移 = 只能沿固定朝向直进/直退。要求绕障或侧移的目标，MPPI 会
-#      持续规划它执行不了的运动，车停在障碍旁原地内耗、触发 progress_checker abort。
-#      实测：目标 (4.0, 0.9) 时车稳定停在 x≈1.565、距 obstacle_low 0.418 m 不动；
-#      把 obstacle_low 移除后同一套链路从 1.58 走到 3.92、距目标 0.082 m 达成。
-#
-# 因此目标取 +x 正前方 3 m。世界里 obstacle_low 已从 (2.0, 0) 移到 (2.0, 1.6)，
-# 让 +x 直线畅通（它仍在雷达视野内，高度门判据不受影响）。
+# 目标取 +x 正前方 3 m。V1 不允许 Nav2 控制底盘 yaw，但 2026-08-05 换成
+# VelocityControl 后已经支持 chassis 局部系的 vx/vy，旧版“仿真不能横移”的限制已失效。
+# obstacle_low 位于 (2.0, 1.6)，+x 直线路径无障碍。
 # 避障能力由 verify_height_gate（障碍是否进 costmap）与本脚本的 clearance 判据覆盖。
 GOAL_X = 3.0
 GOAL_Y = 0.0
@@ -83,6 +72,14 @@ class NavLoopVerifier:
         self._poses: list = []
         self._max_cmd_speed = 0.0
         self._cmd_vel_seen = 0
+        self._ground_truth_poses: list = []
+        self._odom_poses: list = []
+        self._commands = {
+            "Nav2": [],
+            "adapter": [],
+            "executor": [],
+        }
+        self._first_plan = None
 
         # 用 TF 而不是 /odom 取位姿：/odom 的 twist 恒为零（Point-LIO 不填 twist），
         # 而位置本身两者一致；用 TF 还能顺带验证 map->odom->fake_yaw_base 整条链可查。
@@ -92,13 +89,55 @@ class NavLoopVerifier:
         self._tf_listener = TransformListener(self._tf_buffer, node)
 
         node.create_subscription(
-            Twist, "/cmd_vel_sim", self._on_cmd_vel, qos_profile_sensor_data
+            Twist,
+            "/cmd_vel_nav2_result",
+            lambda msg: self._on_command("Nav2", msg),
+            qos_profile_sensor_data,
         )
+        node.create_subscription(
+            Twist,
+            "/cmd_vel_sim",
+            lambda msg: self._on_command("adapter", msg),
+            qos_profile_sensor_data,
+        )
+        node.create_subscription(
+            Twist,
+            "/cmd_vel_chassis_sim",
+            lambda msg: self._on_command("executor", msg),
+            qos_profile_sensor_data,
+        )
+        node.create_subscription(
+            Odometry,
+            "/sim/odometry_gt",
+            self._on_ground_truth,
+            qos_profile_sensor_data,
+        )
+        node.create_subscription(
+            Odometry, "/odom", self._on_odom, qos_profile_sensor_data
+        )
+        node.create_subscription(Path, "/plan", self._on_plan, qos_profile_sensor_data)
 
-    def _on_cmd_vel(self, msg: Twist) -> None:
+    def _on_command(self, stage: str, msg: Twist) -> None:
+        self._commands[stage].append((msg.linear.x, msg.linear.y, msg.angular.z))
+        if stage != "adapter":
+            return
         speed = math.hypot(msg.linear.x, msg.linear.y)
         self._cmd_vel_seen += 1
         self._max_cmd_speed = max(self._max_cmd_speed, speed)
+
+    def _on_ground_truth(self, msg: Odometry) -> None:
+        self._ground_truth_poses.append(
+            (msg.pose.pose.position.x, msg.pose.pose.position.y)
+        )
+
+    def _on_odom(self, msg: Odometry) -> None:
+        self._odom_poses.append((msg.pose.pose.position.x, msg.pose.pose.position.y))
+
+    def _on_plan(self, msg: Path) -> None:
+        if self._first_plan is None and msg.poses:
+            self._first_plan = [
+                (pose.pose.position.x, pose.pose.position.y) for pose in msg.poses
+            ]
 
     def sample_pose(self) -> bool:
         """采一次 map->fake_yaw_base，成功则记录。"""
@@ -132,6 +171,64 @@ class NavLoopVerifier:
             total += math.hypot(x1 - x0, y1 - y0)
         return total
 
+    @staticmethod
+    def path_length(poses: list) -> float:
+        return sum(
+            math.hypot(x1 - x0, y1 - y0)
+            for (x0, y0), (x1, y1) in zip(poses, poses[1:])
+        )
+
+    def print_chain_diagnostics(self) -> None:
+        print("\n链路诊断：")
+        if self._first_plan:
+            plan_start = self._first_plan[0]
+            plan_end = self._first_plan[-1]
+            line_dx = plan_end[0] - plan_start[0]
+            line_dy = plan_end[1] - plan_start[1]
+            line_length = math.hypot(line_dx, line_dy)
+            if line_length > 1e-9:
+                max_cross = max(
+                    abs(
+                        -(x - plan_start[0]) * line_dy / line_length
+                        + (y - plan_start[1]) * line_dx / line_length
+                    )
+                    for x, y in self._first_plan
+                )
+            else:
+                max_cross = 0.0
+            print(
+                f"  首条全局路径：点数={len(self._first_plan)}，"
+                f"path={self.path_length(self._first_plan):.3f} m，"
+                f"端点直线={line_length:.3f} m，max cross={max_cross:.3f} m"
+            )
+        if self._ground_truth_poses:
+            final = self._ground_truth_poses[-1]
+            print(
+                f"  Gazebo 真值 final=({final[0]:+.3f}, {final[1]:+.3f})，"
+                f"path={self.path_length(self._ground_truth_poses):.3f} m"
+            )
+        if self._odom_poses:
+            final = self._odom_poses[-1]
+            print(
+                f"  LIO /odom   final=({final[0]:+.3f}, {final[1]:+.3f})，"
+                f"path={self.path_length(self._odom_poses):.3f} m"
+            )
+        for stage, samples in self._commands.items():
+            nonzero = [sample for sample in samples if math.hypot(sample[0], sample[1]) > 1e-3]
+            if not samples:
+                print(f"  {stage:8s} 速度：无消息")
+                continue
+            if nonzero:
+                mean_vx = sum(sample[0] for sample in nonzero) / len(nonzero)
+                mean_vy = sum(sample[1] for sample in nonzero) / len(nonzero)
+                max_vy = max(abs(sample[1]) for sample in nonzero)
+            else:
+                mean_vx = mean_vy = max_vy = 0.0
+            print(
+                f"  {stage:8s} 速度：总数={len(samples)}，非零={len(nonzero)}，"
+                f"非零均值=({mean_vx:+.3f}, {mean_vy:+.3f})，max|vy|={max_vy:.3f}"
+            )
+
     def min_obstacle_clearance(self) -> tuple:
         """全程距各障碍的最近距离。"""
         worst = (None, float("inf"))
@@ -149,6 +246,12 @@ def main() -> int:
     rclpy.init()
     node = rclpy.create_node("verify_nav_loop")
     verifier = NavLoopVerifier(node)
+    nav_timeout_s = float(node.declare_parameter("nav_timeout_s", NAV_TIMEOUT_S).value)
+    if not math.isfinite(nav_timeout_s) or nav_timeout_s <= 0.0:
+        print("FAIL: nav_timeout_s 必须是有限且 > 0 的数")
+        node.destroy_node()
+        rclpy.shutdown()
+        return 2
 
     client = ActionClient(node, NavigateToPose, "navigate_to_pose")
     print(f"waiting for navigate_to_pose action server (max {SERVER_WAIT_S:.0f}s)...")
@@ -194,14 +297,24 @@ def main() -> int:
         return 1
 
     result_future = handle.get_result_async()
-    deadline = time.time() + NAV_TIMEOUT_S
+    deadline = time.time() + nav_timeout_s
     while not result_future.done() and time.time() < deadline:
         rclpy.spin_once(node, timeout_sec=0.2)
         verifier.sample_pose()
 
     timed_out = not result_future.done()
+    action_status = None
     if timed_out:
-        print(f"note: {NAV_TIMEOUT_S:.0f}s 内 action 未返回；按实际位姿判定")
+        print(
+            f"note: {nav_timeout_s:.0f}s 内 action 未返回；主动取消并判失败，"
+            "仍采实际位姿用于诊断"
+        )
+        cancel_future = handle.cancel_goal_async()
+        rclpy.spin_until_future_complete(node, cancel_future, timeout_sec=5.0)
+    else:
+        wrapped_result = result_future.result()
+        if wrapped_result is not None:
+            action_status = wrapped_result.status
 
     # 收尾再采一会儿，确保拿到最终位姿。
     for _ in range(10):
@@ -223,8 +336,15 @@ def main() -> int:
     print(f"pose samples      = {len(verifier.poses)}")
     print(f"cmd_vel messages  = {verifier.cmd_vel_count}, max speed = {verifier.max_cmd_speed:.3f} m/s")
     print(f"closest obstacle  = {worst_name} at {worst_clearance:.3f} m (min {required_clearance})")
+    print(f"action status     = {action_status if action_status is not None else 'timeout'}")
+    verifier.print_chain_diagnostics()
 
     failures = []
+
+    if timed_out:
+        failures.append("NavigateToPose 超时，已主动取消 goal。")
+    elif action_status != GoalStatus.STATUS_SUCCEEDED:
+        failures.append(f"NavigateToPose 未成功，action status={action_status}。")
 
     # 判据 1：车真的动了。命令发了但车不动，是控制下行没接通的典型症状。
     if travelled < MIN_POSE_TRAVEL:

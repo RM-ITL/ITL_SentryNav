@@ -32,7 +32,8 @@ IMU 处（离地 0.49690 m）。如果 `loam_interface` 的坐标前缀是单位
 仿真的 odom 原点高度与本仓配置里的 +0.4969 不匹配，仿真结论无法迁移到实车 —— 那正是
 原始 bug 逃过历次验证的同类盲区。
 
-与上游的其他有意差异：只用 Ignition 自带 `mecanum-drive-system`（不依赖上游
+与上游的其他有意差异：只用 Ignition 自带插件（`VelocityControl` / `JointPositionController` /
+`OdometryPublisher` / `JointStatePublisher`，不依赖上游
 `rmoss_gz_plugins`），不建模云台 pitch、装甲板、发射机构、灯条。
 
 ## 接口原则
@@ -45,8 +46,10 @@ IMU 处（离地 0.49690 m）。如果 `loam_interface` 的坐标前缀是单位
 | `/livox/lidar/pointcloud` | `PointCloud2` | 与实车 `xfer_format=4` 的 PointCloud2 侧输出同名 |
 | `/livox/imu` | `Imu` | 经 `sentry_sensor_pipeline` 规范化为 `/sensor/mid360/imu` |
 | `/clock` | `Clock` | 所有节点以 `use_sim_time:=true` 运行 |
-| `/sim/odometry_gt` | `Odometry` | **仅作对照真值**，不接入导航链 |
-| `/cmd_vel_sim` | `Twist` | `cmd_vel_adapter` 输出重映射到此 |
+| `/sim/odometry_gt` | `Odometry` | **仅作对照真值**，不接入导航链。2026-08-05 起由 `OdometryPublisher` 提供——此前 `MecanumDrive` 的同名话题只 advertise 从不发消息，该话题一直是空的 |
+| `/cmd_vel_sim` | `Twist` | `cmd_vel_adapter` 输出（`big_yaw_link` 系），供 executor 消费 |
+| `/cmd_vel_chassis_sim` | `Twist` | `sim_chassis_executor` 输出（chassis 系），桥给 Gazebo |
+| `/sim/gimbal_yaw_cmd` | `Float64` | 云台目标角；诊断时由 `verify_gimbal_decoupling` 发布 |
 
 真值 odom 刻意不占用 `/odom`：否则导航链就绕过了 Point-LIO → pose_adapter 这条被验证
 对象，仿真变成自证。
@@ -74,6 +77,15 @@ IMU 处（离地 0.49690 m）。如果 `loam_interface` 的坐标前缀是单位
 ```bash
 ros2 launch sentry_simulation simulation_bringup.launch.py
 ```
+
+每次运行前后先过零残留门禁，避免旧 `/clock`、TF owner 或控制节点污染结论：
+
+```bash
+./scripts/clean_sim_runtime.sh --clean
+```
+
+该脚本按明确 PID 做 `TERM -> KILL -> ros2 daemon stop`，最终同时要求目标进程数和当前
+`ROS_DOMAIN_ID` 的节点数为 0；不使用本项目已证实不可靠的 `pkill -f`。
 
 分开起（调试单环节时用）：
 
@@ -125,7 +137,68 @@ lethal(254)=15  inscribed(253)=516  inflated(1..252)=686  free(0)=8783
 （`OccupancyGrid`）发布的是 0~100 的缩放视图，看不到 253/254 原值，判断 LETHAL 要看
 `costmap_raw`。
 
-## 本次仿真接入过程中发现的真实缺陷
+## 几何真值判据
+
+```bash
+ros2 run sentry_simulation verify_terrain_geometry
+```
+
+`verify_height_gate` 只验 z 方向的标量（地面高度、窗内占比、intensity 门），一个绕 x 轴
+的整体旋转仍可能让它通过——只要还有足够的点落进 `[0, 2]` 这个很宽的窗。这条补上缺的
+自由度，期望值全部由 `worlds/height_gate_test.sdf` 与 URDF 推导，**不含任何人工标定值**：
+
+| # | 判据 | 覆盖 | 期望值 |
+|---|---|---|---|
+| 1 | 地面拟合平面的法向与 z 轴夹角 | roll / pitch | 0°（门限 1.5°） |
+| 2 | 该平面在机器人正下方的高度 | 落地平移 | 0 m（门限 ±0.08） |
+| 3a | 至少两个地标箱在其 SDF footprint 内达到点数 | 地标位置 | 每箱 ≥ 8，地标 ≥ 2 |
+| 3b | 障碍点落在已知箱体或房间墙 footprint 内的比例 | yaw 与 xy 尺度 | 1.00（门限 0.85） |
+| 4 | 机器人周围 `r ∈ [0.6, 1.5]` 空地板上的障碍点 | 伪障碍 | 0（门限 5） |
+
+odom 与世界坐标的换算是闭式的，不是拟合出来的：脚本在选中点云帧时同步快照
+`/sim/odometry_gt` 与 `/odom`，由同一刚体的两套二维位姿求出 `T_odom_world`，再把 terrain
+点反变换到 SDF 世界系。机器人周围地面拟合半径和空旷环带则始终以当前 `/odom` 位姿为
+中心。因此判据既能在 spawn 点运行，也能在停车后的移动位置运行。
+
+### 基线实测分布（8 次采样，Ignition Fortress 6.16，`height_gate_test`）
+
+| 量 | 实测范围 | 门限 |
+|---|---|---|
+| 地面倾角 | 0.008 … 0.082° | 1.5° |
+| 机器人处地面 z | +0.0028 … +0.0062 m | ±0.08 m |
+| 地面点数 | 1014 … 1085 | ≥ 100 |
+| 拟合残差 rms | 0.0195 … 0.0215 m | （仅诊断） |
+| `obstacle_low` / `mid` / `tall` 点数 | 15–31 / 18–22 / 32–39 | ≥ 8 |
+| footprint 纯度 | **1.000（8 次全部）** | ≥ 0.85 |
+| 空地板伪障碍 | **0（8 次全部）** | ≤ 5 |
+
+出生点纯度恒为 1.000；车辆移动后，进入 terrain 局部范围的房间墙也计入已知几何。实测
+先导航到世界 `(2.964, 0.123)` 再运行：动态 `T_odom_world` 的 yaw 为 `+0.007°`，两个可见
+地标分别 21/18 点、东墙点全部正确归类，纯度 `73/73=1.000`，判据通过。远处地标允许因
+局部衰减或遮挡不可见，但至少两个空间分离的地标必须达到点数门限。
+
+### A/B：坏配置下这条判据确实变红，且诊断互不混淆
+
+只改 `loam_interface` 的 `lidar_frame` 一行，其余参数逐字相同（对照组用未改动的副本
+跑同一条 launch 路径，确认 harness 本身中性）：
+
+| `lidar_frame` | 地面倾角 | 机器人处地面 z | 纯度 | 空地板伪障碍 | 退出码 |
+|---|---|---|---|---|---|
+| `mid360_imu_level_frame`（对） | 0.058° | +0.0058 | 1.000 | 0 | **0** |
+| `mid360_imu_ground_frame`（前缀退化为单位变换） | 0.052° | **−0.4915** | 1.000 | 0 | **1** |
+| `mid360_imu_frame`（带 roll −58.0645°） | **27.29°** | −0.4011 | **0.145** | **70** | **1** |
+
+两点值得记住：
+
+1. **单位变换那一支只有判据 2 报红**，倾角、障碍点数、纯度全绿。因为纯 z 平移不改变
+   `terrain_analysis` 的"离地高度"语义，箱子照样认得出来——这正是当初它能骗过所有
+   存在性检查、只被 costmap 的绝对 z 门拦住的原因。
+2. **倾斜那一支拟出来的是 27.29°，不是 58°。** `terrain_analysis` 会重新估计局部地面，
+   点云整体倾斜后只剩一个畸变子集被判为地面（拟合残差 rms 从 0.020 涨到 0.297，地面点
+   从 ~1050 掉到 ~200，障碍点从 ~80 涨到 ~248）。判据仍然红得干净，但不要把这个数字
+   当成安装倾角的测量值。
+
+
 
 仿真第一次跑通就暴露了一个此前静态审查没发现、且**同样影响实车**的配置错误：
 
@@ -136,24 +209,33 @@ profile 的 costmap 都用 `robot_radius`。不匹配会让 `controller_server` 
 误判成 TF 或时间同步问题。上游 pb2025 同样用 `robot_radius` 且不设此项（默认 false）。
 已在四个 profile 统一改为 `false` 并加回归测试。
 
-## 控制闭环（2026-07-27 已通过）
+## 控制闭环（2026-08-07 重新稳定通过）
 
 导航闭环**没有独立的"反馈话题"**，环是通过物理世界闭合的：
 
 ```
 Nav2 规划 -> /cmd_vel_nav2_result -> cmd_vel_adapter -> /cmd_vel_sim
-  -> Gazebo mecanum 底盘运动 -> 雷达/IMU 观测到自身运动
+  -> sim_chassis_executor -> /cmd_vel_chassis_sim
+  -> Gazebo VelocityControl 底盘运动 -> 雷达/IMU 观测到自身运动
   -> Point-LIO -> pose_adapter -> /odom + TF -> Nav2 下一周期读到新位姿
 ```
 
 车不动则 LIO 永远观测到静止、Nav2 永远读到同一位姿，环是断的。
 
-判据实测通过（`verify_nav_loop`，退出码 0）：
+执行器更换后曾稳定走弯路：全局路径约 3 m，但车走 8.85 m、终点误差 1.52 m。根因不是
+执行器或 LIO，而是 MPPI critic 激活区间存在吸引力死区：`GoalCritic` 仅在距目标 0.5 m
+内启用，`PathFollowCritic` 在 1.5 m 内停用，0.5–1.5 m 内没有任何吸引控制量靠近目标的
+critic。四个 profile 统一将 `GoalCritic.threshold_to_consider` 改为 1.5，并用测试锁定
+`GoalCritic >= PathFollowCritic`。
+
+三个独立的“清理 -> 启动 -> 导航 -> 清理”运行都成功，终点误差
+`0.073 / 0.110 / 0.078 m`，Gazebo 真值路程 `3.020 / 3.001 / 3.012 m`，action 均为
+`STATUS_SUCCEEDED`。2026-08-07 最终移动地形联测的第四次运行也通过：
 
 ```
-start (-0.010, -0.156) -> goal (3.00, 0.00)
-final (3.122, -0.152)  距目标 0.195 m (容差 0.35)
-cmd_vel 1896 条, max 0.639 m/s   最近障碍 1.600 m (阈值 0.3)
+start (-0.012, -0.156) -> goal (3.00, 0.00)
+final (2.928, -0.088)  距目标 0.114 m (容差 0.35)
+Gazebo 真值路程 2.993 m，action status 4 (SUCCEEDED)
 PASS: 车被指令驱动、走到了目标、且全程避开障碍
 ```
 
@@ -166,28 +248,76 @@ PASS: 车被指令驱动、走到了目标、且全程避开障碍
 | bringup 没启动 `cmd_vel_adapter` | 速度停在 `/cmd_vel_nav2_result`，环断开 | 补启动（复用实车节点） |
 | `robot_state_publisher` 起得太晚 | 两个 adapter 卡在 `big_yaw_link does not exist`，cmd_vel **501 条全为零** | RSP 移到最先启动 |
 | 缺 `base_to_chassis` fixed joint | 整车自由落体到 z ≈ −19000 m | 补该 joint |
-| mecanum 的 `<topic>` 被静默忽略 | 轮子关节角恒 0 | Ignition 6 硬编码 `/model/<name>/cmd_vel` |
+| 底盘命令桥错话题 | 车不动 | `VelocityControl` 挂 model 时命令话题为 `/model/<name>/cmd_vel` |
 | chassis 碰撞体贴地 | 底盘坐地、轮子不承重、无牵引 | 碰撞体压矮上抬 |
-| `chassis_to_big_yaw` 写成 revolute | 云台变自由摆，向 TF 注入 32.9° 假 yaw，车原地打转 | 改 fixed |
+| `chassis_to_big_yaw` 写成 revolute **而无驱动** | 云台变自由摆，向 TF 注入 32.9° 假 yaw，车原地打转 | 加 `JointPositionController`，或退回 fixed |
 
-### 仿真的运动学限制（决定判据怎么写）
+### 底盘执行器：VelocityControl（2026-08-05 起）
 
-V1 架构 + 当前模型的交集使车**只能沿固定朝向直进/直退**：
+原先用 Ignition 自带 `MecanumDrive`，车**只能沿固定朝向直进/直退**——横移实测净位移
+仅 0.0001 m。13 次探针实验确认这不是参数问题：
 
-1. MPPI 的 `wz_max/wz_min` 都是 0 —— V1 里底盘转向不归 Nav2、由 `/cmd_spin` 独立拥有，
-   而仿真里**没有任何节点发布 `/cmd_spin`**。
-2. 仿真底盘**做不到纯横移**：mecanum 插件确实按 `-,+,+,-` 驱动四轮（实测各轮
-   ±13.33 rad/s 完全正确），但圆柱/球体近似都无法把该模式转成侧向推力，真麦轮靠
-   斜置滚子实现（上游用带滚子的 `wheel_*.dae` 网格 + 自定义 `MecanumDrive2`）。
+- 圆柱轮在 `-,+,+,-` 模式下四轮纵向力互相抵消，产生不了侧向推力
+- 各向异性摩擦（`fdir1` 45° X 型 + `mu/mu2` 拉开）确实生效（把 `fdir1` 设成滚动方向、
+  `mu=0.001`，前进位移降到 9.6%），方向学也正确（翻转布局 `dy` 严格反号），但横移是
+  **低频极限环振荡**：路程 4.43 m 而净位移仅 0.093 m
+- 加 `WheelSlip` 的 slip compliance 无改善；柔度从 1.0 调到 0.1 结果几乎不变、低速
+  (0.15 m/s) 同样振荡 —— **参数不敏感说明问题在结构**：缺的是滚子那个运动学自由度，
+  不是摩擦的方向性；且圆柱是线接触，接触线各点滑移方向不同，单一 `fdir1` 描述不了
+- 上游 `MecanumDrive2` 能横移，是因为它读 chassis 实际速度做 PID、用 `AddWorldWrench`
+  直接给底盘施力，**完全绕过轮子**（其 `PostUpdate` 里"检查轮子是否触地"至今是 TODO），
+  且它的 `wheel_*.dae` 只用于 visual、碰撞体同样是圆柱 —— 不是几何更真，是物理更假
 
-所以要求绕障或侧移的目标会让 MPPI 持续规划它执行不了的运动，车停在障碍旁原地内耗
-并触发 `progress_checker` abort。实测对照：目标 (4.0, 0.9) 时车稳定停在 x≈1.565、距
-`obstacle_low` 0.418 m 不动；把该障碍移出 +x 直线后，同一套链路走到 3.92、距目标
-0.082 m 达成。因此判据取正前方直线目标，`obstacle_low` 也从 (2.0, 0) 移到 (2.0, 1.6)
-——它仍在雷达视野内，高度门判据不受影响。
+改用 `VelocityControl` 后实测：速度精确（6s×0.5 → 2.988 m，0.4% 误差）、**碰撞仍然生效**
+（撞墙停在 x=2.680 ≈ 墙 3.0 − 墙半厚 0.1 − 车半长 0.21，此后 240 个采样点纹丝不动）、
+无惯性、按 model 局部系（= 底盘系）解释速度。
 
-**要验小陀螺/绕障**：先给 `chassis_to_big_yaw` 加 `JointController`、给 `/cmd_spin` 接
-发布者，并在 mecanum 插件前补一级 `big_yaw_link -> chassis` 旋转。
+**取舍**：放弃轮地动力学与加减速特性。按本仓边界（执行器边界到 `sentry_bridge` 为止，
+底盘控制归电控）这是语义正确而非妥协，但意味着**仿真的路径跟踪精度优于实车**，
+不能用来判断实车跟踪性能或标定 MPPI 的加减速参数。四个轮子保留，只作视觉与支撑。
+
+### 速度链多了一级：sim_chassis_executor
+
+```
+cmd_vel_adapter -> /cmd_vel_sim (big_yaw_link 系)    ← 第一级旋转，本仓代码，被测对象
+  -> sim_chassis_executor（读云台关节真值做第二级旋转，模拟电控）
+  -> /cmd_vel_chassis_sim (chassis 系) -> VelocityControl
+```
+
+两级串起来 `v_C = R(φ)·R(θ)ᵀ·v_F`；底盘朝向恒定且启动时云台与底盘对齐时 θ = φ，于是
+**车的世界系运动方向应与云台角无关**。若 `cmd_vel_adapter` 把 `R(θ)ᵀ` 写成 `R(θ)`，
+则云台转 30° 车偏 60°。这是 `cmd_vel_adapter` 非零 yaw 路径唯一的端到端判据来源。
+
+⚠ executor 必须读 `/sim/joint_states`（Gazebo 关节真值），**不能**读
+`fake_yaw_base -> big_yaw_link` 的 TF —— 那是 pose_adapter 从 LIO 推算的 θ，正是被检验的
+对象，用它做第二级会让判据自证。也**不能**把关节状态桥到 `/joint_states`（无 `/sim`
+前缀），否则 RSP 会发布 `fake_yaw_base -> big_yaw_link`，与 pose_adapter 双 owner。
+以上三条各有测试钉住并做过 A/B。
+
+### 诊断入口与故障注入（2026-08-07）
+
+- `motion_probe_bringup.launch.py` + `verify_motion_chain` 绕过 Nav2，分别注入纯 `vx`、纯
+  `vy`、斜向速度，并同时对照 executor、Gazebo 真值、LIO `/odom` 和 TF。三方向均通过，
+  证明速度链方向/尺度一致，也把上述弯路问题收敛到 Nav2 输出之前。
+- `fault_injection_bringup.launch.py` + `verify_fault_injection` 使用隔离的 `/fault/*` 话题，
+  由判据独占 `/clock`。它已覆盖非零 30° 速度旋转、命令断流归零、时钟回拨清缓存、
+  health 降级及新时间纪元恢复。
+- `gimbal_probe_bringup.launch.py` + `verify_gimbal_decoupling` 驱动真实 Ignition 云台关节到
+  30°，验证关节与 TF 相差 0.24°、两级速度旋转抵消、Gazebo 沿固定世界 +x 运动、命令
+  超时后话题与物理车均停车。
+
+非零云台运行还暴露了一个**未解决限制**：三次 Gazebo 真值均约 `0.8 m`，LIO `/odom`
+位移比例却分别为 `1.59× / 2.58× / 43.94×`，不是稳定比例误差。判据因此用角度交叉检查
+`/odom` 方向，尺度会显式打印 `WARN`；不能把“云台坐标解耦通过”表述为“非零云台下
+Point-LIO 精度通过”。
+
+### 仍然存在的运动学限制
+
+MPPI 的 `wz_max/wz_min` 都是 0 —— V1 里底盘转向不归 Nav2、由 `/cmd_spin` 独立拥有，
+而仿真里**目前没有任何节点发布 `/cmd_spin`**，云台指令发布者也尚未实现（属第二步）。
+所以车当前朝向固定，但**可以向任意方向平移**（斜向目标实测可达，见下）。
+
+**要验小陀螺**：补 `/cmd_spin` 发布者与云台指令发布者即可，模型侧已就绪。
 
 ## 已知限制
 
