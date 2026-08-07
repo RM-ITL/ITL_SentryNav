@@ -314,3 +314,47 @@ def test_use_sim_time_is_declared_and_reaches_every_node():
             assert value == "false", (
                 f"{executable} 的 use_sim_time 应随 launch 参数（默认 false），实为 {value}"
             )
+
+
+def test_acc_norm_matches_each_profiles_imu_acceleration_unit():
+    """`acc_norm` 必须与该 profile 的 IMU 加速度单位一致，两个 profile 的值本就不同。
+
+    Point-LIO 内部一律做 `acc * G_m_s2 / acc_norm`（`laserMapping.cpp` 与
+    `Estimator.cpp` 共四处），所以 `acc_norm` 的语义是"输入加速度的重力模长"：
+
+    - 实车 Livox 内置 IMU 输出以 g 为单位（模长 1）=> `acc_norm: 1.0`
+    - 仿真 Ignition IMU 输出 m/s²（实测静止模长恒为 9.8100）=> `acc_norm: 9.81`
+
+    2026-08-08 前仿真 profile 错用 1.0，加速度进滤波器时被放大 9.81 倍。症状极具
+    误导性：**零云台角下位移尺度几乎正确**（实测 0.598 m vs 真值 0.600 m），只有非零
+    云台角才暴露——五次实测分别是真值的 1.59 / 2.58 / 43.94 / 23.56 / 22.60 倍，方向
+    却一直准（误差 < 1°）。改成 9.81 后三次复现 0.998 / 0.993 / 0.999。
+
+    这条测试存在的理由是它**不需要跑 Gazebo**：运行时判据
+    `verify_gimbal_decoupling` 也锁了尺度，但那要起全链且只在非零云台下才失败。
+    """
+    config_dir = Path(__file__).parents[1] / "config"
+    expected = {
+        "point_lio_mid360.yaml": 1.0,
+        "point_lio_mid360_simulation.yaml": 9.81,
+    }
+    for name, want in expected.items():
+        path = config_dir / name
+        assert path.exists(), f"缺少 profile {name}"
+        loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
+        # Point-LIO 的 yaml 是 <node_name>/ros__parameters 结构，逐层找 mapping.acc_norm。
+        found = []
+
+        def walk(node):
+            if isinstance(node, dict):
+                if "acc_norm" in node:
+                    found.append(node["acc_norm"])
+                for value in node.values():
+                    walk(value)
+
+        walk(loaded)
+        assert len(found) == 1, f"{name} 里应恰好有一个 acc_norm，实为 {found}"
+        assert found[0] == want, (
+            f"{name} 的 acc_norm 应为 {want}（IMU 单位决定），实为 {found[0]}。"
+            "Point-LIO 做 acc * G_m_s2 / acc_norm，配错会整体缩放加速度"
+        )

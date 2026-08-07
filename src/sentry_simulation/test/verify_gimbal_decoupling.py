@@ -21,6 +21,9 @@ READY_TIMEOUT_S = 70.0
 SETTLE_S = 4.0
 GIMBAL_YAW = math.radians(30.0)
 MAX_LIO_DIRECTION_ERROR_DEG = 12.0
+# 尺度门限。修好 acc_norm 后三次实测 0.998 / 0.993 / 0.999，取 ±15% 留噪声余量。
+MIN_LIO_SCALE = 0.85
+MAX_LIO_SCALE = 1.15
 COMMAND_VX = 0.4
 COMMAND_DURATION_S = 1.5
 COMMAND_RATE_HZ = 30.0
@@ -288,6 +291,20 @@ def main() -> int:
         lio_scale_ratio = (
             odom_distance / gt_distance if gt_distance > 1e-6 else float("nan")
         )
+        # 2026-08-08 起这条从"仅 WARN"升级为硬判据。
+        # 此前它只警告，因为尺度异常（实测 1.59/2.58/43.94/23.56/22.60 倍）原因未知，
+        # 不想让一个未定位的问题挡住坐标解耦判据。现在根因已定位并修复
+        # （point_lio_mid360_simulation.yaml 的 acc_norm 从 1.0 改为 9.81：Ignition IMU
+        # 输出 m/s² 而配置按 g 解释，Point-LIO 的 acc * G_m_s2 / acc_norm 把加速度放大
+        # 了 9.81 倍），三次复现为 0.998/0.993/0.999，所以必须锁住防回归。
+        if math.isfinite(lio_scale_ratio) and not (
+            MIN_LIO_SCALE <= lio_scale_ratio <= MAX_LIO_SCALE
+        ):
+            failures.append(
+                f"非零云台下 LIO 位移尺度是真值的 {lio_scale_ratio:.3f} 倍，"
+                f"超出 [{MIN_LIO_SCALE}, {MAX_LIO_SCALE}]"
+                "（首查 point_lio 仿真 profile 的 acc_norm 与 IMU 实际单位是否匹配）"
+            )
 
         # 再观察 0.5 s，确认物理车确实停住，而不是仅话题最后一帧为零。
         stop_start = verifier.gt
@@ -312,12 +329,10 @@ def main() -> int:
             f"LIO direction error= {lio_direction_error_deg:.3f} deg"
             f"  (max {MAX_LIO_DIRECTION_ERROR_DEG})"
         )
-        print(f"LIO / GT distance  = {lio_scale_ratio:.3f}  (diagnostic only)")
-        if math.isfinite(lio_scale_ratio) and not 0.65 <= lio_scale_ratio <= 1.35:
-            print(
-                "WARN: 非零云台下 Point-LIO 位移尺度偏离 Gazebo 真值；"
-                "本判据仅据 /odom 验证方向，定位尺度问题需独立处理"
-            )
+        print(
+            f"LIO / GT distance  = {lio_scale_ratio:.3f}"
+            f"  (allow [{MIN_LIO_SCALE}, {MAX_LIO_SCALE}])"
+        )
         print(
             f"timeout zero       = adapter:{adapter_zero}, executor:{executor_zero}, "
             f"stop_distance={stop_distance:.4f} m"

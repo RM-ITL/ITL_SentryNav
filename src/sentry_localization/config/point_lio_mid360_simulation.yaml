@@ -52,7 +52,7 @@
             lidar_time_inte: 0.1
             satu_acc: 3.0                                   # the saturation value of IMU's acceleration. not related to the units
             satu_gyro: 35.0                                 # the saturation value of IMU's angular velocity. not related to the units
-            acc_norm: 1.0                                   # 1.0 for g as unit, 9.81 for m/s^2 as unit of the IMU's acceleration
+            acc_norm: 9.81                                  # 仿真：Ignition IMU 输出 m/s^2（实测静止模长恒为 9.8100），实车 Livox 输出 g 用 1.0
             lidar_meas_cov: 0.01                            # 0.001
             acc_cov_output: 500.0
             gyr_cov_output: 1000.0
