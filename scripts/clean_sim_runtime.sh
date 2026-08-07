@@ -6,7 +6,11 @@ WS_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 # 进程名还会再经过当前仓库 cwd/命令路径过滤；两层条件同时满足才允许清理。
 # 不要改成宽泛的 ros2/python3 匹配，否则可能误杀同机上的其它 ROS 2 工程。
-PROCESS_REGEX='ros2 launch sentry_simulation|ros2 run sentry_simulation|ign gazebo|ignition-gazebo|parameter_bridge|sim_cloud_adapter|sim_chassis_executor|mid360_pipeline_node|pointlio_mapping|pose_adapter_node|cmd_vel_adapter_node|lio_only_map_to_odom|static_transform_publisher|loam_interface_node|terrainAnalysisExt|terrainAnalysis|controller_server|planner_server|behavior_server|bt_navigator|smoother_server|waypoint_follower|lifecycle_manager|robot_state_publisher|rviz2'
+# ⚠ 新增任何常驻节点后必须同步这里，否则它会成为残留并污染后续判据。
+# 教训：safety_gate_node 落地时漏加，--clean 之后 ros2 node list 仍有 /safety_gate。
+# 命名规律：写**可执行名**，不是节点名（cmd_vel_adapter 的可执行名是 cmd_vel_adapter_node，
+# lio_only_map_to_odom 的本体是 static_transform_publisher）。
+PROCESS_REGEX='ros2 launch sentry_simulation|ros2 run sentry_simulation|ign gazebo|ignition-gazebo|parameter_bridge|sim_cloud_adapter|sim_chassis_executor|mid360_pipeline_node|pointlio_mapping|pose_adapter_node|cmd_vel_adapter_node|safety_gate_node|lio_only_map_to_odom|static_transform_publisher|loam_interface_node|terrainAnalysisExt|terrainAnalysis|controller_server|planner_server|behavior_server|bt_navigator|smoother_server|waypoint_follower|lifecycle_manager|robot_state_publisher|rviz2'
 
 usage() {
   cat <<'USAGE'

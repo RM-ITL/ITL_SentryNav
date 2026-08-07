@@ -64,6 +64,13 @@ install(PROGRAMS
   RENAME verify_gimbal_decoupling
 )
 
+# safety gate 判据：杀掉健康发布者，断言门拒绝且**物理车**停住（不只是话题归零）。
+install(PROGRAMS
+  test/verify_safety_gate.py
+  DESTINATION lib/${PROJECT_NAME}
+  RENAME verify_safety_gate
+)
+
 install(DIRECTORY
   config
   launch

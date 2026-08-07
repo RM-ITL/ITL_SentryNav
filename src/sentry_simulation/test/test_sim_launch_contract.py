@@ -224,6 +224,36 @@ def test_chassis_command_goes_through_the_executor(bridge_config):
     assert "/cmd_vel_sim" not in topics
 
 
+def test_safety_gate_sits_between_the_adapter_and_the_executor():
+    """速度必须**穿过** safety gate 才能到执行器，不能绕过它。
+
+    门放在 cmd_vel_adapter 之后是刻意的：adapter 是 /cmd_spin 的汇入点，门若放在它之前，
+    自旋注入的 angular.z 会绕过门。而 executor 若仍订阅 adapter 的 /cmd_vel_sim，
+    门就形同虚设——它照样发布状态、照样输出零速，但没人听。
+    """
+    source = _bringup_source()
+    assert "safety_gate.launch.py" in source
+    assert '"input_cmd_vel_topic": "/cmd_vel_sim"' in source
+    assert '"output_cmd_vel_topic": "/cmd_vel_safe_sim"' in source
+
+    # executor 必须消费门的输出，而不是 adapter 的输出。
+    executor_block = source[source.index('executable="sim_chassis_executor"'):]
+    executor_block = executor_block[: executor_block.index(")")]
+    assert '"input_topic": "/cmd_vel_safe_sim"' in executor_block, executor_block
+
+
+def test_safety_gate_does_not_require_the_bridge_in_simulation():
+    """仿真链没有 sentry_bridge，要求它会让门永久拒绝、车永远不动。
+
+    这条把"为什么仿真不要求 bridge"钉成判据，避免后来人为了"更严格"把它打开，
+    然后花时间查一个不存在的故障。
+    """
+    source = _bringup_source()
+    gate_at = source.index("safety_gate.launch.py")
+    gate_block = source[gate_at : source.index("chassis_executor = Node")]
+    assert '"require_bridge_status": "true"' not in gate_block
+
+
 def test_gazebo_joint_states_never_reach_the_robot_state_publisher(bridge_config):
     """红线保护：Gazebo 关节状态必须带 /sim 前缀，不能桥到 /joint_states。
 

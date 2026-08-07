@@ -31,6 +31,7 @@ set(dependencies
 )
 
 add_library(${PROJECT_NAME}_core
+  src/safety_gate.cpp
   src/twist_transform.cpp
 )
 target_include_directories(${PROJECT_NAME}_core PUBLIC
@@ -44,6 +45,7 @@ add_library(${PROJECT_NAME}_nodes
   src/cmd_spin_bridge_node.cpp
   src/cmd_vel_adapter_node.cpp
   src/frame_publisher_node.cpp
+  src/safety_gate_node.cpp
   src/twist_transformer_node.cpp
 )
 target_include_directories(${PROJECT_NAME}_nodes PUBLIC
@@ -70,12 +72,17 @@ add_executable(cmd_vel_adapter_node src/cmd_vel_adapter_main.cpp)
 target_link_libraries(cmd_vel_adapter_node ${PROJECT_NAME}_nodes)
 ament_target_dependencies(cmd_vel_adapter_node ${dependencies})
 
+add_executable(safety_gate_node src/safety_gate_main.cpp)
+target_link_libraries(safety_gate_node ${PROJECT_NAME}_nodes)
+ament_target_dependencies(safety_gate_node ${dependencies})
+
 install(TARGETS
   ${PROJECT_NAME}_core
   ${PROJECT_NAME}_nodes
   cmd_spin_bridge_node
   cmd_vel_adapter_node
   frame_publisher_node
+  safety_gate_node
   twist_transformer_node
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
@@ -112,6 +119,10 @@ if(BUILD_TESTING)
   ament_add_gtest(cmd_spin_bridge test/cmd_spin_bridge_test.cpp)
   target_link_libraries(cmd_spin_bridge ${PROJECT_NAME}_core)
   ament_target_dependencies(cmd_spin_bridge geometry_msgs)
+
+  ament_add_gtest(safety_gate test/safety_gate_test.cpp)
+  target_link_libraries(safety_gate ${PROJECT_NAME}_core)
+  ament_target_dependencies(safety_gate geometry_msgs)
 endif()
 
 ament_export_include_directories(include)

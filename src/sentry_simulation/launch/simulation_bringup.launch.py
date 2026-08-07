@@ -100,12 +100,43 @@ def generate_launch_description() -> LaunchDescription:
         }.items(),
     )
 
-    # 速度链的第二级旋转，模拟实车电控：读云台关节真值，把 cmd_vel_adapter 输出的
-    # big_yaw_link 系速度转成 chassis 系，交给 Gazebo 的 VelocityControl。
+    # 最终速度许可门。它是四路 health/status 在本仓的第一个订阅者——在它出现之前，
+    # 那四路话题全仓零订阅，健康信号不参与任何速度决策（实证危害：localization.launch.py
+    # 缺 use_sim_time 导致 /localization/status 恒 degraded，长期无人发现）。
+    #
+    # 位置必须在 cmd_vel_adapter **之后**：adapter 是 /cmd_spin 的汇入点，门放在它之前
+    # 的话 angular.z 会绕过门。红线 4 不受影响——本节点只做零/透传，不做坐标旋转。
+    #
+    # require_bridge_status 保持默认 false：仿真链没有 sentry_bridge，要求它会让门永久拒绝。
+    safety_gate = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            PathJoinSubstitution(
+                [
+                    FindPackageShare("sentry_frame_adapter"),
+                    "launch",
+                    "safety_gate.launch.py",
+                ]
+            )
+        ),
+        launch_arguments={
+            "use_sim_time": "true",
+            "enabled": LaunchConfiguration("enable_safety_gate"),
+            "input_cmd_vel_topic": "/cmd_vel_sim",
+            "output_cmd_vel_topic": "/cmd_vel_safe_sim",
+            # 见下方 DeclareLaunchArgument 的说明：这是隔离实验用的注入点。
+            "require_bridge_status": LaunchConfiguration("gate_require_bridge"),
+        }.items(),
+    )
+
+    # 速度链的第二级旋转，模拟实车电控：读云台关节真值，把许可后的 big_yaw_link 系速度
+    # 转成 chassis 系，交给 Gazebo 的 VelocityControl。
     #
     # 它是**已知正确的参考实现**，作用是让上游 cmd_vel_adapter 的第一级旋转能被端到端
     # 检验：两级串起来 v_C = R(φ)·R(θ)ᵀ·v_F，θ=φ 时车的世界系运动方向应与云台角无关。
     # 详见 sentry_simulation/sim_chassis_executor.py 的模块注释。
+    #
+    # ⚠ input_topic 必须是 safety gate 的输出而不是 adapter 的输出，否则门形同虚设
+    # （速度绕过它直达执行器）。test_sim_launch_contract 锁住了这一点。
     chassis_executor = Node(
         package="sentry_simulation",
         executable="sim_chassis_executor",
@@ -114,7 +145,7 @@ def generate_launch_description() -> LaunchDescription:
         parameters=[
             {
                 "use_sim_time": True,
-                "input_topic": "/cmd_vel_sim",
+                "input_topic": "/cmd_vel_safe_sim",
                 "output_topic": "/cmd_vel_chassis_sim",
                 "joint_states_topic": "/sim/joint_states",
                 "gimbal_joint_name": "chassis_to_big_yaw",
@@ -179,6 +210,26 @@ def generate_launch_description() -> LaunchDescription:
             DeclareLaunchArgument("headless", default_value="true"),
             DeclareLaunchArgument("use_rviz", default_value="false"),
             DeclareLaunchArgument(
+                "enable_safety_gate",
+                default_value="true",
+                description=(
+                    "false 时 safety gate 无条件透传，用于做门是否真在拦的对照实验。"
+                    "节点仍然启动并发布状态，所以'门被关掉了'本身可观测。"
+                ),
+            ),
+            DeclareLaunchArgument(
+                "gate_require_bridge",
+                default_value="false",
+                description=(
+                    "仿真没有 sentry_bridge，默认 false（要求它会让门永久拒绝）。"
+                    "置 true 是**隔离实验注入点**：它让门因缺 bridge 而拒绝，同时"
+                    "定位链完好、TF 正常、cmd_vel_adapter 照常输出非零速度——这样"
+                    "'车停住'只能归因于门本身。"
+                    "对比杀 pose_adapter 的做法：那会同时打断 TF，adapter 自己就归零了，"
+                    "分不清是门拦住的还是 adapter 拦住的。"
+                ),
+            ),
+            DeclareLaunchArgument(
                 "rviz_config",
                 default_value=PathJoinSubstitution(
                     [FindPackageShare("sisyphus_nav"), "rviz", "remote_navigation.rviz"]
@@ -200,7 +251,7 @@ def generate_launch_description() -> LaunchDescription:
             # 否则它会在 TF 不可用时持续输出零速并刷 tf_unavailable 诊断。
             # sim_chassis_executor 与它同档启动：它订阅 adapter 的输出，且只依赖
             # /sim/joint_states（Gazebo 起来就有），不需要更晚。
-            TimerAction(period=12.0, actions=[cmd_vel_adapter, chassis_executor]),
+            TimerAction(period=12.0, actions=[cmd_vel_adapter, safety_gate, chassis_executor]),
             # Nav2 lifecycle 要等 Point-LIO 出第一帧 odom，否则 costmap 激活时查不到 TF。
             TimerAction(period=16.0, actions=[navigation]),
         ]
