@@ -28,6 +28,10 @@ def _as_string(value, context):
 
 def _node_parameter(node, context, wanted_name):
     for param_map in getattr(node, "_Node__parameters"):
+        # parameters 列表里可能混有 ParameterFile（yaml 路径），它没有 .items()。
+        # Point-LIO 就是这种形态：yaml 提供主体，后面追加一个 dict 覆盖同名项。
+        if not hasattr(param_map, "items"):
+            continue
         for key, value in param_map.items():
             if _as_string(key, context) == wanted_name:
                 return _as_string(value, context)
@@ -266,3 +270,47 @@ def test_point_lio_fork_does_not_index_into_reserved_only_vectors():
     assert "pbody_list.resize(" in code
     assert "crossmat_list.reserve(" not in code
     assert "pbody_list.reserve(" not in code
+
+
+def test_use_sim_time_is_declared_and_reaches_every_node():
+    """`use_sim_time` 必须声明，并传到本 launch 的**每一个**节点。
+
+    2026-08-05 前本 launch 完全没有这个参数，而 sentry_simulation 的 simulation_bringup
+    一直在传 `use_sim_time: "true"` —— ROS 2 launch 对未声明的参数**静默忽略**，等于没传。
+
+    后果：pose_adapter 的 use_sim_time 保持 False，用 wall time 判断 sim time 戳消息的
+    新鲜度（差 17 亿秒），于是永远误报 `lio odom timeout`、/localization/status 恒
+    degraded。实测数据其实正常（/aft_mapped_to_init 59 Hz、/odom 91 Hz）。
+
+    TF 内容不受影响（红线 7：派生数据继承输入戳），只有 health 判定错 —— 而这个缺陷
+    长期无人察觉，正是因为四路 health/status 全仓零订阅者。
+
+    这条测试同时锁住"每个节点都要收到"：漏掉任何一个，那个节点就会用错时钟。
+    """
+    module = _load_localization_module()
+    launch_description = module.generate_launch_description()
+    context = LaunchContext()
+
+    assert "use_sim_time" in _declare_launch_argument_names(launch_description), (
+        "localization.launch.py 必须声明 use_sim_time，否则上层传入会被静默忽略"
+    )
+
+    for entity in launch_description.entities:
+        if isinstance(entity, DeclareLaunchArgument):
+            entity.execute(context)
+
+    # 四个节点：Point-LIO、pose_adapter、small_gicp、lio_only 的静态 TF publisher。
+    # Point-LIO 的参数主体来自 yaml，dict 追加在其后（同名后者生效）。
+    for executable in (
+        "pointlio_mapping",
+        "pose_adapter_node",
+        "small_gicp_relocalization_node",
+        "static_transform_publisher",
+    ):
+        nodes = _nodes_by_executable(launch_description.entities, executable)
+        assert nodes, f"找不到节点 {executable}"
+        for node in nodes:
+            value = _node_parameter(node, context, "use_sim_time")
+            assert value == "false", (
+                f"{executable} 的 use_sim_time 应随 launch 参数（默认 false），实为 {value}"
+            )

@@ -90,6 +90,26 @@ def generate_launch_description() -> LaunchDescription:
         default_value="relocalization",
         description="定位模式：relocalization 使用 small_gicp + PCD；lio_only 使用恒等 map->odom。",
     )
+    # ⚠ 2026-08-05 补。此前本 launch **完全没有这个参数**，而 sentry_simulation 的
+    # simulation_bringup 一直在传 `use_sim_time: "true"` —— ROS 2 launch 对未声明的
+    # 参数静默忽略，所以等于没传。
+    #
+    # 后果：pose_adapter 的 use_sim_time 保持 False，它用 wall time 判断 LIO 消息的
+    # 新鲜度，而消息戳是 sim time（从 0 开始），两者差 17 亿秒，于是**永远误报
+    # `lio odom timeout`、/localization/status 恒 degraded**（实测 /aft_mapped_to_init
+    # 59 Hz、/odom 91 Hz，数据其实完全正常）。
+    #
+    # TF 内容不受影响：红线 7 要求派生数据继承输入戳，pose_adapter 发 TF 用的是 LIO
+    # 消息自己的戳、不用 now()。now() 只出现在状态心跳与新鲜度判定里，而那正是被
+    # 时间基准错配打中的两处。
+    #
+    # 这个缺陷长期没被发现，正是因为四路 health/status 全仓零订阅者 —— 没人看，
+    # 所以恒 degraded 也没人知道。
+    declare_use_sim_time = DeclareLaunchArgument(
+        "use_sim_time",
+        default_value="false",
+        description="仿真时用 true；实车保持 false。必须传到本 launch 的全部四个节点。",
+    )
 
     world = LaunchConfiguration("world")
     mode = LaunchConfiguration("mode")
@@ -104,6 +124,7 @@ def generate_launch_description() -> LaunchDescription:
     big_yaw_frame = LaunchConfiguration("big_yaw_frame")
     input_cloud_topic = LaunchConfiguration("input_cloud_topic")
     input_odom_topic = LaunchConfiguration("input_odom_topic")
+    use_sim_time = LaunchConfiguration("use_sim_time")
 
     prior_pcd = PathJoinSubstitution(
         [pkg_share, "pcd", mode, PythonExpression(["'", world, ".pcd'"])]
@@ -116,7 +137,8 @@ def generate_launch_description() -> LaunchDescription:
         executable="pointlio_mapping",
         name="point_lio",
         output="screen",
-        parameters=[point_lio_cfg],
+        # dict 放在 yaml 之后：同名参数后者生效，这样不必给每个 profile 都写一份。
+        parameters=[point_lio_cfg, {"use_sim_time": use_sim_time}],
         remappings=remappings,
     )
 
@@ -138,6 +160,7 @@ def generate_launch_description() -> LaunchDescription:
                 "expected_lio_parent_frame_id": expected_lio_parent_frame_id,
                 "expected_lio_child_frame_id": expected_lio_child_frame_id,
                 "z_offset": 0.20,
+                "use_sim_time": use_sim_time,
             }
         ],
     )
@@ -169,6 +192,7 @@ def generate_launch_description() -> LaunchDescription:
                 "max_correction_translation": 1.0,
                 "max_correction_rotation": 0.5,
                 "registration_timeout": 3.0,
+                "use_sim_time": use_sim_time,
             }
         ],
     )
@@ -185,6 +209,7 @@ def generate_launch_description() -> LaunchDescription:
             "--child-frame-id",
             odom_frame,
         ],
+        parameters=[{"use_sim_time": use_sim_time}],
         remappings=remappings,
     )
 
@@ -193,6 +218,7 @@ def generate_launch_description() -> LaunchDescription:
             declare_world,
             declare_mode,
             declare_localization_mode,
+            declare_use_sim_time,
             declare_point_lio_cfg,
             declare_map_frame,
             declare_odom_frame,
