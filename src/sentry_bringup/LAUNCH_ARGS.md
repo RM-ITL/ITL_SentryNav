@@ -7,7 +7,7 @@
 > `competition.launch.py` 逐条一致，少一个、多一个、默认值不符都会让测试失败。
 > 改 launch 默认值必须同步改这张表。表格格式（`| \`名字\` | \`默认值\` | 说明 |`）不要改。
 
-最近核实：2026-07-30
+最近核实：2026-08-09
 核实方式：`colcon test --packages-select sentry_bringup`
 
 ## 最短用法
@@ -32,7 +32,9 @@ NUC 上通常只需要多加一个 `use_rviz:=false`，RViz 改在操作手电�
 | `use_serial` | `false` | 是否请求真实串口。真串口 I/O 尚未实现 |
 | `mock_serial` | `true` | bridge 以 mock 模式运行 |
 | `start_bridge` | `true` | 是否启动正式 `sentry_bridge`。仅当隔离的旧协议桥独占串口时设 `false` |
-| `cmd_vel_output_topic` | `/cmd_vel` | `cmd_vel_adapter` 的输出话题（`big_yaw_link` 语义） |
+| `cmd_vel_output_topic` | `/cmd_vel` | **`safety_gate` 的输出**话题（`big_yaw_link` 语义）；`sentry_bridge` 订阅它 |
+| `enable_safety_gate` | `true` | `false` 时门无条件透传，仅用于对照实验。节点仍发布 `/safety_gate/status` |
+| `gate_require_bridge` | `true` | 是否要求 `BridgeStatus` 参与速度许可。**默认 true 会导致门拒绝放行**，见下 |
 | `legacy_nav_validation` | `false` | 叠加旧 C 板临时验证 profile：XY-only goal checker + `vx/vy` 限 0.35 + `wz=0` |
 | `use_odin` | `false` | **只声明不读取，无任何运行时效果**，见下方「死参数」 |
 | `use_rviz` | `true` | 是否启动本机 RViz。NUC 上应设 `false` |
@@ -86,8 +88,31 @@ stem（例如历史文档里常见的 `corridor`），`sisyphus_bringup` 在 `st
 真串口 I/O**，`cmd_vel` 收下即丢弃。请求真串口（`use_serial:=true mock_serial:=false`）时
 会每 5 s 打一条 ERROR 说明没有字节下发。
 
-`cmd_vel_output_topic` 用于把正式 adapter 的输出隔离出去（旧 C 板验证时改到
+`cmd_vel_output_topic` 用于把正式输出隔离出去（旧 C 板验证时改到
 `/validation/cmd_vel_big_yaw`），此时通常配合 `start_bridge:=false` 让隔离的桥独占串口。
+
+### 速度链与 `safety_gate`
+
+```
+Nav2 → /cmd_vel_nav2_result → cmd_vel_adapter → /cmd_vel_gated
+     → safety_gate → cmd_vel_output_topic（默认 /cmd_vel）→ sentry_bridge
+```
+
+`/cmd_vel_gated` 是**内部接线，刻意不做成参数**：若可配，就会有人把它配成等于
+`cmd_vel_output_topic`，那样 adapter 的输出直达 bridge、门自己短路 —— 而门照样发布
+状态、照样"在工作"，没人会发现。
+
+门的位置在 `cmd_vel_adapter` **之后**是刻意的：adapter 是 `/cmd_spin` 的汇入点，门若
+放在它之前，自旋注入的 `angular.z` 会绕过门。红线 4 不受影响 —— 门只做零/透传，
+不做任何坐标旋转。
+
+> **⚠ 默认配置下这道门会拒绝放行速度。** `gate_require_bridge` 默认 `true`，而
+> `sentry_bridge` 当前无真串口、自报 `online=false / degraded=true`，于是门判 `unhealthy`
+> 并持续输出零速。**这是有意的 fail-closed** —— 宁可不动，也不在"下发链路根本没接通"
+> 时假装能动。真串口落地前若要在实车上放行速度，须显式
+> `gate_require_bridge:=false`，并明白此时 bridge 状态不再参与许可。
+>
+> 仿真侧相反，默认 `false`：仿真链没有 `sentry_bridge`，要求它会让门永久拒绝。
 
 ### 死参数：`use_odin`
 

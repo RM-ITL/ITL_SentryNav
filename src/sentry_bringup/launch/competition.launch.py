@@ -3,11 +3,20 @@
 启动序列（默认）：
 1. RSP（sentry_description）—— URDF TF
 2. sentry_frame_adapter.cmd_vel_adapter —— fake_yaw_base 速度旋转到 big_yaw_link
-3. livox_ros_driver2 —— Mid360 驱动（slam=False 默认开；slam=True 也要点云源）
-4. sentry_sensor_pipeline.mid360_pipeline —— 规范化 + 健康监控
-5. sentry_localization.localization —— Point-LIO + pose_adapter + map→odom owner（仅 slam=false）
-6. sisyphus_nav.sisyphus_bringup —— Nav2 lifecycle（仅 slam=false，内部 localization/odom_bridge/RSP 禁用）
-7. sentry_bridge —— 比赛串口（默认 mock）
+3. sentry_frame_adapter.safety_gate —— 最终速度许可（消费四路 health/status）
+4. livox_ros_driver2 —— Mid360 驱动（slam=False 默认开；slam=True 也要点云源）
+5. sentry_sensor_pipeline.mid360_pipeline —— 规范化 + 健康监控
+6. sentry_localization.localization —— Point-LIO + pose_adapter + map→odom owner（仅 slam=false）
+7. sisyphus_nav.sisyphus_bringup —— Nav2 lifecycle（仅 slam=false，内部 localization/odom_bridge/RSP 禁用）
+8. sentry_bridge —— 比赛串口（默认 mock）
+
+速度链：Nav2 → /cmd_vel_nav2_result → cmd_vel_adapter → **/cmd_vel_gated**
+        → safety_gate → /cmd_vel（= cmd_vel_output_topic）→ sentry_bridge
+
+⚠ safety_gate 默认 `gate_require_bridge:=true`，而 sentry_bridge 当前无真串口、自报
+online=false/degraded=true，**所以默认配置下这道门会拒绝放行速度**。这是有意的
+fail-closed：宁可不动，也不在"下发链路根本没接通"时假装能动。真串口落地前若要在
+实车上放行，须显式 `gate_require_bridge:=false`。
 
 slam=true 时启用 Point-LIO 纯里程计坐标下的 slam_toolbox 二维栅格建图，不启动 Nav2 控制链。
 S2 阶段决策默认关闭（start_legacy_decision=false），仅占位。
@@ -53,7 +62,26 @@ def generate_launch_description() -> LaunchDescription:
             "cmd_vel_output_topic",
             default_value="/cmd_vel",
             description=(
-                "big_yaw_link 速度输出；旧协议验证时重映射到 /validation。"
+                "big_yaw_link 速度输出（safety_gate 的输出，sentry_bridge 订阅这个）；"
+                "旧协议验证时重映射到 /validation。"
+            ),
+        ),
+        DeclareLaunchArgument(
+            "enable_safety_gate",
+            default_value="true",
+            description=(
+                "false 时 safety_gate 无条件透传，仅用于对照实验。"
+                "节点仍启动并发布 /safety_gate/status，所以'门被关掉了'本身可观测。"
+            ),
+        ),
+        DeclareLaunchArgument(
+            "gate_require_bridge",
+            default_value="true",
+            description=(
+                "实车默认 true：sentry_bridge 的 BridgeStatus 必须参与速度许可。"
+                "⚠ 当前 sentry_bridge 无真串口，它自报 online=false/degraded=true，"
+                "因此默认配置下门会**拒绝放行** —— 这是正确的 fail-closed。"
+                "真串口落地前若要在实车放行速度，须显式设 false 并明白后果。"
             ),
         ),
         DeclareLaunchArgument(
@@ -98,6 +126,9 @@ def generate_launch_description() -> LaunchDescription:
         )
     )
 
+    # ⚠ adapter 的输出不再直连 sentry_bridge，而是先过 safety_gate。
+    # 中间话题固定为 /cmd_vel_gated —— 它是内部接线，不对外暴露为参数，
+    # 免得有人把它配成 = cmd_vel_output_topic 从而让门自己短路。
     cmd_vel_adapter = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             PathJoinSubstitution(
@@ -105,7 +136,33 @@ def generate_launch_description() -> LaunchDescription:
             )
         ),
         launch_arguments={
+            "output_cmd_vel_topic": "/cmd_vel_gated",
+        }.items(),
+        condition=UnlessCondition(slam),
+    )
+
+    # 最终速度许可门。四路 health/status 的唯一消费者。
+    #
+    # 位置必须在 cmd_vel_adapter **之后**：adapter 是 /cmd_spin 的汇入点，门放在它之前
+    # 的话，自旋注入的 angular.z 会绕过门。红线 4 不受影响 —— 本节点只做零/透传，
+    # 不做任何坐标旋转。
+    #
+    # 与仿真的唯一差异是 require_bridge_status:=true：实车有 sentry_bridge，它的
+    # BridgeStatus 必须参与许可（当前无真串口时它自报 online=false/degraded=true，
+    # 因此**默认配置下这道门会拒绝放行** —— 这是正确的 fail-closed 行为，不是 bug。
+    # 真串口落地前若要在实车上放行速度，须显式传 require_bridge_status:=false 并
+    # 明白自己在做什么）。
+    safety_gate = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            PathJoinSubstitution(
+                [FindPackageShare("sentry_frame_adapter"), "launch", "safety_gate.launch.py"]
+            )
+        ),
+        launch_arguments={
+            "enabled": LaunchConfiguration("enable_safety_gate"),
+            "input_cmd_vel_topic": "/cmd_vel_gated",
             "output_cmd_vel_topic": LaunchConfiguration("cmd_vel_output_topic"),
+            "require_bridge_status": LaunchConfiguration("gate_require_bridge"),
         }.items(),
         condition=UnlessCondition(slam),
     )
@@ -244,6 +301,7 @@ def generate_launch_description() -> LaunchDescription:
             *args,
             rsp_launch,
             cmd_vel_adapter,
+            safety_gate,
             livox_driver,
             sensor_pipeline,
             localization_group,

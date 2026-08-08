@@ -358,6 +358,56 @@ def test_legacy_decision_spin_goes_through_type_bridge():
     assert source.count('IfCondition(LaunchConfiguration("start_legacy_decision"))') == 2
 
 
+def test_safety_gate_sits_between_the_adapter_and_the_bridge():
+    """实车速度链必须**穿过** safety_gate，不能绕过它。
+
+    位置在 `cmd_vel_adapter` 之后是刻意的：adapter 是 `/cmd_spin` 的汇入点，门若放在
+    它之前，自旋注入的 `angular.z` 会绕过门。红线 4 不受影响 —— 门只做零/透传。
+
+    中间话题 `/cmd_vel_gated` 刻意**不做成参数**：若可配，就有人会把它配成等于
+    `cmd_vel_output_topic`，那样 adapter 的输出直达 bridge，门自己短路 —— 而它照样
+    发布状态、照样"工作"，没人会发现。
+    """
+    source = (Path(__file__).parents[1] / "launch" / "competition.launch.py").read_text(
+        encoding="utf-8"
+    )
+    assert "safety_gate.launch.py" in source
+    # adapter 的输出必须是中间话题，而不是对外的 cmd_vel_output_topic。
+    assert '"output_cmd_vel_topic": "/cmd_vel_gated"' in source
+    # 门的输入接中间话题，输出才是对外话题。
+    assert '"input_cmd_vel_topic": "/cmd_vel_gated"' in source
+    assert '"output_cmd_vel_topic": LaunchConfiguration("cmd_vel_output_topic")' in source
+    # 装配顺序：adapter 在门之前。
+    assert source.index("cmd_vel_adapter,") < source.index("safety_gate,")
+
+
+def test_real_vehicle_safety_gate_requires_the_bridge_by_default():
+    """实车必须默认要求 BridgeStatus 参与许可 —— 与仿真相反。
+
+    仿真链没有 sentry_bridge，要求它会让门永久拒绝，所以仿真默认 false。
+    实车有 bridge，它的状态是"速度到底有没有下发到底盘"的唯一信号，必须参与。
+
+    后果要清楚：sentry_bridge 当前无真串口、自报 online=false/degraded=true，
+    **所以默认配置下门会拒绝放行**。这是有意的 fail-closed，不是缺陷 —— 宁可不动，
+    也不在下发链路根本没接通时假装能动。
+    """
+    module = _load_competition_module()
+    launch_description = module.generate_launch_description()
+    declared = {
+        entity.name: entity
+        for entity in launch_description.entities
+        if isinstance(entity, DeclareLaunchArgument)
+    }
+    assert "gate_require_bridge" in declared, "实车入口必须显式声明 gate_require_bridge"
+    assert declared["gate_require_bridge"].default_value[0].text == "true", (
+        "实车默认必须要求 bridge 状态参与许可"
+    )
+    assert "enable_safety_gate" in declared
+    assert declared["enable_safety_gate"].default_value[0].text == "true", (
+        "safety gate 默认必须启用；关闭只应用于对照实验"
+    )
+
+
 def test_real_vehicle_entries_leave_localization_on_wall_clock():
     """实车两个入口**不该**给 localization 传 `use_sim_time` —— 默认 false 才是对的。
 
