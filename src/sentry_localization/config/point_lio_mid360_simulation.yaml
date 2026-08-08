@@ -8,6 +8,8 @@
 #   lidar_type      1 (Livox) -> 2 (VELO16)：Ignition 出不了 Livox CustomMsg
 #   timestamp_unit  3 (纳秒) -> 0 (秒)：sim_cloud_adapter 的 time 字段单位是秒
 #   scan_line       4 -> 32：仿真 gpu_lidar 的 vertical samples
+#   acc_norm        1.0 -> 9.81   ┐ 二者都是 IMU 加速度**单位**适配，不是状态估计调参：
+#   satu_acc        3.0 -> 30.0   ┘ 实车 Livox 输出 g，Ignition IMU 输出 m/s^2（3g = 30 m/s^2）
 #
 # ⚠ gravity / gravity_init 必须保持 [0, 0, -9.81]。Point-LIO 把 IMU 实测重力对齐到
 # 这个向量，故 camera_init 的 z 轴竖直、原点在 IMU 处（离地 0.49690 m）——那个高度
@@ -50,8 +52,15 @@
             extrinsic_est_en: False                         # for aggressive motion, set this variable False
             imu_time_inte: 0.005                            # = 1 / frequency of IMU
             lidar_time_inte: 0.1
-            satu_acc: 3.0                                   # the saturation value of IMU's acceleration. not related to the units
-            satu_gyro: 35.0                                 # the saturation value of IMU's angular velocity. not related to the units
+            # ⚠ satu_acc 与单位**强相关**，上游那句 "not related to the units" 是错的：
+            # Estimator.cpp:328 的残差用归一化后的 `acc_avr * G_m_s2 / acc_norm`，而
+            # 347-360 行的饱和判定用的是**归一化之前**的 `fabs(acc_avr(i))`。留 3.0 时，
+            # Ignition 静止实测 acc=(0, -8.325, 5.189) m/s^2 的 y/z 分量恒 >= 0.99*3.0，
+            # satu_check[4]/[5] 永真、z_IMU(4)/(5) 被清零 —— EKF 在 y/z 两轴收不到任何
+            # 加速度观测，激光约束一变弱就自由漂移（实测发散到 z = 721512 m）。
+            satu_acc: 30.0                                  # 仿真：3g 换算为 m/s^2；实车 Livox 输出 g 用 3.0
+            # satu_gyro 无需换算：角速度两边都是 rad/s，35 rad/s ≈ 2005 °/s 不会误触发。
+            satu_gyro: 35.0                                 # 与实车一致
             acc_norm: 9.81                                  # 仿真：Ignition IMU 输出 m/s^2（实测静止模长恒为 9.8100），实车 Livox 输出 g 用 1.0
             lidar_meas_cov: 0.01                            # 0.001
             acc_cov_output: 500.0
