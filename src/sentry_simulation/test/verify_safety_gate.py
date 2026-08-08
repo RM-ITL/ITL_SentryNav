@@ -42,6 +42,7 @@ from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 from rclpy.qos import qos_profile_sensor_data
 from sentry_interfaces.msg import SensorHealth
+from sentry_simulation.ground_truth_guard import GroundTruthGuard
 
 READY_TIMEOUT_S = 90.0
 COMMAND_RATE_HZ = 30.0
@@ -61,6 +62,7 @@ class GateVerifier:
         self.capture = False
 
         self.gate_in: list[Twist] = []
+        self.gt_guard = GroundTruthGuard(node)
 
         self.cmd_pub = node.create_publisher(Twist, "/cmd_vel_nav2_result", 10)
         node.create_subscription(
@@ -78,6 +80,10 @@ class GateVerifier:
         )
 
     def _on_gt(self, msg: Odometry) -> None:
+        # ⚠ 本判据对陈旧真值**最敏感**：阶段 2 断言"真值位移 = 0"，而 bridge 断开后的
+        # transient_local 陈旧缓存天然满足这条 —— 会把"根本没收到真值"读成"车停住了"，
+        # 静默通过。守卫是这条判据成立的前提，不是装饰。
+        self.gt_guard.observe(msg)
         self.gt = (msg.pose.pose.position.x, msg.pose.pose.position.y)
 
     def _on_gate_in(self, msg: Twist) -> None:
@@ -155,6 +161,14 @@ def main() -> int:
             f"  门输出峰值 = {peak_out:.3f} m/s\n"
             f"  真值位移   = {moved:.3f} m"
         )
+
+        print(f"  ground truth = {verifier.gt_guard.describe()}")
+
+        # 真值新鲜度是本判据的前提，必须最先判。阶段 2 的"位移 = 0"在真值断流时
+        # 恒成立，不校验就是把最关键的一条断言变成恒真装饰。
+        gt_ok, gt_why = verifier.gt_guard.check()
+        if not gt_ok:
+            failures.append(gt_why)
 
         # 门的输入必须非零，否则整个判据无从归因：车不动可能只是因为上游没发速度。
         if not peak_in > 0.2:

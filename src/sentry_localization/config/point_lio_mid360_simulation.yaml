@@ -8,8 +8,9 @@
 #   lidar_type      1 (Livox) -> 2 (VELO16)：Ignition 出不了 Livox CustomMsg
 #   timestamp_unit  3 (纳秒) -> 0 (秒)：sim_cloud_adapter 的 time 字段单位是秒
 #   scan_line       4 -> 32：仿真 gpu_lidar 的 vertical samples
-#   acc_norm        1.0 -> 9.81   ┐ 二者都是 IMU 加速度**单位**适配，不是状态估计调参：
-#   satu_acc        3.0 -> 30.0   ┘ 实车 Livox 输出 g，Ignition IMU 输出 m/s^2（3g = 30 m/s^2）
+#   acc_norm        1.0 -> 9.81   纯单位换算：实车 Livox 输出 g，Ignition IMU 输出 m/s^2
+#   satu_acc        3.0 -> 30.0   **不是**单位换算，两边语义不同（详见 mapping 段注释）：
+#                                 实车该贴真实量程；仿真 IMU 不削顶，只需设在运动包线之上
 #
 # ⚠ gravity / gravity_init 必须保持 [0, 0, -9.81]。Point-LIO 把 IMU 实测重力对齐到
 # 这个向量，故 camera_init 的 z 轴竖直、原点在 IMU 处（离地 0.49690 m）——那个高度
@@ -54,11 +55,24 @@
             lidar_time_inte: 0.1
             # ⚠ satu_acc 与单位**强相关**，上游那句 "not related to the units" 是错的：
             # Estimator.cpp:328 的残差用归一化后的 `acc_avr * G_m_s2 / acc_norm`，而
-            # 347-360 行的饱和判定用的是**归一化之前**的 `fabs(acc_avr(i))`。留 3.0 时，
-            # Ignition 静止实测 acc=(0, -8.325, 5.189) m/s^2 的 y/z 分量恒 >= 0.99*3.0，
-            # satu_check[4]/[5] 永真、z_IMU(4)/(5) 被清零 —— EKF 在 y/z 两轴收不到任何
-            # 加速度观测，激光约束一变弱就自由漂移（实测发散到 z = 721512 m）。
-            satu_acc: 30.0                                  # 仿真：3g 换算为 m/s^2；实车 Livox 输出 g 用 3.0
+            # 347-360 行的饱和判定用的是**归一化之前**的 `fabs(acc_avr(i))`。
+            #
+            # 它的语义不是"硬件量程声明"，而是**信任边界**：读数超过 0.99*satu_acc 时
+            # 该轴被判为已饱和失真，esekfom.hpp:266 把它从卡尔曼增益里整行摘掉
+            # （摘的是 state_output 的 acc[偏移15] 与 ba[偏移24]）。所以两个方向都错：
+            #   设太小 -> 正常运动被误判饱和 -> 观测被过度丢弃 -> ba 无人校正
+            #   设太大 -> 真饱和时把削顶后的错值当可信 -> ba 被有偏误差污染
+            #
+            # 留 3.0 时的实测：Ignition 静止 acc=(0, -8.325, 5.189) m/s^2，y/z 分量恒
+            # >= 0.99*3.0=2.97，探针实测 800 个样本 **800/800 次触发**；改 30.0 后 0/800。
+            # 即 y/z 两轴的加速度观测此前**全程被摘除**。
+            #
+            # 仿真侧取 30.0 的理由与实车不同，**两边故意不相等**：
+            # sdformat12 的 imu.sdf 里 linear_acceleration 只有 x/y/z 的 noise，
+            # **没有任何量程/裁剪元素** —— Ignition IMU 不会削顶，直接输出物理真值。
+            # 所以仿真里"饱和"这种失效不存在，satu_acc 唯一该做的是**别误触发**，
+            # 设到运动包线之上即可。实车才需要贴着真实量程设（见 point_lio_mid360.yaml）。
+            satu_acc: 30.0                                  # 仿真：设在运动包线之上，仅防误触发（Ignition IMU 不削顶）
             # satu_gyro 无需换算：角速度两边都是 rad/s，35 rad/s ≈ 2005 °/s 不会误触发。
             satu_gyro: 35.0                                 # 与实车一致
             acc_norm: 9.81                                  # 仿真：Ignition IMU 输出 m/s^2（实测静止模长恒为 9.8100），实车 Livox 输出 g 用 1.0

@@ -13,6 +13,7 @@ from nav_msgs.msg import Odometry
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import JointState
 from sentry_interfaces.msg import TfContractStatus
+from sentry_simulation.ground_truth_guard import GroundTruthGuard
 from std_msgs.msg import Float64
 from tf2_ros import Buffer, TransformListener
 
@@ -64,6 +65,7 @@ class GimbalVerifier:
         self.capture = False
         self.adapter_samples: list[Twist] = []
         self.executor_samples: list[Twist] = []
+        self.gt_guard = GroundTruthGuard(node)
 
         self.gimbal_pub = node.create_publisher(Float64, "/sim/gimbal_yaw_cmd", 10)
         self.cmd_pub = node.create_publisher(Twist, "/cmd_vel_nav2_result", 10)
@@ -93,6 +95,9 @@ class GimbalVerifier:
                 return
 
     def _on_gt(self, msg: Odometry) -> None:
+        # 尺度判据以真值位移为分母；bridge 断开后的 transient_local 陈旧缓存会让
+        # 分母趋零、比值失真，而且不报错。先过守卫。
+        self.gt_guard.observe(msg)
         self.gt = Pose2(msg.pose.pose.position.x, msg.pose.pose.position.y)
 
     def _on_odom(self, msg: Odometry) -> None:
@@ -337,6 +342,13 @@ def main() -> int:
             f"timeout zero       = adapter:{adapter_zero}, executor:{executor_zero}, "
             f"stop_distance={stop_distance:.4f} m"
         )
+        print(f"ground truth       = {verifier.gt_guard.describe()}")
+
+        # 真值不新鲜时，上面所有以真值为分母/基准的判据都不可信 —— 必须显式失败，
+        # 不能因为"读到了值"就当成通过。
+        gt_ok, gt_why = verifier.gt_guard.check()
+        if not gt_ok:
+            failures.append(gt_why)
 
         if failures:
             print("FAIL: 非零云台端到端判据未通过：")

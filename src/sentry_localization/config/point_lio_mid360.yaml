@@ -36,7 +36,31 @@
             extrinsic_est_en: False                         # for aggressive motion, set this variable False
             imu_time_inte: 0.005                            # = 1 / frequency of IMU
             lidar_time_inte: 0.1
-            satu_acc: 3.0                                   # the saturation value of IMU's acceleration. not related to the units
+            # ⚠ 上游那句 "not related to the units" 是**错的**，代码直接证伪：
+            # Estimator.cpp:347 的饱和判定用**归一化之前**的 `fabs(acc_avr(i))`，
+            # 而 328 行的残差用归一化之后的值。所以 satu_acc 必须与输入单位一致。
+            #
+            # 它的语义是**信任边界**，不是硬件量程声明：超过 0.99*satu_acc 的轴被判为
+            # 削顶失真，esekfom.hpp:266 把它从卡尔曼增益里整行摘掉。两个方向都错：
+            #   设太小 -> 正常运动被误判饱和 -> 观测被过度丢弃 -> ba 无人校正而累积
+            #   设太大 -> 真饱和时把削顶后的错值当可信 -> ba 被**有偏**误差污染
+            # （削顶误差总往同一方向偏，不是零均值噪声，imu_meas_acc_cov 对它无抵抗力）
+            #
+            # 保持 3.0 = 上游 mid360 默认。**但这个值未经本仓实测确认**：
+            #   - 3.0 的物理含义没有来源。它可能对应硬件量程，也可能只是"正常运动到不了"
+            #     的经验值。Mid360 内置 IMU 的量程档位由 Livox 固件决定，livox_ros_driver2
+            #     里**没有任何量程/灵敏度配置项**，既改不了也读不出来。
+            #   - 参照：上游五个 profile 里 satu_acc 与 acc_norm 严格成组、比例恒为 9.81
+            #     （Livox 系 3.0/1.0，ouster64 与 velody16 都是 30.0/9.81）。cod 同规律。
+            #     **pb2025 把实车值刻意调到 4.0**（其仓内 point_lio 默认仍是 3.0），说明
+            #     至少有一个战队认为上游默认偏小。
+            #   - 本车 IMU 装在云台上、不随底盘自旋，故常态小陀螺不产生向心加速度；
+            #     但云台自身的正弦扫描会产生（IMU 距云台 yaw 轴约 0.20 m）：
+            #     ±45°@1Hz 峰值约 0.64 g 安全；±60°@2Hz 约 3.59 g、±90°@1.5Hz 约 4.55 g
+            #     **均已超过 2.97 g 门槛**。还要叠加静止 1g 重力分量与地面冲击。
+            # 实车待办：录一段激烈运动的 /livox/imu，看单轴 |acc| 直方图有无**削顶平台**
+            # （一堆样本堆在同一值上），那个值才是真实量程，据它定 satu_acc。
+            satu_acc: 3.0                                   # 上游 mid360 默认；未经实测确认，见上方待办
             satu_gyro: 35.0                                 # the saturation value of IMU's angular velocity. not related to the units
             acc_norm: 1.0                                   # 1.0 for g as unit, 9.81 for m/s^2 as unit of the IMU's acceleration
             lidar_meas_cov: 0.01                            # 0.001

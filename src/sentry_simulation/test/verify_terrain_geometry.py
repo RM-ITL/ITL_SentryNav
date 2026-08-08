@@ -42,6 +42,7 @@ import rclpy
 from nav_msgs.msg import Odometry
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import PointCloud2
+from sentry_simulation.ground_truth_guard import GroundTruthGuard
 
 # ---------------------------------------------------------------------------
 # 世界真值。全部抄自 worlds/height_gate_test.sdf，单位 m，世界坐标系。
@@ -206,8 +207,12 @@ def _collect() -> dict:
     node = rclpy.create_node("verify_terrain_geometry")
     best: dict = {}
     latest: dict = {}
+    guard = GroundTruthGuard(node)
 
     def on_ground_truth(msg: Odometry) -> None:
+        # 真值参与解 T_odom_world。陈旧快照会让整个换算基于一个过期位姿，
+        # 于是所有 footprint 判据都在错的坐标系里比 —— 而且不报错。
+        guard.observe(msg)
         latest["ground_truth"] = msg
 
     def on_odom(msg: Odometry) -> None:
@@ -239,6 +244,10 @@ def _collect() -> dict:
         settle_deadline = time.time() + SETTLE_S
         while time.time() < settle_deadline:
             rclpy.spin_once(node, timeout_sec=0.5)
+
+    # 在销毁节点前取判定结果：守卫要用 node 的时钟。
+    best["gt_ok"], best["gt_why"] = guard.check()
+    best["gt_status"] = guard.describe()
 
     node.destroy_node()
     rclpy.shutdown()
@@ -296,6 +305,13 @@ def main() -> int:
     print()
 
     failures = []
+
+    # ------------------------------------------------------------------ 判据 0
+    # 真值参与解 T_odom_world（上面那行打印的换算）。陈旧快照会让**整个换算**基于一个
+    # 过期位姿，于是下面所有 footprint 判据都在错的坐标系里比较 —— 而且不报错。
+    print(f"ground truth         = {sample.get('gt_status', '未知')}")
+    if not sample.get("gt_ok", False):
+        failures.append(sample.get("gt_why", "真值新鲜度未知"))
 
     # ---------------------------------------------------------------- 判据 1/2
     is_ground = (intensity < GROUND_INTENSITY_MAX) & (radius_from_robot < GROUND_FIT_RADIUS)

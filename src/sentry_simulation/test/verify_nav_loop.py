@@ -43,6 +43,7 @@ from nav_msgs.msg import Odometry, Path
 from rclpy.action import ActionClient
 from rclpy.qos import qos_profile_sensor_data
 from action_msgs.msg import GoalStatus
+from sentry_simulation.ground_truth_guard import GroundTruthGuard
 
 # 目标取 +x 正前方 3 m。V1 不允许 Nav2 控制底盘 yaw，但 2026-08-05 换成
 # VelocityControl 后已经支持 chassis 局部系的 vx/vy，旧版“仿真不能横移”的限制已失效。
@@ -80,6 +81,7 @@ class NavLoopVerifier:
             "executor": [],
         }
         self._first_plan = None
+        self._gt_guard = GroundTruthGuard(node)
 
         # 用 TF 而不是 /odom 取位姿：/odom 的 twist 恒为零（Point-LIO 不填 twist），
         # 而位置本身两者一致；用 TF 还能顺带验证 map->odom->fake_yaw_base 整条链可查。
@@ -126,6 +128,9 @@ class NavLoopVerifier:
         self._max_cmd_speed = max(self._max_cmd_speed, speed)
 
     def _on_ground_truth(self, msg: Odometry) -> None:
+        # 真值在本判据里用于诊断对照（真值路程 vs LIO 路程）。bridge 断开后会拿到
+        # transient_local 陈旧缓存，对照结论会失真，所以照样过守卫。
+        self._gt_guard.observe(msg)
         self._ground_truth_poses.append(
             (msg.pose.pose.position.x, msg.pose.pose.position.y)
         )
@@ -178,8 +183,12 @@ class NavLoopVerifier:
             for (x0, y0), (x1, y1) in zip(poses, poses[1:])
         )
 
+    def ground_truth_check(self) -> tuple[bool, str]:
+        return self._gt_guard.check()
+
     def print_chain_diagnostics(self) -> None:
         print("\n链路诊断：")
+        print(f"  {self._gt_guard.describe()}")
         if self._first_plan:
             plan_start = self._first_plan[0]
             plan_end = self._first_plan[-1]
@@ -340,6 +349,12 @@ def main() -> int:
     verifier.print_chain_diagnostics()
 
     failures = []
+
+    # 真值只用于诊断对照，不参与到点判定，所以这里不是硬失败 —— 但必须显式提示，
+    # 否则"真值路程 vs LIO 路程"这组对照会被静默地拿陈旧缓存算。
+    gt_ok, gt_why = verifier.ground_truth_check()
+    if not gt_ok:
+        print(f"\nWARN: 真值对照不可用 —— {gt_why}")
 
     if timed_out:
         failures.append("NavigateToPose 超时，已主动取消 goal。")

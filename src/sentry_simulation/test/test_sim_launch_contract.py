@@ -224,6 +224,32 @@ def test_chassis_command_goes_through_the_executor(bridge_config):
     assert "/cmd_vel_sim" not in topics
 
 
+def test_every_ground_truth_consumer_guards_freshness():
+    """凡是订阅 `/sim/odometry_gt` 的判据，都必须过 `GroundTruthGuard`。
+
+    2026-08-08 实测：该话题的 ros_gz_bridge **会中途断开**，而它是 `transient_local` ——
+    订阅端此后仍能读到**最后一条缓存**，不报错、不抛异常。排查时两次采样相隔 19 分钟、
+    真值逐位相同才发现。
+
+    这类失效**让判据静默通过**，比失败危险得多。最典型的是 verify_safety_gate 阶段 2：
+    它断言"真值位移 = 0"，而陈旧缓存天然满足这条，等于把最关键的断言变成恒真装饰。
+
+    所以这条测试锁的是"新增判据不许绕过守卫"，而不是某一条判据的具体行为。
+    """
+    test_dir = _pkg_dir() / "test"
+    offenders = []
+    for path in sorted(test_dir.glob("verify_*.py")):
+        source = path.read_text(encoding="utf-8")
+        if "/sim/odometry_gt" not in source:
+            continue
+        if "GroundTruthGuard" not in source:
+            offenders.append(path.name)
+    assert not offenders, (
+        f"以下判据订阅了 /sim/odometry_gt 但没有接 GroundTruthGuard：{offenders}。"
+        "bridge 断开后它们会静默使用 transient_local 陈旧缓存。"
+    )
+
+
 def test_safety_gate_sits_between_the_adapter_and_the_executor():
     """速度必须**穿过** safety gate 才能到执行器，不能绕过它。
 

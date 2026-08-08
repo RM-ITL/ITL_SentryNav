@@ -11,6 +11,7 @@ import rclpy
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 from rclpy.qos import qos_profile_sensor_data
+from sentry_simulation.ground_truth_guard import GroundTruthGuard
 from tf2_ros import Buffer, TransformListener
 
 
@@ -59,6 +60,7 @@ class MotionChainVerifier:
         self._tf = None
         self._capture_output = False
         self._output_samples: list[tuple[float, float]] = []
+        self._gt_guard = GroundTruthGuard(node)
 
         self._publisher = node.create_publisher(Twist, "/cmd_vel_sim", 10)
         node.create_subscription(
@@ -77,6 +79,9 @@ class MotionChainVerifier:
             self._output_samples.append((msg.linear.x, msg.linear.y))
 
     def _on_gt(self, msg: Odometry) -> None:
+        # 先过守卫再存值：bridge 断开后仍会有 transient_local 缓存，
+        # 只看"有没有 self._gt"分辨不出真值是否还在更新。
+        self._gt_guard.observe(msg)
         self._gt = Pose2(msg.pose.pose.position.x, msg.pose.pose.position.y)
 
     def _on_odom(self, msg: Odometry) -> None:
@@ -128,6 +133,9 @@ class MotionChainVerifier:
                 next_report = time.monotonic() + 5.0
         return False
 
+    def ground_truth_status(self) -> str:
+        return self._gt_guard.describe()
+
     def poses(self) -> dict[str, Pose2]:
         self._update_tf()
         if self._gt is None or self._odom is None or self._tf is None:
@@ -169,6 +177,11 @@ class MotionChainVerifier:
             )
 
         failures = []
+        # 真值新鲜度必须先判：下面所有尺度判据都以真值位移为分母，
+        # 陈旧缓存会让分母趋零、比值失真，而且**不会报错**。
+        gt_ok, gt_why = self._gt_guard.check()
+        if not gt_ok:
+            failures.append(gt_why)
         if not self._output_samples:
             failures.append("没有收到 /cmd_vel_chassis_sim")
         elif math.hypot(output_vx - case.vx, output_vy - case.vy) > 0.03:
@@ -224,6 +237,7 @@ def main() -> int:
                 print(f"  - {failure}")
             return 1
 
+        print(verifier.ground_truth_status())
         print("PASS: 三组输入的 executor、仿真真值、LIO odom 与 TF 方向/尺度一致")
         return 0
     finally:

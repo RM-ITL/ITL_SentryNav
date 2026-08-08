@@ -79,6 +79,14 @@ install(PROGRAMS
   RENAME verify_obstacle_avoidance
 )
 
+# 长时程判据：其余判据单次运动最长几十秒，抓不到零偏累积型漂移
+# （satu_acc 单位错配就是"前几个 goal 正常、跑久了才发散"）。
+install(PROGRAMS
+  test/verify_long_run_drift.py
+  DESTINATION lib/${PROJECT_NAME}
+  RENAME verify_long_run_drift
+)
+
 install(DIRECTORY
   config
   launch
@@ -101,6 +109,7 @@ if(BUILD_TESTING)
   ament_add_pytest_test(sim_launch_contract test/test_sim_launch_contract.py)
   ament_add_pytest_test(sim_chassis_executor test/test_sim_chassis_executor.py)
   ament_add_pytest_test(terrain_geometry_math test/test_terrain_geometry_math.py)
+  ament_add_pytest_test(ground_truth_guard test/test_ground_truth_guard.py)
 endif()
 
 ament_package()

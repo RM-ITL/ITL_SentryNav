@@ -43,6 +43,7 @@ from nav2_msgs.action import NavigateToPose
 from nav_msgs.msg import Odometry, Path
 from rclpy.action import ActionClient
 from rclpy.qos import qos_profile_sensor_data
+from sentry_simulation.ground_truth_guard import GroundTruthGuard
 
 GOAL_X = 0.0
 GOAL_Y = 4.0
@@ -68,6 +69,7 @@ class AvoidanceVerifier:
         self.node = node
         self.gt_poses: list[tuple[float, float]] = []
         self.plan: list[tuple[float, float]] | None = None
+        self.gt_guard = GroundTruthGuard(node)
 
         # 位姿用 Gazebo 真值：判"有没有真的绕过物理障碍"必须用物理真值，
         # 用 LIO /odom 会把定位误差混进几何判据。
@@ -77,6 +79,9 @@ class AvoidanceVerifier:
         node.create_subscription(Path, "/plan", self._on_plan, qos_profile_sensor_data)
 
     def _on_gt(self, msg: Odometry) -> None:
+        # bridge 中途断开时轨迹会**停在断开那一刻**，绕行量与净空都按残缺轨迹算 ——
+        # 有可能算出更"漂亮"的数字。守卫保证这种情况显式失败。
+        self.gt_guard.observe(msg)
         self.gt_poses.append((msg.pose.pose.position.x, msg.pose.pose.position.y))
 
     def _on_plan(self, msg: Path) -> None:
@@ -219,6 +224,14 @@ def main() -> int:
         print(f"action status     = {status if status is not None else 'timeout'}")
         if verifier.plan:
             print(f"首条全局路径点数  = {len(verifier.plan)}")
+
+        print(f"ground truth      = {verifier.gt_guard.describe()}")
+
+        # 判据 0：真值必须仍在更新。下面四条全部基于真值轨迹，bridge 断开会让轨迹
+        # 停在断开那一刻，绕行量/净空按残缺轨迹算，可能反而更"漂亮"。
+        gt_ok, gt_why = verifier.gt_guard.check()
+        if not gt_ok:
+            failures.append(gt_why)
 
         # 判据 1：到达目标。撞停在障碍前会失败。
         if status != GoalStatus.STATUS_SUCCEEDED:
