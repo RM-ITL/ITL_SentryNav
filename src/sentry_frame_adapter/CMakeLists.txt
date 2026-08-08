@@ -123,6 +123,12 @@ if(BUILD_TESTING)
   ament_add_gtest(safety_gate test/safety_gate_test.cpp)
   target_link_libraries(safety_gate ${PROJECT_NAME}_core)
   ament_target_dependencies(safety_gate geometry_msgs)
+
+  # 节点级集成测试：用假 TF broadcaster 驱动真实节点，覆盖纯函数测不到的
+  # lookupTransform 方向、四元数->yaw 提取、TF 新鲜度交互。不需要 Gazebo。
+  ament_add_gtest(cmd_vel_adapter_node_tf test/cmd_vel_adapter_node_tf_test.cpp)
+  target_link_libraries(cmd_vel_adapter_node_tf ${PROJECT_NAME}_nodes)
+  ament_target_dependencies(cmd_vel_adapter_node_tf ${dependencies})
 endif()
 
 ament_export_include_directories(include)

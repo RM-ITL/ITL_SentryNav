@@ -358,11 +358,36 @@ def test_legacy_decision_spin_goes_through_type_bridge():
     assert source.count('IfCondition(LaunchConfiguration("start_legacy_decision"))') == 2
 
 
+def test_real_vehicle_entries_leave_localization_on_wall_clock():
+    """实车两个入口**不该**给 localization 传 `use_sim_time` —— 默认 false 才是对的。
+
+    此前 HANDOFF 把"`mapping.launch.py` 没把 `use_sim_time` 透传给 localization"记成
+    遗留缺陷。核查后**那条记录是错的**：`competition.launch.py` 与 `mapping.launch.py`
+    都是实车入口、全文不出现 `use_sim_time`，而 `localization.launch.py` 的
+    `DeclareLaunchArgument` 默认值正是 `false`。所以不传等于传 false，行为正确。
+
+    真正出过事的是反向：`simulation_bringup` 传了 `use_sim_time:="true"` 而
+    `localization.launch.py` 当时**没声明**这个参数 —— ROS 2 launch 对未声明参数静默
+    忽略，于是 `/localization/status` 恒 degraded（2026-08-05 修）。
+
+    这条测试锁住"实车入口保持 wall clock"，避免有人为了"一致性"给它加上 sim time。
+    """
+    for name in ("competition.launch.py", "mapping.launch.py"):
+        source = (Path(__file__).parents[1] / "launch" / name).read_text(encoding="utf-8")
+        assert "use_sim_time" not in source, (
+            f"{name} 是实车入口，不应出现 use_sim_time；"
+            "localization.launch.py 的默认值 false 已经是正确行为"
+        )
+
+
 def test_bridge_loudly_reports_missing_serial_io():
     # sentry_bridge 仍无真串口 I/O：请求真串口时它会收下 cmd_vel 但全部丢弃，
     # 不向底盘发送任何字节。此前只在启动时打一条 WARN，会被 Nav2/Point-LIO 的启动
-    # 日志淹没，现场容易误判"真串口已在工作"。且四路 health/status 目前无任何消费者
-    # （无 safety gate），日志是唯一的现场提示手段，因此必须是 ERROR + 周期重复。
+    # 日志淹没，现场容易误判"真串口已在工作"。
+    #
+    # 2026-08-08 起 safety_gate_node 已是四路 health/status 的消费者，但它**尚未接进
+    # competition.launch.py**，所以实车侧目前仍然只有日志能提示。日志必须是
+    # ERROR + 周期重复。
     source = (
         Path(__file__).parents[2] / "sentry_bridge" / "src" / "sentry_bridge_node.cpp"
     ).read_text(encoding="utf-8")
