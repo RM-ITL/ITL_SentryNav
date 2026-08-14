@@ -79,8 +79,8 @@ install(PROGRAMS
   RENAME verify_obstacle_avoidance
 )
 
-# 长时程判据：其余判据单次运动最长几十秒，抓不到零偏累积型漂移
-# （satu_acc 单位错配就是"前几个 goal 正常、跑久了才发散"）。
+# 长时程判据：其余判据单次运动最长几十秒，抓不到零偏等累积型漂移。
+# 它是通用回归保护，不证明某个 satu_acc 配置是某次发散的唯一成因。
 install(PROGRAMS
   test/verify_long_run_drift.py
   DESTINATION lib/${PROJECT_NAME}
