@@ -23,6 +23,7 @@ from launch.substitutions import (
     PythonExpression,
 )
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 
 def generate_launch_description() -> LaunchDescription:
@@ -111,6 +112,37 @@ def generate_launch_description() -> LaunchDescription:
         description="仿真时用 true；实车保持 false。必须传到本 launch 的全部四个节点。",
     )
 
+    # 发散检测阈值。2026-08-12 之前这五个参数只在节点里 declare_parameter，没有任何
+    # launch/yaml 出口 —— 现场想调也调不了。默认值由 2026-08-09 四轮碰撞实验标定，
+    # 三道门各自的依据强度不一样，见 divergence_detector.hpp 的类注释第 3 条。
+    # ⚠ 触发后**锁存**，只能由 `~/reset_divergence` 解除；语义见
+    # sentry_bringup/LAUNCH_ARGS.md。任一门置 0 即关闭该门（仅用于隔离实验）。
+    declare_divergence_max_speed_mps = DeclareLaunchArgument(
+        "divergence_max_speed_mps",
+        default_value="5.0",
+        description="LIO 相邻帧位移速度上限(m/s)，超限连续 N 帧判发散。0 关闭该门。",
+    )
+    declare_divergence_speed_hits = DeclareLaunchArgument(
+        "divergence_speed_hits",
+        default_value="2",
+        description="连续多少帧超速才判发散。1 帧可能是野值，2 帧代价 0.1 s。",
+    )
+    declare_divergence_max_abs_z_m = DeclareLaunchArgument(
+        "divergence_max_abs_z_m",
+        default_value="3.0",
+        description="相对首帧的 |z| 上限(m)。地面机器人。0 关闭该门。",
+    )
+    declare_divergence_max_range_m = DeclareLaunchArgument(
+        "divergence_max_range_m",
+        default_value="100.0",
+        description="相对 LIO 原点的距离上限(m)，慢漂出兜底。0 关闭该门。",
+    )
+    declare_divergence_latch = DeclareLaunchArgument(
+        "divergence_latch",
+        default_value="true",
+        description="发散后是否锁存。默认 true；置 false 会在位姿看似正常时报回 healthy。",
+    )
+
     world = LaunchConfiguration("world")
     mode = LaunchConfiguration("mode")
     point_lio_cfg = LaunchConfiguration("point_lio_cfg")
@@ -125,6 +157,11 @@ def generate_launch_description() -> LaunchDescription:
     input_cloud_topic = LaunchConfiguration("input_cloud_topic")
     input_odom_topic = LaunchConfiguration("input_odom_topic")
     use_sim_time = LaunchConfiguration("use_sim_time")
+    divergence_max_speed_mps = LaunchConfiguration("divergence_max_speed_mps")
+    divergence_speed_hits = LaunchConfiguration("divergence_speed_hits")
+    divergence_max_abs_z_m = LaunchConfiguration("divergence_max_abs_z_m")
+    divergence_max_range_m = LaunchConfiguration("divergence_max_range_m")
+    divergence_latch = LaunchConfiguration("divergence_latch")
 
     prior_pcd = PathJoinSubstitution(
         [pkg_share, "pcd", mode, PythonExpression(["'", world, ".pcd'"])]
@@ -161,6 +198,16 @@ def generate_launch_description() -> LaunchDescription:
                 "expected_lio_child_frame_id": expected_lio_child_frame_id,
                 "z_offset": 0.20,
                 "use_sim_time": use_sim_time,
+                # 显式声明类型：LaunchConfiguration 求值出来是字符串，而节点侧是
+                # declare_parameter<double/int/bool>，不显式给 value_type 就得赌
+                # launch_ros 的类型推断，推错只会在真正启动时抛，测试里看不出来。
+                "divergence_max_speed_mps": ParameterValue(
+                    divergence_max_speed_mps, value_type=float
+                ),
+                "divergence_speed_hits": ParameterValue(divergence_speed_hits, value_type=int),
+                "divergence_max_abs_z_m": ParameterValue(divergence_max_abs_z_m, value_type=float),
+                "divergence_max_range_m": ParameterValue(divergence_max_range_m, value_type=float),
+                "divergence_latch": ParameterValue(divergence_latch, value_type=bool),
             }
         ],
     )
@@ -230,6 +277,11 @@ def generate_launch_description() -> LaunchDescription:
             declare_big_yaw_frame,
             declare_input_cloud_topic,
             declare_input_odom_topic,
+            declare_divergence_max_speed_mps,
+            declare_divergence_speed_hits,
+            declare_divergence_max_abs_z_m,
+            declare_divergence_max_range_m,
+            declare_divergence_latch,
             point_lio_node,
             pose_adapter_node,
             gicp_node,

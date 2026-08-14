@@ -114,6 +114,55 @@ Nav2 → /cmd_vel_nav2_result → cmd_vel_adapter → /cmd_vel_gated
 >
 > 仿真侧相反，默认 `false`：仿真链没有 `sentry_bridge`，要求它会让门永久拒绝。
 
+### LIO 发散检测与 `~/reset_divergence`
+
+`pose_adapter` 在每帧 LIO 位姿上做位姿合法性检查（时间戳/位置/四元数必须有限，四元数
+模长必须在 `[0.9, 1.1]`）并跑三道可配置位置门（帧间速度 / 相对首帧 |z| / 离 LIO
+原点距离）。任一检查触发即判发散，**停发 `/odom` 与两条动态 TF**，并把
+`/localization/status` 降级；
+`safety_gate` 消费该状态后拒绝放行速度，车停住。这是 fail-closed，不是故障。
+
+五个参数（`localization.launch.py` 声明，2026-08-12 起才有 launch 出口，此前只能改代码）：
+
+| 参数 | 默认 | 含义 |
+|---|---|---|
+| `divergence_max_speed_mps` | `5.0` | 帧间位移速度上限，连续 `speed_hits` 帧超限才判定。`0` 关闭 |
+| `divergence_speed_hits` | `2` | 连续多少帧超速才算数。1 帧易被野值误触发，2 帧代价 0.1 s |
+| `divergence_max_abs_z_m` | `3.0` | 相对**首帧**的 \|z\| 上限。地面机器人。`0` 关闭 |
+| `divergence_max_range_m` | `100.0` | 离 LIO 原点距离上限，慢漂出兜底。`0` 关闭 |
+| `divergence_latch` | `true` | 触发后是否锁存。置 `false` 会在位姿看似正常时报回 healthy |
+
+三道门的**依据强度不一样**，调参前先读 `divergence_detector.hpp` 的类注释第 3 条：
+速度门 `5.0` 的"不误触发"一侧与仿真无关且成立（Nav2 `vx_max: 1.5` 的 3.3 倍，实测健康
+峰值 1.9 m/s）；但"发散一定被抓到"一侧只在仿真成立。**已知盲区**：帧间速度落在
+1.9–5.0、同时 \|z−z₀\| < 3 m、\|p\| < 100 m 的**慢发散**，三道门全都不触发。
+
+> **⚠ `~/reset_divergence` 是有陷阱的接口，别当成运行时恢复手段。**
+>
+> ```bash
+> ros2 service call /pose_adapter/reset_divergence std_srvs/srv/Trigger
+> ```
+>
+> 它**只清检测器的锁存**。锁存的立论是"ivox 地图已被错误位姿配准的点云污染"，而这个
+> 服务**不重建地图、不恢复位姿可信度** —— 解锁只是把门重新打开，让可能仍然错误的位姿
+> 重新流向 Nav2 和 costmap。
+>
+> 唯一正确的两种用法：
+> 1. **已经重启了 Point-LIO**（地图确实是新的）；
+> 2. **确认这次是误触发**（例如刻意做的隔离实验、或已核实位姿始终正确）。
+>
+> 若是真发散，正确做法是**重启定位**（`localization.launch.py`），不是解锁。
+> 调用时节点会打 `WARN` 并在返回消息里复述原锁存原因，就是为了让这次操作留下痕迹。
+
+**时钟回拨不解锁。** 回拨（重启 Gazebo、bag 重放）只丢掉旧纪元的位姿历史，锁存保留 ——
+因为回拨并不重启 Point-LIO，地图没有因此变干净。代价是"上一轮锁过、只重启仿真不重启
+定位"时新一轮仍然降级；此时诊断文本会明确写成
+`lio divergence latch held across clock rewind; call ~/reset_divergence after restarting Point-LIO`，
+且节点会打一条 `ERROR`。看到车不动先查这条，别去查"没收到里程计"。
+
+仿真侧不需要额外调这个服务：`simulation_bringup` 每轮都会重起 `pose_adapter` 进程，
+新进程本来就没有锁存。只有"Gazebo 单独重启、定位节点不重启"才会遇到跨回拨保留。
+
 ### 死参数：`use_odin`
 
 `competition.launch.py` 里没有任何 `LaunchConfiguration("use_odin")`——它只被声明，从不

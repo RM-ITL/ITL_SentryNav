@@ -33,6 +33,34 @@ PoseAdapterNode::PoseAdapterNode(const rclcpp::NodeOptions & options)
     throw std::invalid_argument("lio_timeout_s 必须是有限且 >= 0 的数");
   }
 
+  // 发散检测。默认阈值由 2026-08-09 四轮碰撞实验标定，见 divergence_detector.hpp。
+  DivergenceLimits limits;
+  limits.max_speed_mps = declare_parameter<double>("divergence_max_speed_mps", limits.max_speed_mps);
+  limits.speed_hits_required =
+    static_cast<int>(declare_parameter<int>("divergence_speed_hits", limits.speed_hits_required));
+  limits.max_abs_z_m = declare_parameter<double>("divergence_max_abs_z_m", limits.max_abs_z_m);
+  limits.max_range_m = declare_parameter<double>("divergence_max_range_m", limits.max_range_m);
+  limits.latch = declare_parameter<bool>("divergence_latch", limits.latch);
+
+  // 校验与相邻的 lio_timeout_s 对齐：这几个参数刚暴露到 launch，现场可改。
+  // 不校验的后果是**静默**的：NaN 参与任何比较都返回 false，三道门会一声不响地
+  // 全部失效，而节点照常报 healthy —— 正是这个检测器要防的那种失效形态。
+  const auto require_finite = [](double v, const char * name) {
+    if (!std::isfinite(v)) {
+      throw std::invalid_argument(std::string(name) + " 必须是有限数（NaN/Inf 会让门静默失效）");
+    }
+  };
+  require_finite(limits.max_speed_mps, "divergence_max_speed_mps");
+  require_finite(limits.max_abs_z_m, "divergence_max_abs_z_m");
+  require_finite(limits.max_range_m, "divergence_max_range_m");
+  if (limits.speed_hits_required < 1) {
+    // <=0 会让"连续 N 帧"退化成"首帧超速即触发"，把防野值的设计整个抹掉。
+    throw std::invalid_argument("divergence_speed_hits 必须 >= 1");
+  }
+
+  divergence_ = DivergenceDetector(limits);
+  divergence_latch_enabled_ = limits.latch;
+
   tf_buffer_ = std::make_unique<tf2_ros::Buffer>(get_clock());
   tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
   tf_broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
@@ -41,6 +69,16 @@ PoseAdapterNode::PoseAdapterNode(const rclcpp::NodeOptions & options)
     create_publisher<nav_msgs::msg::Odometry>(output_odom_topic_, rclcpp::SensorDataQoS());
   health_pub_ = create_publisher<sentry_interfaces::msg::SensorHealth>(
     health_topic_, rclcpp::QoS(10).reliable());
+
+  // 解锁发散锁存的唯一入口。语义见 sentry_bringup/LAUNCH_ARGS.md：
+  // 它**只清检测器的锁存**，不重建 ivox 地图、不恢复位姿可信度。
+  reset_divergence_srv_ = create_service<std_srvs::srv::Trigger>(
+    "~/reset_divergence",
+    [this](
+      const std::shared_ptr<std_srvs::srv::Trigger::Request> request,
+      std::shared_ptr<std_srvs::srv::Trigger::Response> response) {
+      onResetDivergence(request, response);
+    });
 
   odom_sub_ = create_subscription<nav_msgs::msg::Odometry>(
     input_odom_topic_, rclcpp::SensorDataQoS(),
@@ -103,6 +141,30 @@ void PoseAdapterNode::onOdom(nav_msgs::msg::Odometry::ConstSharedPtr msg)
     return;
   }
 
+  // 发散检测放在任何 TF/odom 输出之前：一旦 LIO 飞掉，下游拿到的位姿是幻觉，
+  // 继续发比不发更危险（Nav2 会按幻觉位姿规划，costmap 会被错误位姿写坏）。
+  // 这里用的是 **LIO 原始位姿**，不是反推后的 fake pose —— 反推是刚体变换，
+  // 不会把发散变小，但用原始值可以让阈值直接对应 Point-LIO 的输出。
+  const bool was_diverged = divergence_.diverged();
+  const std::string divergence_diagnostic = divergence_.update(
+    incoming_time.seconds(), msg->pose.pose.position.x, msg->pose.pose.position.y,
+    msg->pose.pose.position.z, msg->pose.pose.orientation.x, msg->pose.pose.orientation.y,
+    msg->pose.pose.orientation.z, msg->pose.pose.orientation.w);
+  if (!divergence_diagnostic.empty()) {
+    if (!was_diverged) {
+      RCLCPP_ERROR(
+        get_logger(), "%s；停止发布 /odom 与动态 TF，定位状态降级",
+        divergence_diagnostic.c_str());
+    }
+    return;
+  }
+
+  // 这一帧过了三道门 => 不在发散态，"跨回拨保留的锁存" 这个说法此刻已不成立。
+  // 必须在这里清，不能只在回拨路径里补 else：`divergence_latch:=false` 时检测器
+  // 每帧重新判定，会出现「发散 -> 回拨(置位) -> 自行恢复 -> 全新的一次发散」，
+  // 此时既没有锁存也和回拨无关，诊断却会把运维引向"去调复位服务"，方向反了。
+  divergence_latched_across_rewind_ = false;
+
   if (!ensureExtrinsic()) {
     return;  // 静态外参未就绪，不发 TF（health timer 报 degraded）。
   }
@@ -153,7 +215,16 @@ void PoseAdapterNode::onHealthTick()
 
   bool healthy = false;
   std::string diag;
-  if (!received_any_) {
+  if (divergence_.diverged()) {
+    // 必须排在 received_any_ 之前：回拨会把 received_any_ 清成 false，若让
+    // "no lio odom yet" 抢先，跨回拨保留的锁存就会被那句话盖住 —— 运维看到的
+    // 是"还没收到里程计"，而真实原因是"上一纪元锁存至今未解除"，方向完全相反。
+    diag = divergence_latched_across_rewind_
+             ? "lio divergence latch held across clock rewind; call ~/reset_divergence "
+               "after restarting Point-LIO (was: " +
+                 divergence_.reason() + ")"
+             : divergence_.reason();
+  } else if (!received_any_) {
     diag = "no lio odom yet";
   } else if (!input_frames_valid_) {
     diag = input_frame_diagnostic_;
@@ -176,6 +247,60 @@ void PoseAdapterNode::resetAfterClockRewind()
   yaw_init_locked_ = false;
   yaw_init_ = 0.0;
   last_odom_time_ = rclcpp::Time(0, 0, get_clock()->get_clock_type());
+
+  // 只丢历史，**不解锁**。旧纪元的 prev 位姿与新纪元的 stamp 相减会算出假的巨大
+  // 速度，必须丢；但锁存的立论是"ivox 地图已被污染"，而回拨（重启 Gazebo、bag
+  // 重放）并不重启 Point-LIO，地图没有因此变干净。顺手解锁等于在地图还脏的时候
+  // 把幻觉位姿重新放行。完整语义见 divergence_detector.hpp 的类注释。
+  divergence_.resetHistory();
+
+  if (divergence_latch_enabled_ && divergence_.diverged()) {
+    // 这条日志是这个设计的安全网：不打的话，"上一轮锁过 + 只重启仿真不重启定位"
+    // 会表现为新一轮起来就永久降级、车不动，而 onOdom 里的 ERROR 只在
+    // false->true 跳变时打，跨回拨保留的锁存不会产生任何新日志。
+    //
+    // 条件里的 divergence_latch_enabled_ 不能省：非锁存模式下 diverged() 只表示
+    // "上一帧在发散"，下一帧就会自行解除，此时说"锁存保留"是假的。
+    divergence_latched_across_rewind_ = true;
+    RCLCPP_ERROR(
+      get_logger(),
+      "时钟回拨，但发散锁存**保留**（原因：%s）。ivox 地图未因回拨而重建，位姿仍不可信；"
+      "/odom 与动态 TF 继续停发。确认已重启 Point-LIO 或确认是误触发后，"
+      "调用 %s/reset_divergence 解锁。",
+      divergence_.reason().c_str(), get_name());
+  }
+}
+
+void PoseAdapterNode::onResetDivergence(
+  const std::shared_ptr<std_srvs::srv::Trigger::Request> request,
+  std::shared_ptr<std_srvs::srv::Trigger::Response> response)
+{
+  (void)request;
+  const bool was_diverged = divergence_.diverged();
+  const std::string previous_reason = divergence_.reason();
+
+  response->success = true;
+  if (!was_diverged) {
+    // 未锁存时**什么都不做**。此前这里无条件调 reset()，会顺手清掉 first_z_ 这个
+    // z 门基准，却回一句 "nothing to clear" —— 行为与返回值不符，而且把 z 门的
+    // 参考面悄悄挪到当前高度。宁可空转，也不在运维以为无副作用时改判据基准。
+    RCLCPP_INFO(get_logger(), "~/reset_divergence 被调用，但当前未锁存，无操作。");
+    response->message = "not latched; nothing cleared";
+    return;
+  }
+
+  divergence_.reset();
+  divergence_latched_across_rewind_ = false;
+
+  // WARN 而不是 INFO：这个接口有陷阱，它不恢复定位可信度，只是把门重新打开。
+  RCLCPP_WARN(
+    get_logger(),
+    "发散锁存已由 ~/reset_divergence 显式清除（原锁存原因：%s）。"
+    "注意：本服务**不重建 ivox 地图、不恢复位姿可信度**；"
+    "若这次是真发散而非误触发，正确做法是重启定位而不是解锁。",
+    previous_reason.c_str());
+  response->message = "divergence latch cleared (was: " + previous_reason +
+                      "); this does NOT restore pose trustworthiness";
 }
 
 void PoseAdapterNode::publishHealth(bool healthy, const std::string & diagnostic)
