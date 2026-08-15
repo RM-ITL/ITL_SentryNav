@@ -1,4 +1,7 @@
 #include "li_initialization.h"
+
+#include "saturation_policy.hpp"
+
 bool data_accum_finished = false, data_accum_start = false, online_calib_finish = false,
      refine_print = false;
 int frame_num_init = 0;
@@ -153,6 +156,24 @@ void livox_pcl_cbk(const livox_ros_driver2::msg::CustomMsg::SharedPtr & msg)
 void imu_cbk(const sensor_msgs::msg::Imu::ConstSharedPtr & msg_in)
 {
   // mtx_buffer.lock();
+
+  const std::array<double, 3> angular_velocity{
+    msg_in->angular_velocity.x,
+    msg_in->angular_velocity.y,
+    msg_in->angular_velocity.z,
+  };
+  const std::array<double, 3> linear_acceleration{
+    msg_in->linear_acceleration.x,
+    msg_in->linear_acceleration.y,
+    msg_in->linear_acceleration.z,
+  };
+  if (!point_lio::areImuMeasurementsFinite(angular_velocity, linear_acceleration)) {
+    static rclcpp::Clock log_clock(RCL_STEADY_TIME);
+    RCLCPP_ERROR_THROTTLE(
+      rclcpp::get_logger("li_initialization"), log_clock, 2000,
+      "丢弃包含 NaN/Inf 角速度或线加速度的 IMU 样本");
+    return;
+  }
 
   sensor_msgs::msg::Imu::SharedPtr msg(new sensor_msgs::msg::Imu(*msg_in));
   // publish_count ++;

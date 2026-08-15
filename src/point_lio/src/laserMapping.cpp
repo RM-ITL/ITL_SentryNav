@@ -316,7 +316,14 @@ int main(int argc, char ** argv)
   rclcpp::executors::MultiThreadedExecutor executor;
   executor.add_node(nh);
 
-  readParameters(nh);
+  try {
+    readParameters(nh);
+  } catch (const std::exception & error) {
+    RCLCPP_FATAL(
+      nh->get_logger(), "Point-LIO 参数加载失败，终止启动：%s", error.what());
+    rclcpp::shutdown();
+    return 1;
+  }
   std::cout << "lidar_type: " << lidar_type << '\n';
   ivox_ = std::make_shared<IVoxType>(ivox_options_);
 

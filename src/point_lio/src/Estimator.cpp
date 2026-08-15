@@ -330,35 +330,21 @@ void h_model_IMU_output(state_output & s, esekfom::dyn_share_modified<double> & 
   ekfom_data.z_IMU.block<3, 1>(3, 0) = acc_avr * G_m_s2 / acc_norm - s.acc - s.ba;
   ekfom_data.R_IMU << imu_meas_omg_cov, imu_meas_omg_cov, imu_meas_omg_cov, imu_meas_acc_cov,
     imu_meas_acc_cov, imu_meas_acc_cov;
-  if (check_satu) {
-    if (fabs(angvel_avr(0)) >= 0.99 * satu_gyro) {
-      ekfom_data.satu_check[0] = true;
-      ekfom_data.z_IMU(0) = 0.0;
+  for (int axis = 0; axis < 3; ++axis) {
+    if (
+      point_lio::shouldRejectImuMeasurement(angvel_avr(axis), satu_gyro, check_satu) ||
+      !std::isfinite(ekfom_data.z_IMU(axis))) {
+      ekfom_data.satu_check[axis] = true;
+      ekfom_data.z_IMU(axis) = 0.0;
     }
 
-    if (fabs(angvel_avr(1)) >= 0.99 * satu_gyro) {
-      ekfom_data.satu_check[1] = true;
-      ekfom_data.z_IMU(1) = 0.0;
-    }
-
-    if (fabs(angvel_avr(2)) >= 0.99 * satu_gyro) {
-      ekfom_data.satu_check[2] = true;
-      ekfom_data.z_IMU(2) = 0.0;
-    }
-
-    if (point_lio::isAccelerationSaturated(acc_avr(0), satu_acc_axis[0])) {
-      ekfom_data.satu_check[3] = true;
-      ekfom_data.z_IMU(3) = 0.0;
-    }
-
-    if (point_lio::isAccelerationSaturated(acc_avr(1), satu_acc_axis[1])) {
-      ekfom_data.satu_check[4] = true;
-      ekfom_data.z_IMU(4) = 0.0;
-    }
-
-    if (point_lio::isAccelerationSaturated(acc_avr(2), satu_acc_axis[2])) {
-      ekfom_data.satu_check[5] = true;
-      ekfom_data.z_IMU(5) = 0.0;
+    const int acceleration_index = axis + 3;
+    if (
+      point_lio::shouldRejectImuMeasurement(
+        acc_avr(axis), satu_acc_axis[axis], check_satu) ||
+      !std::isfinite(ekfom_data.z_IMU(acceleration_index))) {
+      ekfom_data.satu_check[acceleration_index] = true;
+      ekfom_data.z_IMU(acceleration_index) = 0.0;
     }
   }
 }

@@ -18,7 +18,7 @@ bool prop_at_freq_of_imu = true, check_satu = true, con_frame = false, cut_frame
 bool use_imu_as_input = false, space_down_sample = true,
      publish_odometry_without_downsample = false;
 int init_map_size = 10, con_frame_num = 1;
-double match_s = 81, satu_acc, satu_gyro, cut_frame_time_interval = 0.1;
+double match_s = 81, satu_acc = 3.0, satu_gyro = 35.0, cut_frame_time_interval = 0.1;
 std::array<double, 3> satu_acc_axis = {3.0, 3.0, 3.0};
 float plane_thr = 0.1f;
 double filter_size_surf_min = 0.5, filter_size_map_min = 0.5, fov_deg = 180;
@@ -26,7 +26,7 @@ double filter_size_surf_min = 0.5, filter_size_map_min = 0.5, fov_deg = 180;
 float DET_RANGE = 450;
 bool imu_en = true;
 double imu_time_inte = 0.005;
-double laser_point_cov = 0.01, acc_norm;
+double laser_point_cov = 0.01, acc_norm = 1.0;
 double vel_cov, acc_cov_input, gyr_cov_input;
 double gyr_cov_output, acc_cov_output, b_gyr_cov, b_acc_cov;
 double imu_meas_acc_cov, imu_meas_omg_cov;
@@ -76,6 +76,8 @@ void readParameters(std::shared_ptr<rclcpp::Node> & nh)
 
     nh->declare_parameter<double>("mapping.satu_acc", 3.0);
     nh->get_parameter("mapping.satu_acc", satu_acc);
+    const auto scalar_satu_acc_axis =
+      point_lio::resolveSatuAccAxis(satu_acc, std::vector<double>());
 
     // 默认严格复用标量参数；该覆盖只给同输入 bag 回放拆分逐轴拒绝路径。
     std::vector<double> satu_acc_axis_override;
@@ -115,7 +117,7 @@ void readParameters(std::shared_ptr<rclcpp::Node> & nh)
       RCLCPP_ERROR(
         nh->get_logger(),
         "debug.satu_acc_axis_override 无效：%s；回退到 mapping.satu_acc", error.what());
-      satu_acc_axis = point_lio::resolveSatuAccAxis(satu_acc, std::vector<double>());
+      satu_acc_axis = scalar_satu_acc_axis;
       has_satu_acc_axis_override = false;
     }
     if (has_satu_acc_axis_override) {
@@ -127,9 +129,11 @@ void readParameters(std::shared_ptr<rclcpp::Node> & nh)
 
     nh->declare_parameter<double>("mapping.satu_gyro", 35.0);
     nh->get_parameter("mapping.satu_gyro", satu_gyro);
+    point_lio::validatePositiveFiniteParameter(satu_gyro, "mapping.satu_gyro");
 
     nh->declare_parameter<double>("mapping.acc_norm", 1.0);
     nh->get_parameter("mapping.acc_norm", acc_norm);
+    point_lio::validatePositiveFiniteParameter(acc_norm, "mapping.acc_norm");
 
     nh->declare_parameter<float>("mapping.plane_thr", 0.05f);
     nh->get_parameter("mapping.plane_thr", plane_thr);
@@ -311,8 +315,10 @@ void readParameters(std::shared_ptr<rclcpp::Node> & nh)
     nh->get_parameter("ivox_nearby_type", ivox_nearby_type);
   } catch (const rclcpp::ParameterTypeException & e) {
     RCLCPP_ERROR(nh->get_logger(), "Parameter type exception: %s", e.what());
+    throw;
   } catch (const std::exception & e) {
     RCLCPP_ERROR(nh->get_logger(), "Exception: %s", e.what());
+    throw;
   }
 
   p_pre->det_range = DET_RANGE;

@@ -114,6 +114,14 @@ if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(saturation_policy_test test/saturation_policy_test.cpp)
   target_include_directories(saturation_policy_test PRIVATE include)
+
+  add_test(
+    NAME rejects_invalid_imu_parameters
+    COMMAND
+      ${CMAKE_COMMAND}
+      -DPOINT_LIO_EXECUTABLE=$<TARGET_FILE:pointlio_mapping>
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/test/rejects_invalid_imu_parameters.cmake
+  )
 endif()
 
 # Export dependencies
