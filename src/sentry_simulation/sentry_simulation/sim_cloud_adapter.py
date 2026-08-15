@@ -17,14 +17,33 @@
   * 同时过滤 inf/nan：Ignition 对无回波方向填 ±inf，Point-LIO 的下采样不做有限性
     检查，inf 会污染 ivox 体素索引。
 
-本节点只补字段和过滤，不改点的坐标、frame 或消息时间戳。
+本节点只补字段和过滤，不改点的坐标、frame 或消息时间戳。注意 Point-LIO 会把
+header.stamp 加上最大逐点 time 当作该帧末端时刻；Ignition gpu_lidar 的原始 header 是
+接近当前的离散快照，而不是 100 ms 扫描开始。因此默认只写入 1 us 的正时间跨度以选择
+given_offset_time 路径，不能把它解释为 Mid360 的真实扫描模型。
 """
+
+import math
 
 import numpy as np
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import QoSDurabilityPolicy, QoSHistoryPolicy, QoSProfile, QoSReliabilityPolicy
 from sensor_msgs.msg import PointCloud2, PointField
+
+
+DEFAULT_POINT_TIME_SPAN_S = 0.000001
+
+
+def validate_point_time_span_s(value: object) -> float:
+    """验证仿真伪逐点时间的总跨度，不能让 Point-LIO 静默退回 yaw 推断路径。"""
+    try:
+        span_s = float(value)
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"point_time_span_s 必须是有限正数，实际为 {value!r}") from error
+    if not math.isfinite(span_s) or span_s <= 0.0:
+        raise ValueError(f"point_time_span_s 必须是有限正数，实际为 {span_s!r}")
+    return span_s
 
 
 class SimCloudAdapter(Node):
@@ -39,11 +58,11 @@ class SimCloudAdapter(Node):
         self._output_topic = self.declare_parameter(
             "output_topic", "/livox/lidar/pointcloud"
         ).value
-        # 一帧的扫描周期。用于把点均匀铺到 [0, scan_period) 的 time 字段上。
-        # Mid360 是非重复扫描，仿真给不出真实图样，这里只保证"时间单调覆盖一帧"，
-        # 足以让 Point-LIO 走 given_offset_time=true 的正常路径。
-        self._scan_period = float(
-            self.declare_parameter("scan_period", 0.1).value
+        # Ignition gpu_lidar 不提供逐点采样时刻。这个参数是人为写入 Point-LIO VELO16
+        # 布局的时间跨度，不等于真实 Mid360 扫描模型；它必须正，保证末点 time > 0，
+        # 让 Point-LIO 走 given_offset_time=true 而非错误的机械雷达 yaw 推断分支。
+        self._point_time_span_s = validate_point_time_span_s(
+            self.declare_parameter("point_time_span_s", DEFAULT_POINT_TIME_SPAN_S).value
         )
         self._output_frame = self.declare_parameter("output_frame", "").value
 
@@ -60,7 +79,7 @@ class SimCloudAdapter(Node):
 
         self.get_logger().info(
             f"sim_cloud_adapter: {self._input_topic} -> {self._output_topic} "
-            f"(scan_period={self._scan_period}s), adding per-point `time` field"
+            f"(point_time_span_s={self._point_time_span_s}s), adding per-point `time` field"
         )
 
     def _on_cloud(self, msg: PointCloud2) -> None:
@@ -114,9 +133,9 @@ class SimCloudAdapter(Node):
         kept = xyz.shape[0]
 
         # time 单位是秒，与 velodyne_ros::Point 的约定一致（Point-LIO 内部再换算）。
-        # 按索引均匀铺开：Point-LIO 只要求单调且落在一帧周期内。
+        # 按索引均匀铺开：这里只建模“有单调时间字段”，不声称复现 Mid360 的扫描图样。
         times = np.linspace(
-            0.0, self._scan_period, num=kept, endpoint=False, dtype=np.float32
+            0.0, self._point_time_span_s, num=kept, endpoint=False, dtype=np.float32
         )
 
         out_dtype = np.dtype(

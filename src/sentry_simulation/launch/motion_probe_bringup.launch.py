@@ -30,6 +30,7 @@ def generate_launch_description() -> LaunchDescription:
             "world": LaunchConfiguration("world"),
             "headless": LaunchConfiguration("headless"),
             "drive_profile": LaunchConfiguration("drive_profile"),
+            "sim_point_time_span_s": LaunchConfiguration("sim_point_time_span_s"),
         }.items(),
     )
 
@@ -99,6 +100,7 @@ def generate_launch_description() -> LaunchDescription:
             DeclareLaunchArgument("world", default_value="height_gate_test"),
             DeclareLaunchArgument("headless", default_value="true"),
             DeclareLaunchArgument("drive_profile", default_value="velocity"),
+            DeclareLaunchArgument("sim_point_time_span_s", default_value="0.000001"),
             gazebo,
             TimerAction(period=4.0, actions=[robot_state_publisher]),
             TimerAction(period=6.0, actions=[sensor_pipeline]),

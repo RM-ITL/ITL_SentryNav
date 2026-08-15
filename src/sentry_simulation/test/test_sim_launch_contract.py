@@ -203,6 +203,26 @@ def test_gazebo_defaults_to_velocity_and_rejects_unknown_drive_profiles(launch_s
     assert '["-string", _force_profile_model_xml(model_path, pkg_share)]' in launch_source
 
 
+def test_synthetic_point_time_span_is_explicit_and_rejects_invalid_values(launch_source):
+    assert 'DEFAULT_POINT_TIME_SPAN_S = "0.000001"' in launch_source
+    assert 'default_value=DEFAULT_POINT_TIME_SPAN_S' in launch_source
+    namespace = runpy.run_path(str(_pkg_dir() / "launch" / "gazebo.launch.py"))
+    parse = namespace["_parse_point_time_span_s"]
+    assert parse("0.1") == pytest.approx(0.1)
+    assert parse("0.000001") == pytest.approx(0.000001)
+    for invalid in ("0", "-0.1", "nan", "inf", "not-a-number"):
+        with pytest.raises(RuntimeError):
+            parse(invalid)
+
+
+def test_adapter_uses_the_same_epsilon_default():
+    source = (_pkg_dir() / "sentry_simulation" / "sim_cloud_adapter.py").read_text(
+        encoding="utf-8"
+    )
+    assert "DEFAULT_POINT_TIME_SPAN_S = 0.000001" in source
+    assert 'self.declare_parameter("point_time_span_s", DEFAULT_POINT_TIME_SPAN_S)' in source
+
+
 def _bringup_source() -> str:
     return (_pkg_dir() / "launch" / "simulation_bringup.launch.py").read_text(
         encoding="utf-8"
@@ -266,7 +286,7 @@ def test_imu_consistency_bringup_uses_sim_time_and_the_real_sensor_contract():
     assert '"/sim/joint_states"' in source
 
 
-def test_every_gazebo_bringup_forwards_the_drive_profile_and_defaults_to_velocity():
+def test_every_gazebo_bringup_forwards_drive_profile_and_point_time_span():
     for name, source in (
         ("simulation", _bringup_source()),
         ("motion", _motion_probe_source()),
@@ -280,6 +300,18 @@ def test_every_gazebo_bringup_forwards_the_drive_profile_and_defaults_to_velocit
             and '"drive_profile": drive_profile' in source
         )
         assert forwards_inline or forwards_variable, name
+        assert (
+            'DeclareLaunchArgument("sim_point_time_span_s", default_value="0.000001")'
+            in source
+        ), name
+        forwards_point_time_inline = (
+            '"sim_point_time_span_s": LaunchConfiguration("sim_point_time_span_s")' in source
+        )
+        forwards_point_time_variable = (
+            'point_time_span_s = LaunchConfiguration("sim_point_time_span_s")' in source
+            and '"sim_point_time_span_s": point_time_span_s' in source
+        )
+        assert forwards_point_time_inline or forwards_point_time_variable, name
 
 
 def test_navigation_disables_the_legacy_odom_bridge():

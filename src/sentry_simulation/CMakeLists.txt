@@ -122,6 +122,14 @@ install(PROGRAMS
   RENAME verify_long_run_drift
 )
 
+# 时间语义判据：gpu_lidar 是快照，伪逐点 time 只能选择 Point-LIO 的正确解析路径，
+# 不能再把输出 odom 人为推到一帧之后。
+install(PROGRAMS
+  test/verify_timestamp_alignment.py
+  DESTINATION lib/${PROJECT_NAME}
+  RENAME verify_timestamp_alignment
+)
+
 # IMU 物理一致性：用 mid360_imu link 后求解运动反算比力，独立于 Point-LIO。
 install(PROGRAMS
   test/verify_imu_consistency.py
@@ -153,6 +161,7 @@ if(BUILD_TESTING)
   ament_add_pytest_test(terrain_geometry_math test/test_terrain_geometry_math.py)
   ament_add_pytest_test(ground_truth_guard test/test_ground_truth_guard.py)
   ament_add_pytest_test(imu_consistency_math test/test_imu_consistency_math.py)
+  ament_add_pytest_test(timestamp_alignment_math test/test_timestamp_alignment.py)
 endif()
 
 ament_package()

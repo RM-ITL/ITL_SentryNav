@@ -9,6 +9,7 @@ sentry_bringup / sisyphus_nav 用与实车相同的 launch 启动，仿真不另
     ros2 launch sentry_simulation gazebo.launch.py headless:=false
 """
 
+import math
 import os
 from pathlib import Path
 
@@ -20,6 +21,19 @@ from launch_ros.actions import Node
 
 DRIVE_PLUGIN_BEGIN = "<!-- DRIVE_PLUGIN_BEGIN -->"
 DRIVE_PLUGIN_END = "<!-- DRIVE_PLUGIN_END -->"
+DEFAULT_POINT_TIME_SPAN_S = "0.000001"
+
+
+def _parse_point_time_span_s(raw_value: str) -> float:
+    try:
+        span_s = float(raw_value)
+    except ValueError as error:
+        raise RuntimeError(
+            f"sim_point_time_span_s 必须是有限正数，实际为: {raw_value!r}"
+        ) from error
+    if not math.isfinite(span_s) or span_s <= 0.0:
+        raise RuntimeError(f"sim_point_time_span_s 必须是有限正数，实际为: {raw_value!r}")
+    return span_s
 
 
 def _force_profile_model_xml(model_path: str, pkg_share: str) -> str:
@@ -52,6 +66,9 @@ def _launch_setup(context, *args, **kwargs):
     z_pose = LaunchConfiguration("z_pose").perform(context)
     yaw = LaunchConfiguration("yaw").perform(context)
     drive_profile = LaunchConfiguration("drive_profile").perform(context).lower()
+    point_time_span_s = _parse_point_time_span_s(
+        LaunchConfiguration("sim_point_time_span_s").perform(context)
+    )
 
     world_path = os.path.join(pkg_share, "worlds", f"{world}.sdf")
     if not os.path.isfile(world_path):
@@ -145,7 +162,8 @@ def _launch_setup(context, *args, **kwargs):
     )
 
     # Ignition 点云缺 per-point `time` 字段，Point-LIO 的 VELO16 分支需要它才能走
-    # given_offset_time=true 的正常去畸变路径；同时要滤掉 ±inf 的无回波占位点。
+    # given_offset_time=true 的路径；同时要滤掉 ±inf 的无回波占位点。时间跨度显式
+    # 作为 launch 参数，便于验证“伪逐点时间”不会被误当成 Gazebo 传感器真实时序。
     cloud_adapter = Node(
         package="sentry_simulation",
         executable="sim_cloud_adapter",
@@ -155,7 +173,7 @@ def _launch_setup(context, *args, **kwargs):
             {
                 "input_topic": "/livox/lidar/pointcloud_raw",
                 "output_topic": "/livox/lidar/pointcloud",
-                "scan_period": 0.1,
+                "point_time_span_s": point_time_span_s,
                 "use_sim_time": True,
             }
         ],
@@ -183,6 +201,14 @@ def generate_launch_description() -> LaunchDescription:
             # 给 5 cm 余量让物理引擎自行沉降，避免初始穿模弹跳。
             DeclareLaunchArgument("z_pose", default_value="0.05"),
             DeclareLaunchArgument("yaw", default_value="0.0"),
+            DeclareLaunchArgument(
+                "sim_point_time_span_s",
+                default_value=DEFAULT_POINT_TIME_SPAN_S,
+                description=(
+                    "写入仿真 PointCloud2 的伪逐点 time 总跨度（秒）；默认 1 us，"
+                    "因为 gpu_lidar 输出的是接近当前的离散快照。必须为有限正数。"
+                ),
+            ),
             DeclareLaunchArgument(
                 "drive_profile",
                 default_value="velocity",

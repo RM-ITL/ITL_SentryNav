@@ -57,6 +57,27 @@ IMU 处（离地 0.49690 m）。如果 `loam_interface` 的坐标前缀是单位
 真值 odom 刻意不占用 `/odom`：否则导航链就绕过了 Point-LIO → pose_adapter 这条被验证
 对象，仿真变成自证。
 
+### 仿真点云时间语义
+
+Ignition `gpu_lidar` 发的是某个离散仿真时刻的规则网格快照，原始 `header.stamp` 在本机
+实测到达年龄中位数/P95 为 `8/9 ms`；它不是一帧 100 ms 扫描的开始时刻。它没有逐点时间，
+所以 `sim_cloud_adapter` 仍要补一个严格递增的正 `time` 字段，避免 Point-LIO 的 VELO16
+分支错误退回机械雷达 yaw 推断。
+
+Point-LIO 会把 `cloud.header.stamp + max(point.time)` 当作 lidar 末端时刻，并据此给
+`/aft_mapped_to_init` 打戳；`pose_adapter` 再原样沿用该戳。因此默认
+`sim_point_time_span_s:=0.000001`：`1 us` 只用于选中正确的解析路径，不声称模拟真实
+Mid360 扫描。历史默认的 `0.1 s` 会把 LIO 输出人为推到快照之后一帧，不能再作为正常配置。
+
+完整链路运行 `verify_timestamp_alignment` 会同时检查云头戳保留、Point-LIO 的末端戳闭合、
+`pose_adapter` 未重打戳，以及固定基线下的真值轨迹残差。短步进的轨迹最优点不是独立的
+延迟测量：只有非零时移超过 `50 ms` 且能使零时移残差至少下降一半，才会判为实质性错位。
+它明确区分 header 所代表的测量时刻和约 `45 至 51 ms` 的本机计算到达延迟；后者不是通过
+伪造未来 header 解决的问题。
+
+这仅是此 Ignition 快照模型的时间语义修正。真实 Mid360 的逐点扫描时间、去畸变行为、
+网络/驱动延迟及实车定位精度仍不在仿真结论范围内。
+
 ## 世界
 
 `worlds/height_gate_test.sdf` 的障碍高度是为高度门判据挑的：
@@ -373,8 +394,9 @@ MPPI 的 `wz_max/wz_min` 都是 0 —— V1 里底盘转向不归 Nav2、由 `/c
 ## 已知限制
 
 - 仿真的 `gpu_lidar` 出的是规则网格点云，没有 Livox 的非重复扫描图样，也没有逐点
-  时间戳。Point-LIO 在实车订阅 `/livox/lidar` 的 `CustomMsg` 以保留逐点时间，仿真只能
-  喂 `PointCloud2`。这是仿真与实车唯一的接口差异。
+  时间戳。`sim_cloud_adapter` 只补 `1 us` 的伪逐点时间来选择 Point-LIO 的正确解析路径，
+  不复现扫描图样；Point-LIO 在实车订阅 `/livox/lidar` 的 `CustomMsg` 以保留逐点时间，
+  仿真只能喂 `PointCloud2`。这是仿真与实车唯一的接口差异。
 - 因此仿真**不能**用于验证与逐点去畸变、扫描图样相关的行为（高速运动下的畸变补偿、
   稀疏扫描下的特征提取稳定性）。它验的是几何与接线，不是 LIO 精度。
 - IMU 无随机噪声/偏置模型。`force` 通过的是“理想 IMU 与理想刚体运动一致”，
