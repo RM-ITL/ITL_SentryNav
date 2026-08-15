@@ -102,11 +102,11 @@ Mid360 扫描。历史默认的 `0.1 s` 会把 LIO 输出人为推到快照之�
 ros2 launch sentry_simulation simulation_bringup.launch.py
 ```
 
-默认 `drive_profile:=velocity` 保持历史基线。要使 IMU 输入符合后求解刚体运动，显式选
-限幅力控 profile：
+默认 `drive_profile:=force` 使用限幅力控，使 IMU 输入符合后求解刚体运动。要复现历史
+运动学赋速路径或运行非物理输入负例，必须显式选择：
 
 ```bash
-ros2 launch sentry_simulation simulation_bringup.launch.py drive_profile:=force
+ros2 launch sentry_simulation simulation_bringup.launch.py drive_profile:=velocity
 ```
 
 每次运行前后先过零残留门禁，避免旧 `/clock`、TF owner 或控制节点污染结论：

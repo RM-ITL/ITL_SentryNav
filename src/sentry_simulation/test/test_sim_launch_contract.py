@@ -196,8 +196,8 @@ def test_force_profile_keeps_the_chassis_topic_and_finite_positive_limits():
         assert float(fragment.findtext(field)) > 0.0, field
 
 
-def test_gazebo_defaults_to_velocity_and_rejects_unknown_drive_profiles(launch_source):
-    assert '"drive_profile",\n                default_value="velocity"' in launch_source
+def test_gazebo_defaults_to_force_and_rejects_unknown_drive_profiles(launch_source):
+    assert '"drive_profile",\n                default_value="force"' in launch_source
     assert 'drive_profile not in ("velocity", "force")' in launch_source
     assert '["-file", model_path]' in launch_source
     assert '["-string", _force_profile_model_xml(model_path, pkg_share)]' in launch_source
@@ -293,7 +293,7 @@ def test_every_gazebo_bringup_forwards_drive_profile_and_point_time_span():
         ("gimbal", _gimbal_probe_source()),
         ("imu_consistency", _imu_consistency_bringup_source()),
     ):
-        assert 'DeclareLaunchArgument("drive_profile", default_value="velocity")' in source, name
+        assert 'DeclareLaunchArgument("drive_profile", default_value="force")' in source, name
         forwards_inline = '"drive_profile": LaunchConfiguration("drive_profile")' in source
         forwards_variable = (
             'drive_profile = LaunchConfiguration("drive_profile")' in source

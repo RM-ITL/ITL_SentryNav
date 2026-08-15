@@ -66,7 +66,7 @@ def generate_launch_description() -> LaunchDescription:
         [
             DeclareLaunchArgument("world", default_value="height_gate_test"),
             DeclareLaunchArgument("headless", default_value="true"),
-            DeclareLaunchArgument("drive_profile", default_value="velocity"),
+            DeclareLaunchArgument("drive_profile", default_value="force"),
             DeclareLaunchArgument("sim_point_time_span_s", default_value="0.000001"),
             gazebo,
             TimerAction(period=4.0, actions=[sensor_pipeline]),

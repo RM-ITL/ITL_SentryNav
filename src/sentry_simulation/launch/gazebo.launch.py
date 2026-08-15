@@ -211,10 +211,10 @@ def generate_launch_description() -> LaunchDescription:
             ),
             DeclareLaunchArgument(
                 "drive_profile",
-                default_value="velocity",
+                default_value="force",
                 description=(
-                    "velocity=既有运动学赋速（默认，保留兼容）；"
-                    "force=限幅 P 力控，用于 IMU 物理一致性 A/B。"
+                    "force=默认限幅 P 力控，保持 IMU 与后求解刚体运动一致；"
+                    "velocity=既有运动学赋速，仅保留为兼容入口和非物理输入负例。"
                 ),
             ),
             OpaqueFunction(function=_launch_setup),
