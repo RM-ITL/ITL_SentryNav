@@ -29,6 +29,7 @@ def generate_launch_description() -> LaunchDescription:
         launch_arguments={
             "world": LaunchConfiguration("world"),
             "headless": LaunchConfiguration("headless"),
+            "drive_profile": LaunchConfiguration("drive_profile"),
         }.items(),
     )
 
@@ -97,6 +98,7 @@ def generate_launch_description() -> LaunchDescription:
         [
             DeclareLaunchArgument("world", default_value="height_gate_test"),
             DeclareLaunchArgument("headless", default_value="true"),
+            DeclareLaunchArgument("drive_profile", default_value="velocity"),
             gazebo,
             TimerAction(period=4.0, actions=[robot_state_publisher]),
             TimerAction(period=6.0, actions=[sensor_pipeline]),

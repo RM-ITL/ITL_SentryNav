@@ -39,6 +39,16 @@
   gz_type_name: "ignition.msgs.Odometry"
   direction: GZ_TO_ROS
 
+# IMU link 的后求解真值。由本包 LinkKinematicsPublisher 直接读取 mid360_imu link，
+# 只供 verify_imu_consistency 反算比力；不接入定位或导航。
+- ros_topic_name: "/sim/imu_link_gt"
+  gz_topic_name: "/sim/imu_link_gt"
+  ros_type_name: "nav_msgs/msg/Odometry"
+  gz_type_name: "ignition.msgs.Odometry"
+  direction: GZ_TO_ROS
+  # 1 kHz 真值只在判据订阅时才需要；日常仿真不为诊断话题付 bridge 开销。
+  lazy: true
+
 - ros_topic_name: "/sim/joint_states"
   gz_topic_name: "/world/default/model/sentry/joint_state"
   ros_type_name: "sensor_msgs/msg/JointState"

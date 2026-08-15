@@ -10,12 +10,36 @@ sentry_bringup / sisyphus_nav 用与实车相同的 launch 启动，仿真不另
 """
 
 import os
+from pathlib import Path
 
-from ament_index_python.packages import get_package_share_directory
+from ament_index_python.packages import get_package_prefix, get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+
+DRIVE_PLUGIN_BEGIN = "<!-- DRIVE_PLUGIN_BEGIN -->"
+DRIVE_PLUGIN_END = "<!-- DRIVE_PLUGIN_END -->"
+
+
+def _force_profile_model_xml(model_path: str, pkg_share: str) -> str:
+    """只把默认 VelocityControl 插件块替换成力控块，其余模型逐字保持。"""
+    model_xml = Path(model_path).read_text(encoding="utf-8")
+    begin = model_xml.find(DRIVE_PLUGIN_BEGIN)
+    end = model_xml.find(DRIVE_PLUGIN_END, begin)
+    if begin < 0 or end < 0:
+        raise RuntimeError("model.sdf 缺少唯一的 DRIVE_PLUGIN_BEGIN/END 标记")
+    if model_xml.find(DRIVE_PLUGIN_BEGIN, begin + 1) >= 0:
+        raise RuntimeError("model.sdf 出现多个 DRIVE_PLUGIN_BEGIN，拒绝猜测替换范围")
+    if model_xml.find(DRIVE_PLUGIN_END, end + 1) >= 0:
+        raise RuntimeError("model.sdf 出现多个 DRIVE_PLUGIN_END，拒绝猜测替换范围")
+    content_begin = begin + len(DRIVE_PLUGIN_BEGIN)
+
+    fragment_path = os.path.join(pkg_share, "config", "force_control_plugin.sdf")
+    if not os.path.isfile(fragment_path):
+        raise RuntimeError(f"力控 profile 插件片段不存在: {fragment_path}")
+    fragment = Path(fragment_path).read_text(encoding="utf-8").strip()
+    return model_xml[:content_begin] + "\n" + fragment + "\n    " + model_xml[end:]
 
 
 def _launch_setup(context, *args, **kwargs):
@@ -27,6 +51,7 @@ def _launch_setup(context, *args, **kwargs):
     y_pose = LaunchConfiguration("y_pose").perform(context)
     z_pose = LaunchConfiguration("z_pose").perform(context)
     yaw = LaunchConfiguration("yaw").perform(context)
+    drive_profile = LaunchConfiguration("drive_profile").perform(context).lower()
 
     world_path = os.path.join(pkg_share, "worlds", f"{world}.sdf")
     if not os.path.isfile(world_path):
@@ -42,6 +67,10 @@ def _launch_setup(context, *args, **kwargs):
     model_path = os.path.join(pkg_share, "models", "sentry", "model.sdf")
     if not os.path.isfile(model_path):
         raise RuntimeError(f"机器人模型不存在: {model_path}")
+    if drive_profile not in ("velocity", "force"):
+        raise RuntimeError(
+            f"drive_profile 只能是 velocity 或 force，实际为: {drive_profile}"
+        )
 
     # -s 表示 server-only（无 GUI）。沙盒/CI 环境无法渲染 GUI，且话题级断言不需要它。
     # -v 3 而不是 2：等级 2 会把 "MecanumDrive subscribing to twist messages on [...]"
@@ -66,8 +95,25 @@ def _launch_setup(context, *args, **kwargs):
                         os.environ.get("IGN_GAZEBO_RESOURCE_PATH", ""),
                     ],
                 )
-            )
+            ),
+            # 本包自带 LinkKinematicsPublisher。显式加安装前缀，不能依赖调用终端
+            # 恰好继承了某个开发环境的全局插件搜索路径。
+            "IGN_GAZEBO_SYSTEM_PLUGIN_PATH": os.pathsep.join(
+                filter(
+                    None,
+                    [
+                        os.path.join(get_package_prefix("sentry_simulation"), "lib"),
+                        os.environ.get("IGN_GAZEBO_SYSTEM_PLUGIN_PATH", ""),
+                    ],
+                )
+            ),
         },
+    )
+
+    model_source = (
+        ["-file", model_path]
+        if drive_profile == "velocity"
+        else ["-string", _force_profile_model_xml(model_path, pkg_share)]
     )
 
     spawn = Node(
@@ -75,7 +121,7 @@ def _launch_setup(context, *args, **kwargs):
         executable="create",
         output="screen",
         arguments=[
-            "-file", model_path,
+            *model_source,
             "-name", "sentry",
             "-allow_renaming", "true",
             "-x", x_pose,
@@ -137,6 +183,14 @@ def generate_launch_description() -> LaunchDescription:
             # 给 5 cm 余量让物理引擎自行沉降，避免初始穿模弹跳。
             DeclareLaunchArgument("z_pose", default_value="0.05"),
             DeclareLaunchArgument("yaw", default_value="0.0"),
+            DeclareLaunchArgument(
+                "drive_profile",
+                default_value="velocity",
+                description=(
+                    "velocity=既有运动学赋速（默认，保留兼容）；"
+                    "force=限幅 P 力控，用于 IMU 物理一致性 A/B。"
+                ),
+            ),
             OpaqueFunction(function=_launch_setup),
         ]
     )

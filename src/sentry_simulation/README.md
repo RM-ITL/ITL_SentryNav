@@ -1,6 +1,7 @@
 # sentry_simulation
 
-Ignition Gazebo (Fortress / gz-sim 6) 仿真，用于在没有实车时验证导航链的**感知几何**。
+Ignition Gazebo (Fortress / gz-sim 6) 仿真，用于在没有实车时验证导航链的
+**感知几何、接线和 IMU 物理一致性**。
 
 ## 为什么需要它
 
@@ -32,9 +33,10 @@ IMU 处（离地 0.49690 m）。如果 `loam_interface` 的坐标前缀是单位
 仿真的 odom 原点高度与本仓配置里的 +0.4969 不匹配，仿真结论无法迁移到实车 —— 那正是
 原始 bug 逃过历次验证的同类盲区。
 
-与上游的其他有意差异：只用 Ignition 自带插件（`VelocityControl` / `JointPositionController` /
-`OdometryPublisher` / `JointStatePublisher`，不依赖上游
-`rmoss_gz_plugins`），不建模云台 pitch、装甲板、发射机构、灯条。
+与上游的其他有意差异：基础物理使用 Ignition 自带的 `VelocityControl` /
+`JointPositionController` / `OdometryPublisher` / `JointStatePublisher`；本包另自带
+`LinkKinematicsPublisher` 和可选 `PlanarForceControl`，但不依赖上游
+`rmoss_gz_plugins`。模型不包云台 pitch、装甲板、发射机构和灯条。
 
 ## 接口原则
 
@@ -47,6 +49,7 @@ IMU 处（离地 0.49690 m）。如果 `loam_interface` 的坐标前缀是单位
 | `/livox/imu` | `Imu` | 经 `sentry_sensor_pipeline` 规范化为 `/sensor/mid360/imu` |
 | `/clock` | `Clock` | 所有节点以 `use_sim_time:=true` 运行 |
 | `/sim/odometry_gt` | `Odometry` | **仅作对照真值**，不接入导航链。2026-08-05 起由 `OdometryPublisher` 提供——此前 `MecanumDrive` 的同名话题只 advertise 从不发消息，该话题一直是空的 |
+| `/sim/imu_link_gt` | `Odometry` | `mid360_imu` 后求解位姿/速度，**仅供 `verify_imu_consistency`**；bridge 为 lazy，不进定位与导航 |
 | `/cmd_vel_sim` | `Twist` | `cmd_vel_adapter` 输出（`big_yaw_link` 系），供 executor 消费 |
 | `/cmd_vel_chassis_sim` | `Twist` | `sim_chassis_executor` 输出（chassis 系），桥给 Gazebo |
 | `/sim/gimbal_yaw_cmd` | `Float64` | 云台目标角；诊断时由 `verify_gimbal_decoupling` 发布 |
@@ -76,6 +79,13 @@ IMU 处（离地 0.49690 m）。如果 `loam_interface` 的坐标前缀是单位
 
 ```bash
 ros2 launch sentry_simulation simulation_bringup.launch.py
+```
+
+默认 `drive_profile:=velocity` 保持历史基线。要使 IMU 输入符合后求解刚体运动，显式选
+限幅力控 profile：
+
+```bash
+ros2 launch sentry_simulation simulation_bringup.launch.py drive_profile:=force
 ```
 
 每次运行前后先过零残留门禁，避免旧 `/clock`、TF owner 或控制节点污染结论：
@@ -216,7 +226,7 @@ profile 的 costmap 都用 `robot_radius`。不匹配会让 `controller_server` 
 ```
 Nav2 规划 -> /cmd_vel_nav2_result -> cmd_vel_adapter -> /cmd_vel_sim
   -> sim_chassis_executor -> /cmd_vel_chassis_sim
-  -> Gazebo VelocityControl 底盘运动 -> 雷达/IMU 观测到自身运动
+  -> Gazebo drive profile 底盘运动 -> 雷达/IMU 观测到自身运动
   -> Point-LIO -> pose_adapter -> /odom + TF -> Nav2 下一周期读到新位姿
 ```
 
@@ -252,7 +262,7 @@ PASS: 车被指令驱动、走到了目标、且全程避开障碍
 | chassis 碰撞体贴地 | 底盘坐地、轮子不承重、无牵引 | 碰撞体压矮上抬 |
 | `chassis_to_big_yaw` 写成 revolute **而无驱动** | 云台变自由摆，向 TF 注入 32.9° 假 yaw，车原地打转 | 加 `JointPositionController`，或退回 fixed |
 
-### 底盘执行器：VelocityControl（2026-08-05 起）
+### 底盘执行器 profile
 
 原先用 Ignition 自带 `MecanumDrive`，车**只能沿固定朝向直进/直退**——横移实测净位移
 仅 0.0001 m。13 次探针实验确认这不是参数问题：
@@ -276,12 +286,52 @@ PASS: 车被指令驱动、走到了目标、且全程避开障碍
 底盘控制归电控）这是语义正确而非妥协，但意味着**仿真的路径跟踪精度优于实车**，
 不能用来判断实车跟踪性能或标定 MPPI 的加减速参数。四个轮子保留，只作视觉与支撑。
 
+`VelocityControl` 还有一个独立的传感器问题：它在每个 1 ms 物理步直接赋速，
+接触/摩擦约束再把速度拉回；Ignition IMU 会把这个步内差值当成加速度。因此它
+可以保持位移和碰撞几何正确，同时给出与后求解轨迹不一致的 IMU。
+
+2026-08-15 增加独立判据：`LinkKinematicsPublisher` 只读 `mid360_imu` link 的后求解
+位姿和局部速度，以 1 kHz 相邻速度反算 `f = Rᵀ(a-g)`；它不读 IMU system 的
+加速度，因而不是自证。同一个新启动的 `height_gate_test` 世界、同一组五工况结果：
+
+| profile | 静止 med/P95 | 云台摆动 | 直行 | 自转 | 顶住障碍 | 结果 |
+|---|---:|---:|---:|---:|---:|---|
+| `velocity` | 0.000/0.000 | 0.014/0.064 | 0.002/0.002 | **2.094/2.463** | **388.840/479.924** | FAIL |
+| `force` | 0.000/0.000 | 0.001/0.010 | 0.000/0.000 | 0.000/0.000 | 0.000/0.000 | PASS |
+
+数值是加速度向量误差的中位数/P95，单位 m/s²；每段 372–632 对样本。这轮受控实验
+没有复现旧记录中“正常直行恒定 5.89 m/s²”，所以不再把“污染是所有平移的常态”
+当作当前事实；本轮严格证明的范围是自转和持续接触。
+
+`force` 使用同一 `/model/sentry/cmd_vel` 和底盘局部速度语义，但读后求解速度、
+以限幅 P 力/力矩经 `AddWorldWrench` 施加。限幅仍为 x/y `100/200 N`、yaw
+`100 N·m`。为克服当前圆柱支撑轮缺少麦轮滚子自由度引入的伪侧向阻力，
+y 轴 P 增益为 3000；这不是实车 PID 标定值。最终参数下 `verify_motion_chain` 也通过：
+`vx/vy/斜向` 真值位移分别为 `0.599/0.521/0.547 m`，斜向横偏 `0.046 m`，LIO/TF 与真值一致。
+
+运行判据（两个终端必须使用相同 `ROS_DOMAIN_ID` 和 `IGN_PARTITION`）：
+
+```bash
+# 终端 1：drive_profile 改为 velocity 即得预期 FAIL 的对照组
+ros2 launch sentry_simulation imu_consistency_bringup.launch.py drive_profile:=force
+
+# 终端 2
+ros2 run sentry_simulation verify_imu_consistency --ros-args \
+  -p use_sim_time:=true -p profile_name:=force
+```
+
+`force` 仍是显式选择项，不是默认值：它已通过 IMU 五工况、三方向运动链、30° 非零云台
+解耦、完整 Nav2 闭环和 4 圈长时程 Point-LIO 回归。后者完成 8/8 个航点、持续 62.8 s，
+最大真值误差 0.127 m、误差斜率 −0.0072 m/min、LIO/真值路程尺度 1.004。保留
+`velocity` 为默认值是兼容性取舍，不是因为 `force` 未通过这些仿真判据；`force` 的高 y
+轴增益仍是当前圆柱支撑轮模型的补偿，且两种 profile 都不能代替实车控制或 IMU 标定。
+
 ### 速度链多了一级：sim_chassis_executor
 
 ```
 cmd_vel_adapter -> /cmd_vel_sim (big_yaw_link 系)    ← 第一级旋转，本仓代码，被测对象
   -> sim_chassis_executor（读云台关节真值做第二级旋转，模拟电控）
-  -> /cmd_vel_chassis_sim (chassis 系) -> VelocityControl
+  -> /cmd_vel_chassis_sim (chassis 系) -> 所选 drive profile
 ```
 
 两级串起来 `v_C = R(φ)·R(θ)ᵀ·v_F`；底盘朝向恒定且启动时云台与底盘对齐时 θ = φ，于是
@@ -306,10 +356,11 @@ cmd_vel_adapter -> /cmd_vel_sim (big_yaw_link 系)    ← 第一级旋转，本�
   30°，验证关节与 TF 相差 0.24°、两级速度旋转抵消、Gazebo 沿固定世界 +x 运动、命令
   超时后话题与物理车均停车。
 
-非零云台运行还暴露了一个**未解决限制**：三次 Gazebo 真值均约 `0.8 m`，LIO `/odom`
-位移比例却分别为 `1.59× / 2.58× / 43.94×`，不是稳定比例误差。判据因此用角度交叉检查
-`/odom` 方向，尺度会显式打印 `WARN`；不能把“云台坐标解耦通过”表述为“非零云台下
-Point-LIO 精度通过”。
+历史 `velocity` profile 的三次非零云台运行曾出现 Gazebo 真值约 `0.8 m`、LIO `/odom`
+位移比例 `1.59× / 2.58× / 43.94×` 的不稳定结果，因此当时判据只把方向作为强断言。该
+现象不应泛化到 `force`：2026-08-15 在力控 profile 下的 30° 用例得到 LIO/真值尺度
+`0.986`、方向误差 `0.743°`，并验证命令超时后物理车停止。这只证明该一个非零角工况的
+仿真链路正确，不能据此宣称已验证全云台角域的 Point-LIO 精度或实车精度。
 
 ### 仍然存在的运动学限制
 
@@ -326,5 +377,6 @@ MPPI 的 `wz_max/wz_min` 都是 0 —— V1 里底盘转向不归 Nav2、由 `/c
   喂 `PointCloud2`。这是仿真与实车唯一的接口差异。
 - 因此仿真**不能**用于验证与逐点去畸变、扫描图样相关的行为（高速运动下的畸变补偿、
   稀疏扫描下的特征提取稳定性）。它验的是几何与接线，不是 LIO 精度。
-- IMU 无噪声/无偏置模型，Point-LIO 在仿真里的收敛表现优于实车，不能据此判断实车定位
-  精度是否够用。
+- IMU 无随机噪声/偏置模型。`force` 通过的是“理想 IMU 与理想刚体运动一致”，
+  不是实车噪声、振动或标定误差验证；不能据此判断实车定位精度。默认
+  `velocity` 在自转/持续接触时另有已证的伪加速度，更不能用于 IMU/LIO 数值保真结论。

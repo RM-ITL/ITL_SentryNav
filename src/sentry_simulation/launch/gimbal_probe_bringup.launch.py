@@ -19,6 +19,7 @@ def generate_launch_description() -> LaunchDescription:
         launch_arguments={
             "world": LaunchConfiguration("world"),
             "headless": LaunchConfiguration("headless"),
+            "drive_profile": LaunchConfiguration("drive_profile"),
         }.items(),
     )
 
@@ -38,6 +39,7 @@ def generate_launch_description() -> LaunchDescription:
         [
             DeclareLaunchArgument("world", default_value="height_gate_test"),
             DeclareLaunchArgument("headless", default_value="true"),
+            DeclareLaunchArgument("drive_profile", default_value="velocity"),
             motion_chain,
             # motion probe 内定位 t=8 s、executor t=12 s；adapter 再晚两秒，避免启动瞬态。
             TimerAction(period=14.0, actions=[cmd_vel_adapter]),

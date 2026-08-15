@@ -39,10 +39,11 @@ y/z 两轴 **800/800 次全部触发**饱和门（峰值 y=8.325、z=5.189 m/s²
 接受/拒绝策略会因果影响该仿真输入下的轨迹，但“三轴全拒是必要条件”与“调某个
 `satu_acc` 就能修好仿真”都不成立。两条轨迹在原始输入首次三轴同越 29.7 前已经分叉。
 
-底层输入仍是 `VelocityControl` 与接触约束冲突产生的非物理加速度；同输入回放没有
-隔离出具体的 Point-LIO state path。若要继续收缩，应仪表化 `satu_check[3..5]` 或做
-逐轴注入实验，并先以力控执行器替代当前运动学赋速。完整事实见 `docs/DECISIONS.md`
-顶部的 2026-08-14 条目。
+上述历史结果的底层输入仍是 `VelocityControl` 与接触约束冲突产生的非物理加速度；同输入
+回放没有隔离出具体的 Point-LIO state path。若要继续收缩，应仪表化 `satu_check[3..5]`
+或做逐轴注入实验。2026-08-15 已加入 `drive_profile:=force`，以限幅力控替代运动学赋速；
+它通过本判据的 4 圈 / 8 个航点 / 62.8 s 回归，但这只是分钟量级的回归证据，不能反推
+历史发散的完整内部因果已定位。完整事实见 `docs/DECISIONS.md` 顶部的 2026-08-14 条目。
 
 用户实测发散的那次还叠加了本判据未覆盖的因素（手动 RViz 发 goal、开着 GUI、
 跑得更久、可能有 Gazebo GUI 引起的 `/clock` 抖动或点云掉帧）。
@@ -75,11 +76,11 @@ y/z 两轴 **800/800 次全部触发**饱和门（峰值 y=8.325、z=5.189 m/s²
 
 ## 用法
 
-    ros2 launch sentry_simulation simulation_bringup.launch.py
-    ros2 run sentry_simulation verify_long_run_drift
+    ros2 launch sentry_simulation simulation_bringup.launch.py drive_profile:=force headless:=true use_rviz:=false
+    ros2 run sentry_simulation verify_long_run_drift --ros-args -p use_sim_time:=true
 
-    # 缩短/延长（默认约 4 分钟）
-    ros2 run sentry_simulation verify_long_run_drift --ros-args -p laps:=6
+    # 缩短/延长（默认 4 圈；本机力控实测约 63 秒）
+    ros2 run sentry_simulation verify_long_run_drift --ros-args -p use_sim_time:=true -p laps:=6
 """
 
 import math

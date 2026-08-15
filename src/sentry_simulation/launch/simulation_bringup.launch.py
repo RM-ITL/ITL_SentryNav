@@ -36,11 +36,16 @@ def generate_launch_description() -> LaunchDescription:
 
     world = LaunchConfiguration("world")
     headless = LaunchConfiguration("headless")
+    drive_profile = LaunchConfiguration("drive_profile")
     use_rviz = LaunchConfiguration("use_rviz")
 
     gazebo = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(pkg_share, "launch", "gazebo.launch.py")),
-        launch_arguments={"world": world, "headless": headless}.items(),
+        launch_arguments={
+            "world": world,
+            "headless": headless,
+            "drive_profile": drive_profile,
+        }.items(),
     )
 
     sensor_pipeline = IncludeLaunchDescription(
@@ -208,6 +213,7 @@ def generate_launch_description() -> LaunchDescription:
         [
             DeclareLaunchArgument("world", default_value="height_gate_test"),
             DeclareLaunchArgument("headless", default_value="true"),
+            DeclareLaunchArgument("drive_profile", default_value="velocity"),
             DeclareLaunchArgument("use_rviz", default_value="false"),
             DeclareLaunchArgument(
                 "enable_safety_gate",

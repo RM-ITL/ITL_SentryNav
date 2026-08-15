@@ -1,10 +1,45 @@
-cmake_minimum_required(VERSION 3.8)
+cmake_minimum_required(VERSION 3.10)
 project(sentry_simulation)
+
+# 本机 colcon 可能通过 Python 环境调用 CMake 4，而 Ubuntu 22.04 的
+# jsoncppConfig.cmake 仍声明旧策略版本。Ignition Gazebo 的依赖链会加载它；
+# 局部给出兼容下限，避免要求用户退回系统 CMake。
+set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+
+if(NOT CMAKE_CXX_STANDARD)
+  set(CMAKE_CXX_STANDARD 14)
+endif()
+if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  add_compile_options(-Wall -Wextra -Wpedantic)
+endif()
 
 find_package(ament_cmake REQUIRED)
 find_package(ament_cmake_python REQUIRED)
+find_package(ignition-gazebo6 REQUIRED)
 
 ament_python_install_package(${PROJECT_NAME})
+
+# 发布 IMU link 的后求解位姿与速度，供独立比力一致性判据使用。
+add_library(sentry_simulation_link_kinematics SHARED
+  plugins/link_kinematics_publisher.cpp
+)
+target_link_libraries(sentry_simulation_link_kinematics
+  ignition-gazebo6::ignition-gazebo6
+)
+install(TARGETS sentry_simulation_link_kinematics
+  LIBRARY DESTINATION lib
+)
+
+# 可选力控 profile：与 VelocityControl 同一 topic / 局部速度语义，只改变执行方式。
+add_library(sentry_simulation_planar_force_control SHARED
+  plugins/planar_force_control.cpp
+)
+target_link_libraries(sentry_simulation_planar_force_control
+  ignition-gazebo6::ignition-gazebo6
+)
+install(TARGETS sentry_simulation_planar_force_control
+  LIBRARY DESTINATION lib
+)
 
 install(PROGRAMS
   ${PROJECT_NAME}/sim_cloud_adapter.py
@@ -87,6 +122,13 @@ install(PROGRAMS
   RENAME verify_long_run_drift
 )
 
+# IMU 物理一致性：用 mid360_imu link 后求解运动反算比力，独立于 Point-LIO。
+install(PROGRAMS
+  test/verify_imu_consistency.py
+  DESTINATION lib/${PROJECT_NAME}
+  RENAME verify_imu_consistency
+)
+
 install(DIRECTORY
   config
   launch
@@ -110,6 +152,7 @@ if(BUILD_TESTING)
   ament_add_pytest_test(sim_chassis_executor test/test_sim_chassis_executor.py)
   ament_add_pytest_test(terrain_geometry_math test/test_terrain_geometry_math.py)
   ament_add_pytest_test(ground_truth_guard test/test_ground_truth_guard.py)
+  ament_add_pytest_test(imu_consistency_math test/test_imu_consistency_math.py)
 endif()
 
 ament_package()

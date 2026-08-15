@@ -17,11 +17,10 @@
   与上游 pb2025 的差异（有意为之）：
     * 上游把 mid360 挂在 gimbal_yaw 上、离地 0.3806 m；本仓实车是 0.49690 m。
       沿用上游数值会让仿真的 odom 原点高度与配置里的 +0.4969 落地平移不匹配。
-    * 上游用自定义插件 MecanumDrive2 / LightBarController / ProjectileShooter，
-      本仓只用 Ignition 自带插件（VelocityControl / JointPositionController /
-      OdometryPublisher / JointStatePublisher），不引入外部插件依赖。
-      底盘执行器为什么不是 MecanumDrive、也不照抄 MecanumDrive2，见文件末尾
-      VelocityControl 段的实测记录。
+    * 上游用自定义插件 MecanumDrive2 / LightBarController / ProjectileShooter。
+      本仓基础物理使用 Ignition 自带插件，另自带两个有限用途插件：
+      LinkKinematicsPublisher 只发布 IMU link 后求解真值，PlanarForceControl 是可选
+      限幅力控 profile；不依赖上游 rmoss_gz_plugins。执行器取舍见文件末尾。
     * 不建模云台 pitch、装甲板、发射机构、灯条：导航验证不需要，少一处几何就少一处
       与 URDF 不同步的风险。
 -->
@@ -482,7 +481,7 @@
          仿真的路径跟踪精度**优于实车**，不能用来判断实车跟踪性能或标定 MPPI 的
          加减速参数。四个轮子保留，只作视觉与支撑，不参与驱动。
 
-         ⚠⚠ 取舍二（传感器侧）—— 2026-08-12 实测补记，此前完全遗漏，后果比取舍一严重：
+         ⚠⚠ 取舍二（传感器侧）—— VelocityControl 的位移几何正确，但 IMU 不一定物理正确：
 
          SetFreeGroupWorldVelocity 是**运动学赋值**，不是施力。每个 1 ms 物理步里，
          插件把刚体速度直接写成指令值，接触/摩擦约束再把它拉回去；Ignition 的 IMU
@@ -490,8 +489,9 @@
 
              a_伪 = -( v_求解后 - v_运动学赋值 ) / Δt          （取 IMU 所在点，含 ω×r 项）
 
-         车被顶死时退化为 a_伪 = -( v_指令 + ω_指令 × r_IMU ) / Δt。实测三分量与预测
-         吻合到 1.1% 以内（push 段 0.00%），r_IMU 取本文件的 (0.011, 0.15488, 0.49690)：
+         车被顶死时退化为 a_伪 = -( v_指令 + ω_指令 × r_IMU ) / Δt。2026-08-12
+         历史探针的三分量与预测吻合到 1.1% 以内（push 段 0.00%），
+         r_IMU 取本文件的 (0.011, 0.15488, 0.49690)：
 
            工况              指令 vs 实际速度        预测      实测
            静止              —                        0        0
@@ -502,13 +502,24 @@
          注意 500 = 0.5 m/s ÷ 1 ms（world SDF 无 <physics> 块，用 Ignition 默认步长）。
          真实加速度计在同一场景只读到重力 9.81 —— 驱动力与接触反力抵消，净加速度为零。
 
+         2026-08-15 用新增独立判据重测：LinkKinematicsPublisher 只读 mid360_imu link
+         的后求解位姿/速度，以相邻 1 ms 速度反算 f=R^T(a-g)，不读 IMU system。
+         加速度向量误差中位数/P95（m/s²）为：
+
+           profile       static       gimbal       straight     spin          push
+           velocity      0/0          .014/.064    .002/.002    2.094/2.463   388.840/479.924
+           force         0/0          .001/.010    0/0          0/0           0/0
+
+         当前严格证明的范围是：VelocityControl 在自转和持续接触下生成与后求解运动
+         不一致的 IMU。本轮直行没有复现 5.89，所以旧表述“污染是所有平移的常态”
+         是过度外推，不再作当前事实。drive_profile:=force 通过上述五工况；它只代表
+         理想刚体运动一致，不代表实车噪声、振动或标定误差。
+
          后果，按严重度：
-           1. **本仿真的 IMU 加速度不可用于任何数值保真结论**：定位精度、长时程漂移、
-              LIO 参数标定（satu_acc / acc_cov_output / imu_meas_acc_cov）、
-              抗冲击与饱和门行为，全部不可采信。理由是**信号本身非物理**（上表），
-              不是"已经测到了下游误差"——见第 2 条。
-           2. 污染是**常态**，不只碰撞时：正常直行就有约 0.6 g 的常值伪减速，方向恒为
-              行进反向。⚠ **但它对 LIO 位移尺度的影响至今没测出来**：
+           1. 默认 `velocity` 不可用于**含自转或持续接触**的 IMU/LIO 数值保真结论：
+              长时程漂移、satu_acc / acc_cov_output / imu_meas_acc_cov 标定、
+              抗冲击与饱和门行为均不可采信。需要这类结论时必须用 `force`，并单独验证相应长时程链路。
+           2. 伪加速度对 LIO 位移尺度的影响至今没测出来：
               曾记录"approach 段尺度 0.918–0.946"，2026-08-12 时移扫描证明那是
               **est 与 gt 的时间对齐残差**，不是尺度误差 ——
                 run A: δt=0 时 RMS 残差 52.00 mm、尺度 0.9458；
@@ -522,15 +533,12 @@
               （新待查项：那 0.22 s 滞后本身是什么。可能是 Point-LIO 按雷达帧戳输出
                的正常表现，也可能是探针记录方式，也可能是真实位姿时间戳滞后 ——
                最后一种对 Nav2 控制有实际影响。未定论。）
-           3. 顶住障碍物时三个加速度轴同时越过 Point-LIO 的饱和门并**持续**十几秒，
-              这是 2026-08-09 那次 LIO 发散的输入来源。上游 pb2025 用
-              MecanumDrive2（读实测速度 + 限幅 P 控制 + AddWorldWrench，见
-              rmoss_gazebo/rmoss_gz_plugins/plugins/mecanum_drive2/MecanumDrive2.cc
-              的 133-135「PID 限幅」与 186「AddWorldWrench」）不会有这个问题：
-              力被钳位在 ±100/±200 N，底盘 15 kg ⇒ 伪加速度上限 13.3 m/s²，
-              只有饱和门 29.7 的 45%；且撞停后净力归零，不会每步重来。
+           3. 2026-08-09 时顶墙伪加速度与 Point-LIO 发散强时序相关，但不是已闭合的单一根因。
+              同输入 bag 回放中 satu_acc=30 出现三轴同时拒绝，satu_acc=600 没有；
+              两者却都发散，且轨迹在首个三轴事件前已分叉。所以饱和接受策略会因果性改变轨迹，
+              但“三轴全拒是发散必要条件”不成立，也不能宣称改 satu_acc 已解决根因。
 
-         受影响判据分三档（不是"只有碰撞相关的才受影响"）：
+         默认 `velocity` 下的受影响判据分三档：
            * 基本不受影响：纯几何同源、静态 TF、单元测试、故障注入
            * 结构结论仍有用、数值精度受限：运动方向、云台解耦、静态 terrain、
              高度门、安全链
@@ -540,11 +548,31 @@
          verify_gimbal_decoupling.py:25（±15%）都**含** LIO 位移尺度断言，
          属于第二档，不是"只看方向"。两者门限都很宽，0.984 距离门限还很远。
 
-         待办：加 verify_imu_consistency 判据（由 IMU link 真值运动反算应有比力并比对，
-         云台运动时需含 α×r + ω×(ω×r)），用它同时验收未来的力控 profile。 -->
+         verify_imu_consistency 和限幅力控 profile 已实现并完成上述 A/B。2026-08-15 的
+         force 回归还通过：三方向运动链、30° 非零云台（LIO/真值尺度 0.986）、完整 Nav2
+         闭环，以及 4 圈/8 goal/62.8 s 长时程 Point-LIO（误差峰值 0.127 m、尺度 1.004）。
+         这些只证明当前理想仿真在已测工况下自洽，不代表实车控制、IMU 标定或完整云台角域
+         精度；旧探针中 est 滞后 gt 约 0.22 s 的来源仍待定位。 -->
+    <!-- 独立 IMU link 真值：发布物理求解完成后的 mid360_imu 位姿与速度。
+         判据对相邻速度差分后减重力，完全不读取 Imu system 的加速度结果，避免自证。
+         直接取 IMU link 原点而非底盘原点，云台运动的 α×r + ω×(ω×r) 自动包含。 -->
+    <plugin filename="libsentry_simulation_link_kinematics.so"
+            name="sentry_simulation::LinkKinematicsPublisher">
+      <link_name>mid360_imu</link_name>
+      <topic>/sim/imu_link_gt</topic>
+      <frame_id>world</frame_id>
+      <child_frame_id>mid360_imu</child_frame_id>
+      <!-- 与 1 ms 物理步同频；判据在每个 200 Hz IMU 戳上取紧邻前一物理步差分，
+           避免把 5 ms 平均加速度错当成当前时刻值。只发布一个 link，带宽可控。 -->
+      <update_rate>1000.0</update_rate>
+    </plugin>
+
+    <!-- gazebo.launch.py 的 force profile 只替换下面两个标记之间的插件。 -->
+    <!-- DRIVE_PLUGIN_BEGIN -->
     <plugin filename="ignition-gazebo-velocity-control-system"
             name="ignition::gazebo::systems::VelocityControl">
     </plugin>
+    <!-- DRIVE_PLUGIN_END -->
 
     <!-- 云台 yaw 位置控制器。
          <topic> 显式指定，不依赖默认格式

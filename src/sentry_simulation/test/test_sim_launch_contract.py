@@ -6,6 +6,8 @@
 """
 
 from pathlib import Path
+import runpy
+import xml.etree.ElementTree as ET
 
 import pytest
 import yaml
@@ -68,6 +70,16 @@ def test_ground_truth_odometry_is_not_wired_into_the_navigation_chain(bridge_con
     assert "/sim/odometry_gt" in topics
 
 
+def test_imu_link_truth_is_isolated_from_the_navigation_chain(bridge_config):
+    topics = _by_ros_topic(bridge_config)
+    assert "/sim/imu_link_gt" in topics
+    entry = topics["/sim/imu_link_gt"]
+    assert entry["gz_topic_name"] == "/sim/imu_link_gt"
+    assert entry["ros_type_name"] == "nav_msgs/msg/Odometry"
+    assert entry["direction"] == "GZ_TO_ROS"
+    assert entry["lazy"] is True
+
+
 def test_gz_sensor_paths_match_the_model_link_names(bridge_config):
     # Ignition 话题路径按 world/model/link/sensor 拼，link 名写错则话题不存在，
     # 现象是"仿真在跑但一直没有点云"，很难定位。
@@ -117,6 +129,80 @@ def test_sensors_do_not_pin_explicit_gz_topics():
     assert "<topic>mid360/imu</topic>" not in sdf
 
 
+def test_imu_truth_uses_the_sensor_link_and_matches_its_rate():
+    sdf = (_pkg_dir() / "models" / "sentry" / "model.sdf").read_text(encoding="utf-8")
+    assert "sentry_simulation::LinkKinematicsPublisher" in sdf
+    assert "<link_name>mid360_imu</link_name>" in sdf
+    assert "<topic>/sim/imu_link_gt</topic>" in sdf
+    assert "<update_rate>1000.0</update_rate>" in sdf
+
+
+def test_gazebo_launch_exports_the_in_repo_plugin_path(launch_source):
+    assert "IGN_GAZEBO_SYSTEM_PLUGIN_PATH" in launch_source
+    assert 'get_package_prefix("sentry_simulation")' in launch_source
+
+
+def _plugin_names(sdf: str) -> list[str]:
+    root = ET.fromstring(sdf)
+    return [plugin.attrib["name"] for plugin in root.findall(".//plugin")]
+
+
+def test_drive_profile_switch_replaces_exactly_one_actuator_plugin():
+    model_path = _pkg_dir() / "models" / "sentry" / "model.sdf"
+    model_sdf = model_path.read_text(encoding="utf-8")
+    begin_marker = "<!-- DRIVE_PLUGIN_BEGIN -->"
+    end_marker = "<!-- DRIVE_PLUGIN_END -->"
+    assert model_sdf.count(begin_marker) == 1
+    assert model_sdf.count(end_marker) == 1
+
+    default_plugins = _plugin_names(model_sdf)
+    assert default_plugins.count("ignition::gazebo::systems::VelocityControl") == 1
+    assert "sentry_simulation::PlanarForceControl" not in default_plugins
+
+    launch_namespace = runpy.run_path(str(_pkg_dir() / "launch" / "gazebo.launch.py"))
+    force_sdf = launch_namespace["_force_profile_model_xml"](
+        str(model_path), str(_pkg_dir())
+    )
+    force_plugins = _plugin_names(force_sdf)
+    assert "ignition::gazebo::systems::VelocityControl" not in force_plugins
+    assert force_plugins.count("sentry_simulation::PlanarForceControl") == 1
+    assert force_plugins.count("sentry_simulation::LinkKinematicsPublisher") == 1
+
+    # 两个标记外逐字不变；防止 profile 切换顺手改掉传感器/外参。
+    model_begin = model_sdf.index(begin_marker) + len(begin_marker)
+    force_begin = force_sdf.index(begin_marker) + len(begin_marker)
+    model_end = model_sdf.index(end_marker)
+    force_end = force_sdf.index(end_marker)
+    assert force_sdf[:force_begin] == model_sdf[:model_begin]
+    assert force_sdf[force_end:] == model_sdf[model_end:]
+
+
+def test_force_profile_keeps_the_chassis_topic_and_finite_positive_limits():
+    fragment = ET.fromstring(
+        (_pkg_dir() / "config" / "force_control_plugin.sdf").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert fragment.attrib["name"] == "sentry_simulation::PlanarForceControl"
+    assert fragment.findtext("topic") == "/model/sentry/cmd_vel"
+    for field in (
+        "kp_x",
+        "kp_y",
+        "kp_yaw",
+        "max_force_x",
+        "max_force_y",
+        "max_torque_yaw",
+    ):
+        assert float(fragment.findtext(field)) > 0.0, field
+
+
+def test_gazebo_defaults_to_velocity_and_rejects_unknown_drive_profiles(launch_source):
+    assert '"drive_profile",\n                default_value="velocity"' in launch_source
+    assert 'drive_profile not in ("velocity", "force")' in launch_source
+    assert '["-file", model_path]' in launch_source
+    assert '["-string", _force_profile_model_xml(model_path, pkg_share)]' in launch_source
+
+
 def _bringup_source() -> str:
     return (_pkg_dir() / "launch" / "simulation_bringup.launch.py").read_text(
         encoding="utf-8"
@@ -125,6 +211,18 @@ def _bringup_source() -> str:
 
 def _motion_probe_source() -> str:
     return (_pkg_dir() / "launch" / "motion_probe_bringup.launch.py").read_text(
+        encoding="utf-8"
+    )
+
+
+def _imu_consistency_bringup_source() -> str:
+    return (
+        _pkg_dir() / "launch" / "imu_consistency_bringup.launch.py"
+    ).read_text(encoding="utf-8")
+
+
+def _gimbal_probe_source() -> str:
+    return (_pkg_dir() / "launch" / "gimbal_probe_bringup.launch.py").read_text(
         encoding="utf-8"
     )
 
@@ -144,6 +242,44 @@ def test_motion_probe_keeps_the_same_tf_ownership_and_sim_time_contract():
     assert '"localization_mode": "lio_only"' in source
     assert '"use_sim_time": "true"' in source
     assert '"use_sim_time": True' in source
+
+
+def test_imu_consistency_bringup_is_independent_of_point_lio_and_nav2():
+    source = _imu_consistency_bringup_source()
+    assert "gazebo.launch.py" in source
+    assert "mid360_pipeline.launch.py" in source
+    assert "sim_chassis_executor" in source
+    for forbidden in (
+        "localization.launch.py",
+        "point_lio",
+        "sisyphus_bringup.launch.py",
+        "cmd_vel_adapter.launch.py",
+    ):
+        assert forbidden not in source
+
+
+def test_imu_consistency_bringup_uses_sim_time_and_the_real_sensor_contract():
+    source = _imu_consistency_bringup_source()
+    assert '"use_sim_time": "true"' in source
+    assert '"use_sim_time": True' in source
+    assert '"/cmd_vel_sim"' in source
+    assert '"/sim/joint_states"' in source
+
+
+def test_every_gazebo_bringup_forwards_the_drive_profile_and_defaults_to_velocity():
+    for name, source in (
+        ("simulation", _bringup_source()),
+        ("motion", _motion_probe_source()),
+        ("gimbal", _gimbal_probe_source()),
+        ("imu_consistency", _imu_consistency_bringup_source()),
+    ):
+        assert 'DeclareLaunchArgument("drive_profile", default_value="velocity")' in source, name
+        forwards_inline = '"drive_profile": LaunchConfiguration("drive_profile")' in source
+        forwards_variable = (
+            'drive_profile = LaunchConfiguration("drive_profile")' in source
+            and '"drive_profile": drive_profile' in source
+        )
+        assert forwards_inline or forwards_variable, name
 
 
 def test_navigation_disables_the_legacy_odom_bridge():
