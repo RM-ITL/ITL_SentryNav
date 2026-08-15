@@ -1,6 +1,8 @@
 // #include <../include/IKFoM/IKFoM_toolkit/esekfom/esekfom.hpp>
 #include "Estimator.h"
 
+#include "saturation_policy.hpp"
+
 PointCloudXYZI::Ptr normvec(new PointCloudXYZI(100000, 1));
 std::vector<int> time_seq;
 PointCloudXYZI::Ptr feats_down_body(new PointCloudXYZI(10000, 1));
@@ -344,17 +346,17 @@ void h_model_IMU_output(state_output & s, esekfom::dyn_share_modified<double> & 
       ekfom_data.z_IMU(2) = 0.0;
     }
 
-    if (fabs(acc_avr(0)) >= 0.99 * satu_acc) {
+    if (point_lio::isAccelerationSaturated(acc_avr(0), satu_acc_axis[0])) {
       ekfom_data.satu_check[3] = true;
       ekfom_data.z_IMU(3) = 0.0;
     }
 
-    if (fabs(acc_avr(1)) >= 0.99 * satu_acc) {
+    if (point_lio::isAccelerationSaturated(acc_avr(1), satu_acc_axis[1])) {
       ekfom_data.satu_check[4] = true;
       ekfom_data.z_IMU(4) = 0.0;
     }
 
-    if (fabs(acc_avr(2)) >= 0.99 * satu_acc) {
+    if (point_lio::isAccelerationSaturated(acc_avr(2), satu_acc_axis[2])) {
       ekfom_data.satu_check[5] = true;
       ekfom_data.z_IMU(5) = 0.0;
     }

@@ -1,6 +1,7 @@
 // #ifndef PARAM_H
 // #define PARAM_H
 #pragma once
+#include <array>
 #include <Python.h>
 #include <ivox/ivox3d.h>
 #include <math.h>
@@ -48,6 +49,7 @@ extern bool use_imu_as_input, space_down_sample;
 extern bool extrinsic_est_en, publish_odometry_without_downsample;
 extern int init_map_size, con_frame_num;
 extern double match_s, satu_acc, satu_gyro, cut_frame_time_interval;
+extern std::array<double, 3> satu_acc_axis;
 extern float plane_thr;
 extern double filter_size_surf_min, filter_size_map_min, fov_deg;
 // extern double cube_len;

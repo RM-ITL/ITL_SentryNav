@@ -110,6 +110,12 @@ install(
   DESTINATION share/${PROJECT_NAME}
 )
 
+if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(saturation_policy_test test/saturation_policy_test.cpp)
+  target_include_directories(saturation_policy_test PRIVATE include)
+endif()
+
 # Export dependencies
 ament_export_dependencies(
   rclcpp

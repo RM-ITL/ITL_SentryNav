@@ -1,5 +1,7 @@
 #include "parameters.h"
 
+#include "saturation_policy.hpp"
+
 bool is_first_frame = true;
 double lidar_end_time = 0.0, first_lidar_time = 0.0, time_con = 0.0;
 double last_timestamp_lidar = -1.0, last_timestamp_imu = -1.0;
@@ -17,6 +19,7 @@ bool use_imu_as_input = false, space_down_sample = true,
      publish_odometry_without_downsample = false;
 int init_map_size = 10, con_frame_num = 1;
 double match_s = 81, satu_acc, satu_gyro, cut_frame_time_interval = 0.1;
+std::array<double, 3> satu_acc_axis = {3.0, 3.0, 3.0};
 float plane_thr = 0.1f;
 double filter_size_surf_min = 0.5, filter_size_map_min = 0.5, fov_deg = 180;
 // double cube_len = 2000;
@@ -73,6 +76,49 @@ void readParameters(std::shared_ptr<rclcpp::Node> & nh)
 
     nh->declare_parameter<double>("mapping.satu_acc", 3.0);
     nh->get_parameter("mapping.satu_acc", satu_acc);
+
+    // 默认严格复用标量参数；该覆盖只给同输入 bag 回放拆分逐轴拒绝路径。
+    std::vector<double> satu_acc_axis_override;
+    nh->declare_parameter(
+      "debug.satu_acc_axis_override", rclcpp::ParameterValue(std::vector<double>()));
+    const auto satu_acc_axis_override_parameter =
+      nh->get_parameter("debug.satu_acc_axis_override");
+    bool has_satu_acc_axis_override = false;
+    if (
+      satu_acc_axis_override_parameter.get_type() ==
+      rclcpp::ParameterType::PARAMETER_DOUBLE_ARRAY) {
+      satu_acc_axis_override = satu_acc_axis_override_parameter.as_double_array();
+      has_satu_acc_axis_override = !satu_acc_axis_override.empty();
+    } else if (
+      satu_acc_axis_override_parameter.get_type() ==
+      rclcpp::ParameterType::PARAMETER_INTEGER_ARRAY) {
+      const auto integer_override = satu_acc_axis_override_parameter.as_integer_array();
+      satu_acc_axis_override.reserve(integer_override.size());
+      for (const auto value : integer_override) {
+        satu_acc_axis_override.push_back(static_cast<double>(value));
+      }
+      has_satu_acc_axis_override = !satu_acc_axis_override.empty();
+    } else {
+      RCLCPP_ERROR(
+        nh->get_logger(),
+        "debug.satu_acc_axis_override 必须是数值数组；忽略该诊断覆盖并回退到 mapping.satu_acc");
+    }
+
+    try {
+      satu_acc_axis = point_lio::resolveSatuAccAxis(satu_acc, satu_acc_axis_override);
+    } catch (const std::invalid_argument & error) {
+      RCLCPP_ERROR(
+        nh->get_logger(),
+        "debug.satu_acc_axis_override 无效：%s；回退到 mapping.satu_acc", error.what());
+      satu_acc_axis = point_lio::resolveSatuAccAxis(satu_acc, std::vector<double>());
+      has_satu_acc_axis_override = false;
+    }
+    if (has_satu_acc_axis_override) {
+      RCLCPP_WARN(
+        nh->get_logger(),
+        "启用仅供同输入回放诊断的逐轴 satu_acc 覆盖：[%.6f, %.6f, %.6f]",
+        satu_acc_axis[0], satu_acc_axis[1], satu_acc_axis[2]);
+    }
 
     nh->declare_parameter<double>("mapping.satu_gyro", 35.0);
     nh->get_parameter("mapping.satu_gyro", satu_gyro);
