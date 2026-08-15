@@ -79,8 +79,13 @@ void readParameters(std::shared_ptr<rclcpp::Node> & nh)
 
     // 默认严格复用标量参数；该覆盖只给同输入 bag 回放拆分逐轴拒绝路径。
     std::vector<double> satu_acc_axis_override;
+    rcl_interfaces::msg::ParameterDescriptor satu_acc_axis_override_descriptor;
+    // ROS 2 CLI 会把 [30,600,600] 推断为整数数组；允许该诊断参数在声明时接受两种数值数组。
+    satu_acc_axis_override_descriptor.dynamic_typing = true;
     nh->declare_parameter(
-      "debug.satu_acc_axis_override", rclcpp::ParameterValue(std::vector<double>()));
+      "debug.satu_acc_axis_override",
+      rclcpp::ParameterValue(std::vector<double>()),
+      satu_acc_axis_override_descriptor);
     const auto satu_acc_axis_override_parameter =
       nh->get_parameter("debug.satu_acc_axis_override");
     bool has_satu_acc_axis_override = false;
