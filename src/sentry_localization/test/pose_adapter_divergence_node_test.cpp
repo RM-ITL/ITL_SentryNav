@@ -345,6 +345,42 @@ TEST_F(PoseAdapterDivergenceNode, DuplicateTimestampPoseIsDroppedWithoutOutput)
     << "单帧丢弃不应误触发散锁存";
 }
 
+// 被丢弃的帧不得成为时钟回拨判据的参考点。
+//
+// `last_odom_time_` 若在丢帧时就被刷新，一个"比丢帧早、但比最后一次有效输出晚"的
+// 乱序亚毫秒戳会被 `onOdom` 误判成时钟回拨，进而 `resetAfterClockRewind()` 清空
+// 检测器历史；该帧随即以"首帧"身份绕过速度门与相对高度门被放行，保护等级静默降到
+// 只剩绝对距离门。真实时钟并没有回拨，日志里那句回拨 WARN 也是假的。
+//
+// 注意这条路径才是该语义唯一可观测的地方：丢帧不推进检测器基线（见
+// `divergence_detector.cpp` 的 kDrop 分支），所以连续亚毫秒帧的 dt 会累积，
+// 第二帧就重新越过 1 ms 被接受 —— "持续丢帧把 health 拖成 healthy" 构造不出来。
+TEST_F(PoseAdapterDivergenceNode, DroppedFrameDoesNotBecomeClockRewindReference)
+{
+  const rclcpp::Time base = harness_->now();
+  harness_->broadcastExtrinsic();
+  harness_->publishOdomAt(0.0, base);
+  settleCounts();
+  ASSERT_GT(harness_->odom_count_, 0) << "基线帧未发布，后面的断言无意义";
+
+  // 相对最后一次有效输出前进 0.9 ms（< 1 ms）：丢弃，且不推进检测器基线。
+  harness_->publishOdomAt(1.0, base + rclcpp::Duration::from_seconds(0.0009));
+  settleCounts();
+  const int odom_before = harness_->odom_count_;
+  const int tf_fake_before = harness_->tf_fake_count_;
+  const int tf_big_before = harness_->tf_big_count_;
+
+  // 比上一个丢弃帧早，但仍比最后一次有效输出晚 0.5 ms。时钟没有回拨，相对有效
+  // 输出也只前进了 0.5 ms，因此这一帧只能同样被丢弃，而不是被当成首帧放行。
+  harness_->publishOdomAt(2.0, base + rclcpp::Duration::from_seconds(0.0005));
+  settleCounts();
+
+  EXPECT_EQ(harness_->odom_count_, odom_before)
+    << "丢弃帧成了回拨基线：乱序亚毫秒帧被误判为回拨后当作首帧放行";
+  EXPECT_EQ(harness_->tf_fake_count_, tf_fake_before) << "同上，动态 TF 也被放行";
+  EXPECT_EQ(harness_->tf_big_count_, tf_big_before) << "同上，动态 TF 也被放行";
+}
+
 TEST_F(PoseAdapterDivergenceZOnly, HealthyResetDoesNotRebaseHeightGate)
 {
   harness_->broadcastExtrinsic();

@@ -129,8 +129,15 @@ void PoseAdapterNode::onOdom(nav_msgs::msg::Odometry::ConstSharedPtr msg)
     resetAfterClockRewind();
   }
   // `received_any_` 用于诊断“是否收到过 LIO”，而 `last_odom_time_` 只记录真正通过
-  // 帧契约、发散门和静态外参检查并产出下游位姿的时间。被丢弃的亚毫秒帧不能刷新
-  // 新鲜度基线，否则持续丢帧时 health 仍会报 healthy，安全门也不会按超时降级。
+  // 帧契约、发散门和静态外参检查并产出下游位姿的时间。被丢弃的帧不能刷新它，因为
+  // 它同时是上面那条回拨判据的参考点：一个比丢帧早、却仍晚于最后一次有效输出的乱序
+  // 戳会被误判成回拨，`resetAfterClockRewind()` 清空检测器历史后，该帧就以“首帧”
+  // 身份绕过速度门与相对高度门发布出去。
+  //
+  // 不要把理由写成“否则持续丢帧时 health 会一直报 healthy”——那个场景构造不出来：
+  // 丢帧不推进检测器基线，连续亚毫秒帧的 dt 会累积，第二帧就重新越过 1 ms 被接受；
+  // 只有完全重复的戳才能持续丢帧，而那时基线刷不刷新都停在同一个值。帧契约失败、
+  // 发散锁存、外参未就绪这三条路径也各有更早的降级分支，轮不到超时判据。
   received_any_ = true;
 
   input_frame_diagnostic_ = validateOdometryFrameContract(
