@@ -14,7 +14,12 @@
 - `map -> odom`：small_gicp（`relocalization`）或恒等静态发布器（`lio_only`），二选一。
 - `odom -> fake_yaw_base`、`fake_yaw_base -> big_yaw_link`：`pose_adapter`。
 - `/odom`：Nav2 使用的 `fake_yaw_base` 里程计。
-- `/localization/status`：输入超时、外参不可用或消息标签不匹配时 degraded。
+- `/localization/status`：输入超时、外参不可用、消息标签不匹配或 LIO 发散时 degraded。
+
+`pose_adapter` 在任何派生输出前检查 LIO 位姿。绝对距离门从首帧起生效；
+重复或小于 `1 ms` 的时间间隔会非锁存地丢弃当前帧，既不发布 `/odom` / 动态
+TF，也不把该帧位置更新为下一帧的速度基线。完整阈值与复位语义见
+`src/sentry_bringup/LAUNCH_ARGS.md`。
 
 Point-LIO 原生 TF 已关闭。`camera_init/body` 是消息边界标签，不是主 TF 树中的真实边；严格数学与物理 frame 定义见 `docs/reference/COORDINATE_TF_CONTRACT.md`。
 

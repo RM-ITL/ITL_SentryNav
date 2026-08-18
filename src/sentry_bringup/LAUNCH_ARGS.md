@@ -122,6 +122,11 @@ Nav2 → /cmd_vel_nav2_result → cmd_vel_adapter → /cmd_vel_gated
 `/localization/status` 降级；
 `safety_gate` 消费该状态后拒绝放行速度，车停住。这是 fail-closed，不是故障。
 
+绝对距离门不需要历史，**从启动或复位后的第一帧就生效**。相邻帧间隔
+`dt < 1 ms` 时无法可靠计算速度：该帧按**非锁存丢帧**处理，不发 `/odom` / 动态
+TF、不清除已累积的超速计数，也不更新位置/时间基线。重复戳若持续，
+既有 `lio_timeout_s` 会在输入戳超时后将健康状态降级。
+
 五个参数（`localization.launch.py` 声明，2026-08-12 起才有 launch 出口，此前只能改代码）：
 
 | 参数 | 默认 | 含义 |
@@ -129,7 +134,7 @@ Nav2 → /cmd_vel_nav2_result → cmd_vel_adapter → /cmd_vel_gated
 | `divergence_max_speed_mps` | `5.0` | 帧间位移速度上限，连续 `speed_hits` 帧超限才判定。`0` 关闭 |
 | `divergence_speed_hits` | `2` | 连续多少帧超速才算数。1 帧易被野值误触发，2 帧代价 0.1 s |
 | `divergence_max_abs_z_m` | `3.0` | 相对**首帧**的 \|z\| 上限。地面机器人。`0` 关闭 |
-| `divergence_max_range_m` | `100.0` | 离 LIO 原点距离上限，慢漂出兜底。`0` 关闭 |
+| `divergence_max_range_m` | `100.0` | 离 LIO 原点距离上限，首帧也检查，慢漂出兜底。`0` 关闭 |
 | `divergence_latch` | `true` | 触发后是否锁存。置 `false` 会在位姿看似正常时报回 healthy |
 
 三道门的**依据强度不一样**，调参前先读 `divergence_detector.hpp` 的类注释第 3 条：

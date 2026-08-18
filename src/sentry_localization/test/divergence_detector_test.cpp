@@ -26,7 +26,7 @@ int feed(DivergenceDetector & d, const std::vector<Sample> & samples)
 {
   for (size_t i = 0; i < samples.size(); ++i) {
     const auto & s = samples[i];
-    if (!d.update(s.t, s.x, s.y, s.z).empty()) {
+    if (d.update(s.t, s.x, s.y, s.z).diverged()) {
       return static_cast<int>(i);
     }
   }
@@ -109,12 +109,12 @@ TEST(DivergenceDetectorTest, SingleOverspeedFrameDoesNotTrip)
   DivergenceLimits limits;
   limits.max_range_m = 0.0;   // 隔离速度门
   DivergenceDetector d{limits};
-  ASSERT_TRUE(d.update(0.0, 0.0, 0.0, 0.0).empty());
-  ASSERT_TRUE(d.update(0.1, 0.0, 0.0, 0.0).empty());
+  ASSERT_TRUE(d.update(0.0, 0.0, 0.0, 0.0).accepted());
+  ASSERT_TRUE(d.update(0.1, 0.0, 0.0, 0.0).accepted());
   // 单帧 10 m/s
-  ASSERT_TRUE(d.update(0.2, 1.0, 0.0, 0.0).empty());
+  ASSERT_TRUE(d.update(0.2, 1.0, 0.0, 0.0).accepted());
   // 回到正常速度，计数清零
-  ASSERT_TRUE(d.update(0.3, 1.05, 0.0, 0.0).empty());
+  ASSERT_TRUE(d.update(0.3, 1.05, 0.0, 0.0).accepted());
   EXPECT_FALSE(d.diverged());
 }
 
@@ -123,22 +123,38 @@ TEST(DivergenceDetectorTest, TwoConsecutiveOverspeedFramesTrip)
   DivergenceLimits limits;
   limits.max_range_m = 0.0;
   DivergenceDetector d{limits};
-  ASSERT_TRUE(d.update(0.0, 0.0, 0.0, 0.0).empty());
-  ASSERT_TRUE(d.update(0.1, 1.0, 0.0, 0.0).empty());     // 10 m/s，第 1 次
-  EXPECT_FALSE(d.update(0.2, 2.0, 0.0, 0.0).empty());    // 10 m/s，第 2 次 -> 触发
+  ASSERT_TRUE(d.update(0.0, 0.0, 0.0, 0.0).accepted());
+  ASSERT_TRUE(d.update(0.1, 1.0, 0.0, 0.0).accepted());    // 10 m/s，第 1 次
+  EXPECT_TRUE(d.update(0.2, 2.0, 0.0, 0.0).diverged());    // 10 m/s，第 2 次 -> 触发
   EXPECT_TRUE(d.diverged());
 }
 
-TEST(DivergenceDetectorTest, DuplicateTimestampDoesNotFabricateSpeed)
+TEST(DivergenceDetectorTest, DuplicateTimestampIsDroppedWithoutMovingSpeedBasis)
 {
-  // dt = 0 时不能除出无穷大速度，也不能让上一帧的计数继续累积。
+  // dt = 0 的帧不能发布，也不能把它的异常位置变成下一帧的速度基线。
   DivergenceLimits limits;
   limits.max_range_m = 0.0;
   DivergenceDetector d{limits};
-  ASSERT_TRUE(d.update(1.0, 0.0, 0.0, 0.0).empty());
-  ASSERT_TRUE(d.update(1.0, 5.0, 0.0, 0.0).empty());
-  ASSERT_TRUE(d.update(1.0, 9.0, 0.0, 0.0).empty());
-  EXPECT_FALSE(d.diverged());
+  ASSERT_TRUE(d.update(1.0, 0.0, 0.0, 0.0).accepted());
+  const auto dropped = d.update(1.0, 5.0, 0.0, 0.0);
+  ASSERT_TRUE(dropped.dropped());
+  EXPECT_NE(dropped.diagnostic.find("timestamp interval"), std::string::npos);
+
+  // 丢弃帧若错误前移了基线，下面两帧只有 1 m/s，不会发散。
+  // 正确基线仍是 x=0，两帧都是 6 m/s，第二帧必须触发。
+  ASSERT_TRUE(d.update(2.0, 6.0, 0.0, 0.0).accepted());
+  EXPECT_TRUE(d.update(3.0, 12.0, 0.0, 0.0).diverged());
+}
+
+TEST(DivergenceDetectorTest, SubMillisecondTimestampIsDroppedWithoutMovingSpeedBasis)
+{
+  DivergenceLimits limits;
+  limits.max_range_m = 0.0;
+  DivergenceDetector d{limits};
+  ASSERT_TRUE(d.update(1.0, 0.0, 0.0, 0.0).accepted());
+  EXPECT_TRUE(d.update(1.0005, 5.0, 0.0, 0.0).dropped());
+  ASSERT_TRUE(d.update(2.0, 6.0, 0.0, 0.0).accepted());
+  EXPECT_TRUE(d.update(3.0, 12.0, 0.0, 0.0).diverged());
 }
 
 // ---- 其它门 ----
@@ -146,13 +162,13 @@ TEST(DivergenceDetectorTest, DuplicateTimestampDoesNotFabricateSpeed)
 TEST(DivergenceDetectorTest, NonFiniteTripsImmediately)
 {
   DivergenceDetector d{DivergenceLimits{}};
-  const std::string r = d.update(0.0, std::numeric_limits<double>::quiet_NaN(), 0.0, 0.0);
-  EXPECT_FALSE(r.empty());
+  const auto result = d.update(0.0, std::numeric_limits<double>::quiet_NaN(), 0.0, 0.0);
+  EXPECT_TRUE(result.diverged());
   EXPECT_TRUE(d.diverged());
-  EXPECT_NE(r.find("non-finite"), std::string::npos);
+  EXPECT_NE(result.diagnostic.find("non-finite"), std::string::npos);
 
   DivergenceDetector d2{DivergenceLimits{}};
-  EXPECT_FALSE(d2.update(0.0, 0.0, std::numeric_limits<double>::infinity(), 0.0).empty());
+  EXPECT_TRUE(d2.update(0.0, 0.0, std::numeric_limits<double>::infinity(), 0.0).diverged());
 }
 
 TEST(DivergenceDetectorTest, HeightGateTripsOnSlowClimb)
@@ -164,7 +180,7 @@ TEST(DivergenceDetectorTest, HeightGateTripsOnSlowClimb)
   int idx = -1;
   for (int i = 0; i < 200; ++i) {
     const double t = 0.1 * i;
-    if (!d.update(t, 0.0, 0.0, 0.05 * i).empty()) {   // 0.5 m/s 上升，不超速度门
+    if (d.update(t, 0.0, 0.0, 0.05 * i).diverged()) {  // 0.5 m/s 上升，不超速度门
       idx = i;
       break;
     }
@@ -180,9 +196,17 @@ TEST(DivergenceDetectorTest, HeightGateIsRelativeToFirstSample)
   DivergenceLimits limits;
   limits.max_range_m = 0.0;
   DivergenceDetector d{limits};
-  EXPECT_TRUE(d.update(0.0, 0.0, 0.0, 10.0).empty());
-  EXPECT_TRUE(d.update(0.1, 0.0, 0.0, 10.2).empty());
+  EXPECT_TRUE(d.update(0.0, 0.0, 0.0, 10.0).accepted());
+  EXPECT_TRUE(d.update(0.1, 0.0, 0.0, 10.2).accepted());
   EXPECT_FALSE(d.diverged());
+}
+
+TEST(DivergenceDetectorTest, RangeGateChecksFirstFrame)
+{
+  DivergenceDetector d{DivergenceLimits{}};
+  const auto result = d.update(0.0, 101.0, 0.0, 0.0);
+  EXPECT_TRUE(result.diverged());
+  EXPECT_NE(result.diagnostic.find("range from lio origin"), std::string::npos);
 }
 
 TEST(DivergenceDetectorTest, RangeGateCatchesSlowDriftOut)
@@ -225,14 +249,14 @@ TEST(DivergenceDetectorTest, LatchesEvenWhenPoseLooksNormalAgain)
   DivergenceLimits limits;
   limits.max_range_m = 0.0;
   DivergenceDetector d{limits};
-  ASSERT_TRUE(d.update(0.0, 0.0, 0.0, 0.0).empty());
-  ASSERT_TRUE(d.update(0.1, 1.0, 0.0, 0.0).empty());
-  ASSERT_FALSE(d.update(0.2, 2.0, 0.0, 0.0).empty());
+  ASSERT_TRUE(d.update(0.0, 0.0, 0.0, 0.0).accepted());
+  ASSERT_TRUE(d.update(0.1, 1.0, 0.0, 0.0).accepted());
+  ASSERT_TRUE(d.update(0.2, 2.0, 0.0, 0.0).diverged());
   ASSERT_TRUE(d.diverged());
 
   // 位姿回到原点且静止：看起来完全正常，但必须继续报发散。
   for (int i = 0; i < 50; ++i) {
-    EXPECT_FALSE(d.update(0.3 + 0.1 * i, 0.0, 0.0, 0.0).empty());
+    EXPECT_TRUE(d.update(0.3 + 0.1 * i, 0.0, 0.0, 0.0).diverged());
   }
   EXPECT_TRUE(d.diverged());
 }
@@ -243,27 +267,27 @@ TEST(DivergenceDetectorTest, UnlatchedModeCanRecover)
   limits.latch = false;
   limits.max_range_m = 0.0;
   DivergenceDetector d{limits};
-  ASSERT_TRUE(d.update(0.0, 0.0, 0.0, 0.0).empty());
-  ASSERT_TRUE(d.update(0.1, 1.0, 0.0, 0.0).empty());
-  ASSERT_FALSE(d.update(0.2, 2.0, 0.0, 0.0).empty());
+  ASSERT_TRUE(d.update(0.0, 0.0, 0.0, 0.0).accepted());
+  ASSERT_TRUE(d.update(0.1, 1.0, 0.0, 0.0).accepted());
+  ASSERT_TRUE(d.update(0.2, 2.0, 0.0, 0.0).diverged());
   // 速度回到正常后不再报错。
-  EXPECT_TRUE(d.update(0.3, 2.05, 0.0, 0.0).empty());
+  EXPECT_TRUE(d.update(0.3, 2.05, 0.0, 0.0).accepted());
   EXPECT_FALSE(d.diverged());
 }
 
 TEST(DivergenceDetectorTest, ResetClearsLatch)
 {
   DivergenceDetector d{DivergenceLimits{}};
-  ASSERT_TRUE(d.update(0.0, 0.0, 0.0, 0.0).empty());
-  ASSERT_TRUE(d.update(0.1, 1.0, 0.0, 0.0).empty());
-  ASSERT_FALSE(d.update(0.2, 2.0, 0.0, 0.0).empty());
+  ASSERT_TRUE(d.update(0.0, 0.0, 0.0, 0.0).accepted());
+  ASSERT_TRUE(d.update(0.1, 1.0, 0.0, 0.0).accepted());
+  ASSERT_TRUE(d.update(0.2, 2.0, 0.0, 0.0).diverged());
   ASSERT_TRUE(d.diverged());
 
   d.reset();
   EXPECT_FALSE(d.diverged());
   EXPECT_TRUE(d.reason().empty());
   // 复位后首帧重新建立基准，不能拿旧位姿算速度。
-  EXPECT_TRUE(d.update(0.3, 100.0, 0.0, 0.0).empty());
+  EXPECT_TRUE(d.update(0.3, 100.0, 0.0, 0.0).accepted());
 }
 
 // ---- 四元数合法性 ----
@@ -275,21 +299,21 @@ TEST(DivergenceDetectorTest, ResetClearsLatch)
 TEST(DivergenceDetectorTest, NonFiniteOrientationTripsImmediately)
 {
   DivergenceDetector d{DivergenceLimits{}};
-  const std::string diag = d.update(
+  const auto result = d.update(
     0.0, 0.0, 0.0, 0.0, std::numeric_limits<double>::quiet_NaN(), 0.0, 0.0, 1.0);
-  EXPECT_FALSE(diag.empty());
+  EXPECT_TRUE(result.diverged());
   EXPECT_TRUE(d.diverged());
-  EXPECT_NE(diag.find("orientation"), std::string::npos);
+  EXPECT_NE(result.diagnostic.find("orientation"), std::string::npos);
 }
 
 TEST(DivergenceDetectorTest, DegenerateZeroQuaternionTrips)
 {
   // 全零四元数在 tf2 归一化时会变成 NaN，整棵 TF 树跟着烂掉。
   DivergenceDetector d{DivergenceLimits{}};
-  const std::string diag = d.update(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
-  EXPECT_FALSE(diag.empty());
+  const auto result = d.update(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+  EXPECT_TRUE(result.diverged());
   EXPECT_TRUE(d.diverged());
-  EXPECT_NE(diag.find("norm"), std::string::npos);
+  EXPECT_NE(result.diagnostic.find("norm"), std::string::npos);
 }
 
 TEST(DivergenceDetectorTest, NormalizedQuaternionDoesNotTrip)
@@ -297,7 +321,7 @@ TEST(DivergenceDetectorTest, NormalizedQuaternionDoesNotTrip)
   // 绕 z 转 90° 的单位四元数：正常输出不得误触发。
   DivergenceDetector d{DivergenceLimits{}};
   const double s = std::sqrt(0.5);
-  EXPECT_TRUE(d.update(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, s, s).empty());
+  EXPECT_TRUE(d.update(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, s, s).accepted());
   EXPECT_FALSE(d.diverged());
 }
 
@@ -305,7 +329,7 @@ TEST(DivergenceDetectorTest, OrientationDefaultsToIdentityWhenOmitted)
 {
   // 省略四元数的重载按单位四元数处理，纯位置用例不受姿态检查影响。
   DivergenceDetector d{DivergenceLimits{}};
-  EXPECT_TRUE(d.update(0.0, 0.0, 0.0, 0.0).empty());
+  EXPECT_TRUE(d.update(0.0, 0.0, 0.0, 0.0).accepted());
   EXPECT_FALSE(d.diverged());
 }
 
@@ -319,9 +343,9 @@ TEST(DivergenceDetectorTest, OrientationDefaultsToIdentityWhenOmitted)
 TEST(DivergenceDetectorTest, ResetHistoryKeepsLatch)
 {
   DivergenceDetector d{DivergenceLimits{}};
-  ASSERT_TRUE(d.update(0.0, 0.0, 0.0, 0.0).empty());
-  ASSERT_TRUE(d.update(0.1, 1.0, 0.0, 0.0).empty());
-  ASSERT_FALSE(d.update(0.2, 2.0, 0.0, 0.0).empty());
+  ASSERT_TRUE(d.update(0.0, 0.0, 0.0, 0.0).accepted());
+  ASSERT_TRUE(d.update(0.1, 1.0, 0.0, 0.0).accepted());
+  ASSERT_TRUE(d.update(0.2, 2.0, 0.0, 0.0).diverged());
   ASSERT_TRUE(d.diverged());
   const std::string latched_reason = d.reason();
 
@@ -330,7 +354,9 @@ TEST(DivergenceDetectorTest, ResetHistoryKeepsLatch)
   EXPECT_EQ(d.reason(), latched_reason) << "锁存原因必须原样保留，供健康诊断复述";
 
   // 新纪元的帧照样被锁存挡住，返回的仍是原锁存原因。
-  EXPECT_EQ(d.update(0.0, 0.0, 0.0, 0.0), latched_reason);
+  const auto result = d.update(0.0, 0.0, 0.0, 0.0);
+  EXPECT_TRUE(result.diverged());
+  EXPECT_EQ(result.diagnostic, latched_reason);
 }
 
 TEST(DivergenceDetectorTest, ResetHistoryDropsStaleVelocityBasis)
@@ -341,18 +367,18 @@ TEST(DivergenceDetectorTest, ResetHistoryDropsStaleVelocityBasis)
   limits.latch = false;  // 隔离出"历史"这一维，不让锁存干扰断言
   DivergenceDetector d{limits};
 
-  ASSERT_TRUE(d.update(100.0, 0.0, 0.0, 0.0).empty());
-  ASSERT_TRUE(d.update(100.1, 0.05, 0.0, 0.0).empty());
+  ASSERT_TRUE(d.update(100.0, 0.0, 0.0, 0.0).accepted());
+  ASSERT_TRUE(d.update(100.1, 0.05, 0.0, 0.0).accepted());
   ASSERT_FALSE(d.diverged());
 
   d.resetHistory();
 
   // 回拨到 t=0 且位置跳到 50 m 外：若 prev 没被丢掉，这一帧会算出天文数字的速度。
   // 丢掉之后它只是"新基准的首帧"，不产生任何判定。
-  EXPECT_TRUE(d.update(0.0, 50.0, 0.0, 0.0).empty());
+  EXPECT_TRUE(d.update(0.0, 50.0, 0.0, 0.0).accepted());
   EXPECT_FALSE(d.diverged());
   // 紧接着的正常帧也不该触发（基准已重建）。
-  EXPECT_TRUE(d.update(0.1, 50.05, 0.0, 0.0).empty());
+  EXPECT_TRUE(d.update(0.1, 50.05, 0.0, 0.0).accepted());
   EXPECT_FALSE(d.diverged());
 }
 
@@ -364,16 +390,16 @@ TEST(DivergenceDetectorTest, ResetHistoryRebasesHeightGate)
   limits.max_range_m = 0.0;
   DivergenceDetector d{limits};
 
-  ASSERT_TRUE(d.update(0.0, 0.0, 0.0, 10.0).empty());
-  ASSERT_TRUE(d.update(0.1, 0.0, 0.0, 11.0).empty());
+  ASSERT_TRUE(d.update(0.0, 0.0, 0.0, 10.0).accepted());
+  ASSERT_TRUE(d.update(0.1, 0.0, 0.0, 11.0).accepted());
   ASSERT_FALSE(d.diverged());
 
   d.resetHistory();
 
   // 新纪元从 z=100 起步：相对**新**基准没超，不该触发。
-  EXPECT_TRUE(d.update(0.0, 0.0, 0.0, 100.0).empty());
-  EXPECT_TRUE(d.update(0.1, 0.0, 0.0, 101.0).empty());
+  EXPECT_TRUE(d.update(0.0, 0.0, 0.0, 100.0).accepted());
+  EXPECT_TRUE(d.update(0.1, 0.0, 0.0, 101.0).accepted());
   EXPECT_FALSE(d.diverged());
   // 相对新基准超过 3.0 m 才触发。
-  EXPECT_FALSE(d.update(0.2, 0.0, 0.0, 104.0).empty());
+  EXPECT_TRUE(d.update(0.2, 0.0, 0.0, 104.0).diverged());
 }

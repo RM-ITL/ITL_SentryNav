@@ -146,16 +146,22 @@ void PoseAdapterNode::onOdom(nav_msgs::msg::Odometry::ConstSharedPtr msg)
   // 这里用的是 **LIO 原始位姿**，不是反推后的 fake pose —— 反推是刚体变换，
   // 不会把发散变小，但用原始值可以让阈值直接对应 Point-LIO 的输出。
   const bool was_diverged = divergence_.diverged();
-  const std::string divergence_diagnostic = divergence_.update(
+  const DivergenceResult divergence_result = divergence_.update(
     incoming_time.seconds(), msg->pose.pose.position.x, msg->pose.pose.position.y,
     msg->pose.pose.position.z, msg->pose.pose.orientation.x, msg->pose.pose.orientation.y,
     msg->pose.pose.orientation.z, msg->pose.pose.orientation.w);
-  if (!divergence_diagnostic.empty()) {
+  if (divergence_result.diverged()) {
     if (!was_diverged) {
       RCLCPP_ERROR(
         get_logger(), "%s；停止发布 /odom 与动态 TF，定位状态降级",
-        divergence_diagnostic.c_str());
+        divergence_result.diagnostic.c_str());
     }
+    return;
+  }
+  if (divergence_result.dropped()) {
+    RCLCPP_WARN_THROTTLE(
+      get_logger(), *get_clock(), 2000, "%s；本帧不发布 /odom 与动态 TF",
+      divergence_result.diagnostic.c_str());
     return;
   }
 

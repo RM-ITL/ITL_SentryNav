@@ -67,6 +67,23 @@ struct DivergenceLimits
   bool latch = true;
 };
 
+enum class DivergenceDecision
+{
+  kAccept,
+  kDrop,
+  kDiverged,
+};
+
+struct DivergenceResult
+{
+  DivergenceDecision decision{DivergenceDecision::kAccept};
+  std::string diagnostic;
+
+  bool accepted() const { return decision == DivergenceDecision::kAccept; }
+  bool dropped() const { return decision == DivergenceDecision::kDrop; }
+  bool diverged() const { return decision == DivergenceDecision::kDiverged; }
+};
+
 /// LIO 发散检测器（纯逻辑，不依赖 ROS）。
 ///
 /// **定位：平移失控保护器 + 位姿合法性检查，不是通用位姿可信度监控。**
@@ -107,8 +124,8 @@ public:
   DivergenceDetector() = default;
   explicit DivergenceDetector(const DivergenceLimits & limits);
 
-  /// 送入一帧 LIO 位姿。返回空字符串表示正常，否则为可直接用于健康诊断的文本。
-  /// 已锁存时不再重新计算，直接返回锁存的原因。
+  /// 送入一帧 LIO 位姿。调用方必须区分三种结果：接受、瞬时丢帧、发散。
+  /// 已锁存时不再重新计算，直接返回 kDiverged 和锁存原因。
   ///
   /// 四元数参数可省，省略时按单位四元数处理（纯位置用例与单测用）。节点侧**必须**
   /// 传真实四元数：`pose_adapter` 随后会把它交给 `tf2::fromMsg` 算 TF，
@@ -117,7 +134,7 @@ public:
   ///
   /// ⚠ 这里只挡**四元数本身不合法**，不挡"姿态估计漂了"。姿态漂移需要外部参考
   /// （重力方向、地图匹配残差）才能判，本检测器不承担，见类注释的定位说明。
-  std::string update(
+  DivergenceResult update(
     double stamp_s, double x, double y, double z, double qx = 0.0, double qy = 0.0,
     double qz = 0.0, double qw = 1.0);
 

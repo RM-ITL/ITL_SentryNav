@@ -1,14 +1,14 @@
 // 节点级集成测试：用假 LIO odometry 驱动真实 PoseAdapterNode，验证发散门控的
 // **运行时行为**，而不只是 DivergenceDetector 这个纯逻辑类。
 //
-// 为什么需要它：divergence_detector_test.cpp 有 21 条用例，但全部只测那个类本身。
+// 为什么需要它：divergence_detector_test.cpp 有 23 条用例，但全部只测那个类本身。
 // 以下环节此前**零覆盖**，唯一证据是 2026-08-09 那两次手工仿真跑：
 //   - 发散后 /odom 与两条动态 TF 是否真的停发
 //   - /localization/status 是否降级、diagnostic 文本对不对
 //   - 时钟回拨后锁存是否**保留**（这是 2026-08-12 定死的语义分歧点）
 //   - ~/reset_divergence 是否真能解锁并让整条链恢复
 //   - 节点是否把姿态合法性检查真正接到 TF/odom 输出之前
-// 而这四处正是"车停住但没人知道为什么"的故障域。
+// 这些环节正是"车停住但没人知道为什么"的故障域。
 //
 // 不需要 Gazebo：自己广播 big_yaw_link -> mid360_imu_frame 静态外参、自己发
 // /aft_mapped_to_init 即可，因此可以放进 ament_add_gtest 常规跑。
@@ -88,8 +88,15 @@ public:
   /// stamp_offset_s < 0 表示这一帧的戳比上一帧早，用来制造"时钟回拨"。
   void publishOdom(double x, double stamp_offset_s = 0.0, double z = 0.0)
   {
+    publishOdomAt(
+      x, rclcpp::Time(now()) + rclcpp::Duration::from_seconds(stamp_offset_s), z);
+  }
+
+  /// 用指定时间戳发布，供重复戳/亚毫秒戳的边界回归测试使用。
+  void publishOdomAt(double x, const rclcpp::Time & stamp, double z = 0.0)
+  {
     nav_msgs::msg::Odometry msg;
-    msg.header.stamp = rclcpp::Time(now()) + rclcpp::Duration::from_seconds(stamp_offset_s);
+    msg.header.stamp = stamp;
     msg.header.frame_id = "camera_init";
     msg.child_frame_id = "body";
     msg.pose.pose.position.x = x;
@@ -289,6 +296,54 @@ protected:
     return options;
   }
 };
+
+// 绝对距离门不得依赖历史：adapter 刚启动时收到的第一帧已在场外，
+// 这一帧必须直接锁存，不能先流入 Nav2 再等第二帧拦截。
+TEST_F(PoseAdapterDivergenceNode, FirstOutOfRangePoseIsGatedBeforeAnyOutput)
+{
+  harness_->broadcastExtrinsic();
+  harness_->publishOdom(101.0);
+  for (int i = 0; i < 30; ++i) {
+    exec_.spin_some(std::chrono::milliseconds(5));
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  settleCounts();
+
+  EXPECT_EQ(harness_->odom_count_, 0) << "超界首帧不得发布 /odom";
+  EXPECT_EQ(harness_->tf_fake_count_, 0) << "超界首帧不得发布动态 TF";
+  EXPECT_EQ(harness_->tf_big_count_, 0) << "超界首帧不得发布动态 TF";
+  EXPECT_FALSE(harness_->last_healthy_);
+  EXPECT_NE(harness_->last_diagnostic_.find("range from lio origin"), std::string::npos);
+}
+
+// 重复时间戳不是发散锁存，但该帧也不能被发布；否则无法计算物理速度的
+// 位置跳变会进入 /odom 与 TF buffer。
+TEST_F(PoseAdapterDivergenceNode, DuplicateTimestampPoseIsDroppedWithoutOutput)
+{
+  const rclcpp::Time stamp = harness_->now();
+  harness_->broadcastExtrinsic();
+  harness_->publishOdomAt(0.0, stamp);
+  for (int i = 0; i < 20; ++i) {
+    exec_.spin_some(std::chrono::milliseconds(5));
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  settleCounts();
+  ASSERT_GT(harness_->odom_count_, 0) << "首帧基线未建立，丢帧断言无意义";
+  ASSERT_GT(harness_->tf_fake_count_, 0);
+  ASSERT_GT(harness_->tf_big_count_, 0);
+  const int odom_before = harness_->odom_count_;
+  const int tf_fake_before = harness_->tf_fake_count_;
+  const int tf_big_before = harness_->tf_big_count_;
+
+  harness_->publishOdomAt(5.0, stamp);
+  settleCounts();
+
+  EXPECT_EQ(harness_->odom_count_, odom_before) << "重复戳帧不得发布 /odom";
+  EXPECT_EQ(harness_->tf_fake_count_, tf_fake_before) << "重复戳帧不得发布动态 TF";
+  EXPECT_EQ(harness_->tf_big_count_, tf_big_before) << "重复戳帧不得发布动态 TF";
+  EXPECT_EQ(harness_->last_diagnostic_.find("diverged"), std::string::npos)
+    << "单帧丢弃不应误触发散锁存";
+}
 
 TEST_F(PoseAdapterDivergenceZOnly, HealthyResetDoesNotRebaseHeightGate)
 {
