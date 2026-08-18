@@ -128,7 +128,9 @@ void PoseAdapterNode::onOdom(nav_msgs::msg::Odometry::ConstSharedPtr msg)
     RCLCPP_WARN(get_logger(), "检测到 LIO 时间戳回拨，清空动态定位状态并重新锁定 yaw");
     resetAfterClockRewind();
   }
-  last_odom_time_ = incoming_time;
+  // `received_any_` 用于诊断“是否收到过 LIO”，而 `last_odom_time_` 只记录真正通过
+  // 帧契约、发散门和静态外参检查并产出下游位姿的时间。被丢弃的亚毫秒帧不能刷新
+  // 新鲜度基线，否则持续丢帧时 health 仍会报 healthy，安全门也不会按超时降级。
   received_any_ = true;
 
   input_frame_diagnostic_ = validateOdometryFrameContract(
@@ -207,6 +209,10 @@ void PoseAdapterNode::onOdom(nav_msgs::msg::Odometry::ConstSharedPtr msg)
   // twist 从 LIO body 旋转到 fake_yaw_base，covariance 继承上游。
   const tf2::Transform fake_to_liobody = r.fake_to_big * liobody_to_big_.inverse();
   odom_pub_->publish(makeFakeOdometry(*msg, r, fake_to_liobody, odom_frame_, fake_base_frame_));
+
+  // 只有两条动态 TF 和 /odom 都已提交后，才把该帧作为“最后一次有效输出”。这个
+  // 提交点同时作为后续时钟回拨检测的参考，避免 drop/非法帧的时间戳污染基线。
+  last_odom_time_ = incoming_time;
 }
 
 void PoseAdapterNode::onHealthTick()
