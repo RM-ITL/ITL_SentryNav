@@ -76,8 +76,7 @@ void readParameters(std::shared_ptr<rclcpp::Node> & nh)
 
     nh->declare_parameter<double>("mapping.satu_acc", 3.0);
     nh->get_parameter("mapping.satu_acc", satu_acc);
-    const auto scalar_satu_acc_axis =
-      point_lio::resolveSatuAccAxis(satu_acc, std::vector<double>());
+    point_lio::validatePositiveFiniteParameter(satu_acc, "mapping.satu_acc");
 
     // 默认严格复用标量参数；该覆盖只给同输入 bag 回放拆分逐轴拒绝路径。
     std::vector<double> satu_acc_axis_override;
@@ -106,20 +105,11 @@ void readParameters(std::shared_ptr<rclcpp::Node> & nh)
       }
       has_satu_acc_axis_override = !satu_acc_axis_override.empty();
     } else {
-      RCLCPP_ERROR(
-        nh->get_logger(),
-        "debug.satu_acc_axis_override 必须是数值数组；忽略该诊断覆盖并回退到 mapping.satu_acc");
+      throw std::invalid_argument(
+        "debug.satu_acc_axis_override 必须是整数数组或浮点数组");
     }
 
-    try {
-      satu_acc_axis = point_lio::resolveSatuAccAxis(satu_acc, satu_acc_axis_override);
-    } catch (const std::invalid_argument & error) {
-      RCLCPP_ERROR(
-        nh->get_logger(),
-        "debug.satu_acc_axis_override 无效：%s；回退到 mapping.satu_acc", error.what());
-      satu_acc_axis = scalar_satu_acc_axis;
-      has_satu_acc_axis_override = false;
-    }
+    satu_acc_axis = point_lio::resolveSatuAccAxis(satu_acc, satu_acc_axis_override);
     if (has_satu_acc_axis_override) {
       RCLCPP_WARN(
         nh->get_logger(),
@@ -279,6 +269,16 @@ void readParameters(std::shared_ptr<rclcpp::Node> & nh)
 
     nh->declare_parameter<std::vector<double>>("mapping.extrinsic_R", std::vector<double>());
     nh->get_parameter("mapping.extrinsic_R", extrinR);
+
+    point_lio::validateFixedSizeFiniteVectorParameter(gravity, 3U, "mapping.gravity");
+    point_lio::validateFixedSizeFiniteVectorParameter(
+      gravity_init, 3U, "mapping.gravity_init");
+    point_lio::validateFixedSizeFiniteVectorParameter(extrinT, 3U, "mapping.extrinsic_T");
+    point_lio::validateFixedSizeFiniteVectorParameter(extrinR, 9U, "mapping.extrinsic_R");
+    if (enable_prior_pcd) {
+      point_lio::validateFixedSizeFiniteVectorParameter(
+        init_pose, 3U, "prior_pcd.init_pose");
+    }
 
     nh->declare_parameter<bool>("odometry.publish_odometry_without_downsample", false);
     nh->get_parameter(

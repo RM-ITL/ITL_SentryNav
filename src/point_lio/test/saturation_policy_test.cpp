@@ -33,6 +33,28 @@ TEST(SaturationPolicy, RejectsInvalidScalarThreshold)
   }
 }
 
+TEST(SaturationPolicy, AcceptsFixedSizeFiniteVectorParameter)
+{
+  EXPECT_NO_THROW(point_lio::validateFixedSizeFiniteVectorParameter(
+    std::vector<double>{0.0, 0.0, -9.81}, 3U, "mapping.gravity"));
+}
+
+TEST(SaturationPolicy, RejectsMalformedFixedSizeFiniteVectorParameter)
+{
+  EXPECT_THROW(
+    point_lio::validateFixedSizeFiniteVectorParameter(
+      std::vector<double>{0.0, -9.81}, 3U, "mapping.gravity"),
+    std::invalid_argument);
+  EXPECT_THROW(
+    point_lio::validateFixedSizeFiniteVectorParameter(
+      std::vector<double>{
+        1.0, 0.0, 0.0,
+        0.0, std::numeric_limits<double>::quiet_NaN(), 0.0,
+        0.0, 0.0, 1.0},
+      9U, "mapping.extrinsic_R"),
+    std::invalid_argument);
+}
+
 TEST(SaturationPolicy, RejectsNonFiniteRawImuVectors)
 {
   const std::array<double, 3> finite_angular_velocity{0.1, 0.2, 0.3};

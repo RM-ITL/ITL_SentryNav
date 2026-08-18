@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -17,6 +18,25 @@ inline void validatePositiveFiniteParameter(
 {
   if (!std::isfinite(value) || value <= 0.0) {
     throw std::invalid_argument(std::string(parameter_name) + " 必须是有限正数");
+  }
+}
+
+inline void validateFixedSizeFiniteVectorParameter(
+  const std::vector<double> & values,
+  const std::size_t expected_size,
+  const char * const parameter_name)
+{
+  const std::string requirement =
+    std::string(parameter_name) + " 必须恰好包含 " +
+    std::to_string(expected_size) + " 个有限数";
+  if (values.size() != expected_size) {
+    throw std::invalid_argument(
+      requirement + "（实际 " + std::to_string(values.size()) + " 个）");
+  }
+  for (const double value : values) {
+    if (!std::isfinite(value)) {
+      throw std::invalid_argument(requirement);
+    }
   }
 }
 

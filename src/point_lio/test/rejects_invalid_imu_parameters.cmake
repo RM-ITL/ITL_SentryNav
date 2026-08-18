@@ -1,19 +1,10 @@
-foreach(
-  point_lio_parameter
-  IN ITEMS
-    mapping.satu_acc
-    mapping.satu_gyro
-    mapping.acc_norm
-)
+function(expect_point_lio_startup_rejected case_name expected_message)
   execute_process(
-    COMMAND
-      "${POINT_LIO_EXECUTABLE}"
-      --ros-args
-      -p
-      "${point_lio_parameter}:=0.0"
+    COMMAND "${POINT_LIO_EXECUTABLE}" ${ARGN}
     RESULT_VARIABLE point_lio_result
     OUTPUT_VARIABLE point_lio_stdout
     ERROR_VARIABLE point_lio_stderr
+    TIMEOUT 5
   )
 
   set(point_lio_output "${point_lio_stdout}\n${point_lio_stderr}")
@@ -21,21 +12,84 @@ foreach(
   if(NOT point_lio_result EQUAL 1)
     message(
       FATAL_ERROR
-      "Point-LIO 拒绝 ${point_lio_parameter}=0.0 时退出码应为 1，实际为 ${point_lio_result}"
+      "Point-LIO 拒绝 ${case_name} 时退出码应为 1，实际为 ${point_lio_result}：\n${point_lio_output}"
     )
   endif()
 
-  if(NOT point_lio_output MATCHES "${point_lio_parameter} 必须是有限正数")
+  if(NOT point_lio_output MATCHES "${expected_message}")
     message(
       FATAL_ERROR
-      "Point-LIO 未输出 ${point_lio_parameter} 的预期参数校验错误：\n${point_lio_output}"
+      "Point-LIO 未输出 ${case_name} 的预期参数校验错误 [${expected_message}]：\n${point_lio_output}"
     )
   endif()
 
   if(point_lio_output MATCHES "Segmentation fault")
     message(
       FATAL_ERROR
-      "Point-LIO 在拒绝 ${point_lio_parameter} 后发生了段错误：\n${point_lio_output}"
+      "Point-LIO 在拒绝 ${case_name} 后发生了段错误：\n${point_lio_output}"
     )
   endif()
+endfunction()
+
+foreach(
+  point_lio_parameter
+  IN ITEMS
+    mapping.satu_acc
+    mapping.satu_gyro
+    mapping.acc_norm
+)
+  expect_point_lio_startup_rejected(
+    "${point_lio_parameter}=0.0"
+    "${point_lio_parameter} 必须是有限正数"
+    --ros-args -p "${point_lio_parameter}:=0.0"
+  )
 endforeach()
+
+expect_point_lio_startup_rejected(
+  "缺少 mapping.gravity"
+  "mapping.gravity 必须恰好包含 3 个有限数"
+)
+
+expect_point_lio_startup_rejected(
+  "mapping.gravity_init 长度错误"
+  "mapping.gravity_init 必须恰好包含 3 个有限数"
+  --ros-args
+  -p "mapping.gravity:=[0.0,0.0,-9.81]"
+  -p "mapping.gravity_init:=[0.0,-9.81]"
+)
+
+expect_point_lio_startup_rejected(
+  "mapping.extrinsic_T 长度错误"
+  "mapping.extrinsic_T 必须恰好包含 3 个有限数"
+  --ros-args
+  -p "mapping.gravity:=[0.0,0.0,-9.81]"
+  -p "mapping.gravity_init:=[0.0,0.0,-9.81]"
+  -p "mapping.extrinsic_T:=[0.0,0.0]"
+)
+
+expect_point_lio_startup_rejected(
+  "mapping.extrinsic_R 长度错误"
+  "mapping.extrinsic_R 必须恰好包含 9 个有限数"
+  --ros-args
+  -p "mapping.gravity:=[0.0,0.0,-9.81]"
+  -p "mapping.gravity_init:=[0.0,0.0,-9.81]"
+  -p "mapping.extrinsic_T:=[0.0,0.0,0.0]"
+  -p "mapping.extrinsic_R:=[1.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0]"
+)
+
+expect_point_lio_startup_rejected(
+  "启用 prior PCD 但缺少 init_pose"
+  "prior_pcd.init_pose 必须恰好包含 3 个有限数"
+  --ros-args
+  -p "prior_pcd.enable:=true"
+  -p "mapping.gravity:=[0.0,0.0,-9.81]"
+  -p "mapping.gravity_init:=[0.0,0.0,-9.81]"
+  -p "mapping.extrinsic_T:=[0.0,0.0,0.0]"
+  -p "mapping.extrinsic_R:=[1.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,1.0]"
+)
+
+expect_point_lio_startup_rejected(
+  "debug.satu_acc_axis_override 长度错误"
+  "逐轴 satu_acc 覆盖必须恰好包含三个值"
+  --ros-args -p "debug.satu_acc_axis_override:=[30,600]"
+)
