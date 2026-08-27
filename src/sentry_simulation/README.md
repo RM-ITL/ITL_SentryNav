@@ -341,10 +341,12 @@ ros2 run sentry_simulation verify_imu_consistency --ros-args \
   -p use_sim_time:=true -p profile_name:=force
 ```
 
-`force` 仍是显式选择项，不是默认值：它已通过 IMU 五工况、三方向运动链、30° 非零云台
-解耦、完整 Nav2 闭环和 4 圈长时程 Point-LIO 回归。后者完成 8/8 个航点、持续 62.8 s，
-最大真值误差 0.127 m、误差斜率 −0.0072 m/min、LIO/真值路程尺度 1.004。保留
-`velocity` 为默认值是兼容性取舍，不是因为 `force` 未通过这些仿真判据；`force` 的高 y
+自 `9174289` 起 `force` 是 `simulation_bringup.launch.py` 和本 launch 的默认值：它已通过
+IMU 五工况、三方向运动链、30° 非零云台解耦、完整 Nav2 闭环和 4 圈长时程 Point-LIO
+回归。后者完成 8/8 个航点、持续 62.8 s，
+最大真值误差 0.127 m、误差斜率 −0.0072 m/min、LIO/真值路程尺度 1.004。`velocity`
+只保留为显式历史兼容/非物理负例（上方对照组把它改成 `drive_profile:=velocity` 即得
+预期 FAIL），不是因为 `force` 未通过这些仿真判据；`force` 的高 y
 轴增益仍是当前圆柱支撑轮模型的补偿，且两种 profile 都不能代替实车控制或 IMU 标定。
 
 ### 速度链多了一级：sim_chassis_executor

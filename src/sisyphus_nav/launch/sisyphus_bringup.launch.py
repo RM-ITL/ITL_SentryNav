@@ -281,7 +281,7 @@ def generate_launch_description() -> LaunchDescription:
             "rviz_config",
             default_value="",
             description="Full path to RViz config file.  Auto-detected if "
-                        "empty (tries sentry_nav2 then nav2_bringup default).",
+                        "empty (falls back to the nav2_bringup default view).",
         ),
         DeclareLaunchArgument(
             "params_file",

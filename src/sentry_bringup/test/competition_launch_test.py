@@ -435,9 +435,11 @@ def test_bridge_loudly_reports_missing_serial_io():
     # 不向底盘发送任何字节。此前只在启动时打一条 WARN，会被 Nav2/Point-LIO 的启动
     # 日志淹没，现场容易误判"真串口已在工作"。
     #
-    # 2026-08-08 起 safety_gate_node 已是四路 health/status 的消费者，但它**尚未接进
-    # competition.launch.py**，所以实车侧目前仍然只有日志能提示。日志必须是
-    # ERROR + 周期重复。
+    # safety_gate_node 已是四路 health/status 的消费者（2026-08-08），且 dc696ad
+    # (2026-08-09) 起实车入口默认接入：bridge 自报 degraded 时门会拒绝放行，
+    # 见上方 test_safety_gate_sits_between_the_adapter_and_the_bridge 两条测试。
+    # 但“为什么门不放行”只有日志能直接解释，现场容易把串口未接通误判成导航故障。
+    # 日志必须是 ERROR + 周期重复。
     source = (
         Path(__file__).parents[2] / "sentry_bridge" / "src" / "sentry_bridge_node.cpp"
     ).read_text(encoding="utf-8")
