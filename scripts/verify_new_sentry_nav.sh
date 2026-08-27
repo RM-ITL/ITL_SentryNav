@@ -76,21 +76,19 @@ run_static_checks() {
   require_file "${DIAG_DIR}/package.xml"
   require_file "${DIAG_DIR}/CMakeLists.txt"
 
-  local checked_packages=(
-    sentry_bringup
-    sentry_bridge
-    sentry_nav2
-    sentry_frame_adapter
-    sentry_sensor_pipeline
-    sentry_localization
-  )
-  local package_name
-  for package_name in "${checked_packages[@]}"; do
-    if grep -q "sentry_diagnostics" "${WS_ROOT}/src/${package_name}/package.xml"; then
-      die "default package depends on sentry_diagnostics: ${package_name}"
-    fi
-  done
-  printf 'PASS: sentry_diagnostics remains opt-in and absent from default package manifests\n'
+  # sentry_diagnostics 是 opt-in 验证工具包：除它自身外，任何本地包的 manifest 都不
+  # 得引用它，否则启停 COLCON_IGNORE 会改变该包的构建/运行图。这里动态扫描 src/ 下
+  # 全部 package.xml，不维护硬编码包名清单——旧清单里的 sentry_nav2 早已不存在，
+  # grep 对缺失文件返回非零导致该项被静默跳过，这条检查空转了很久才被发现。
+  local offender
+  offender="$(
+    grep -l "sentry_diagnostics" "${WS_ROOT}"/src/*/package.xml 2>/dev/null \
+      | grep -v -F "${DIAG_DIR}/package.xml" || true
+  )"
+  if [[ -n "${offender}" ]]; then
+    die "package manifest references opt-in sentry_diagnostics: ${offender}"
+  fi
+  printf 'PASS: sentry_diagnostics remains opt-in and absent from every package manifest\n'
 }
 
 run_show_args_check() {
