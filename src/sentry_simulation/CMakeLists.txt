@@ -122,6 +122,15 @@ install(PROGRAMS
   RENAME verify_long_run_drift
 )
 
+# 小陀螺判据：底盘持续自旋 + 导航同时进行。verify_nav_loop 的底盘不转向、
+# verify_gimbal_decoupling 只在不导航时转云台；本判据补第一个复合工况，
+# 验证连续增长 θ 下的两级旋转恒等式与 Point-LIO 旋转跟踪。
+install(PROGRAMS
+  test/verify_spin_nav.py
+  DESTINATION lib/${PROJECT_NAME}
+  RENAME verify_spin_nav
+)
+
 # 时间语义判据：gpu_lidar 是快照，伪逐点 time 只能选择 Point-LIO 的正确解析路径，
 # 不能再把输出 odom 人为推到一帧之后。
 install(PROGRAMS
