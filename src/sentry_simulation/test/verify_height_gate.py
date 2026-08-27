@@ -50,6 +50,13 @@ MIN_FRACTION_IN_WINDOW = 0.05
 
 TIMEOUT_S = 40.0
 
+# 采样：先等第一帧，再继续收 SETTLE_S 秒，取点数最多的一帧。与
+# verify_terrain_geometry._collect 同策略：terrain_map 有 decayTime 0.5 的累积，
+# 且帧点数会在几十到几百之间横跳（2026-08-04 实测抓到过 6 个点的帧，
+# ground z (p05) 由 2~3 个点决定、算出 0.215 超 ±0.15 容差假红）。
+# 取点数最多的一帧后，该误报模式不再可能触发。
+SETTLE_S = 5.0
+
 
 def _read_xyzi(msg: PointCloud2) -> np.ndarray:
     offsets = {field.name: field.offset for field in msg.fields}
@@ -77,32 +84,39 @@ def _read_xyzi(msg: PointCloud2) -> np.ndarray:
 def main() -> int:
     rclpy.init()
     node = rclpy.create_node("verify_height_gate")
-    samples: dict = {}
+    best: dict = {}
 
     def on_terrain(msg: PointCloud2) -> None:
-        if "terrain" in samples:
-            return
         data = _read_xyzi(msg)
         if data.size == 0:
             return
-        samples["terrain"] = {"frame": msg.header.frame_id, "data": data}
+        if "data" not in best or data.size > best["data"].size:
+            best["frame"] = msg.header.frame_id
+            best["data"] = data
 
     node.create_subscription(
         PointCloud2, "/terrain_map", on_terrain, qos_profile_sensor_data
     )
 
+    # 阶段 1：等首帧。
     deadline = time.time() + TIMEOUT_S
-    while "terrain" not in samples and time.time() < deadline:
+    while "data" not in best and time.time() < deadline:
+        rclpy.spin_once(node, timeout_sec=0.5)
+    if "data" not in best:
+        node.destroy_node()
+        rclpy.shutdown()
+        print(f"FAIL: {TIMEOUT_S:.0f}s 内没收到 /terrain_map 上的有效点云")
+        return 2
+
+    # 阶段 2：继续收 SETTLE_S 秒，保留点数最多的一帧。
+    settle_deadline = time.time() + SETTLE_S
+    while time.time() < settle_deadline:
         rclpy.spin_once(node, timeout_sec=0.5)
 
     node.destroy_node()
     rclpy.shutdown()
 
-    if "terrain" not in samples:
-        print(f"FAIL: {TIMEOUT_S:.0f}s 内没收到 /terrain_map 上的有效点云")
-        return 2
-
-    sample = samples["terrain"]
+    sample = best
     z = sample["data"]["z"]
     intensity = sample["data"]["intensity"]
     total = int(z.size)
