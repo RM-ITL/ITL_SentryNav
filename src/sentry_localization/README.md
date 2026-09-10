@@ -4,10 +4,13 @@
 
 ## 当前输入
 
-- Point-LIO 点云：`/livox/lidar`（`livox_ros_driver2/CustomMsg`）。
+- Point-LIO 点云：`/sensor/mid360/lidar`（经 pipeline 校验的 `livox_ros_driver2/CustomMsg`）。
 - Point-LIO IMU：`/sensor/mid360/imu`（边界层规范化为 `mid360_imu_frame`）。
 - `pose_adapter`：`/aft_mapped_to_init`（`nav_msgs/msg/Odometry`），消息标签必须为 `camera_init -> body`。
 - 重定位模式：`/cloud_registered` 和对应 PCD；`lio_only` 模式不需要 PCD。
+
+离线回放需启动 pipeline 并回放原始 `/livox/lidar`、`/livox/lidar/pointcloud`、`/livox/imu`。
+同时回放已记录的规范化输出会造成重复发布者。仿真使用 `/sensor/mid360/cloud` 的 PointCloud2。
 
 ## 当前输出和 owner
 

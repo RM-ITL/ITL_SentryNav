@@ -62,7 +62,7 @@ def generate_launch_description() -> LaunchDescription:
                 ]
             )
         ),
-        launch_arguments={"use_sim_time": "true"}.items(),
+        launch_arguments={"use_sim_time": "true", "require_custom_msg": "false"}.items(),
     )
 
     localization = IncludeLaunchDescription(

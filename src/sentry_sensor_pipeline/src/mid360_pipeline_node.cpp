@@ -1,85 +1,108 @@
 #include "sentry_sensor_pipeline/mid360_pipeline_node.hpp"
 
-#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <stdexcept>
 
-#include "sentry_sensor_pipeline/mid360_message_contract.hpp"
-
 namespace sentry_sensor_pipeline
 {
-
-using std::chrono_literals::operator""ms;
-
-namespace
-{
-constexpr const char * kSensorName = "mid360";
-}
-
 Mid360PipelineNode::Mid360PipelineNode(const rclcpp::NodeOptions & options)
-: rclcpp::Node("mid360_pipeline_node", options),
-  last_cloud_stamp_(0, 0, RCL_ROS_TIME),
-  last_imu_stamp_(0, 0, RCL_ROS_TIME),
-  received_any_cloud_(false),
-  received_any_imu_(false)
+: rclcpp::Node("mid360_pipeline_node", options)
 {
-  input_cloud_topic_ =
-    declare_parameter<std::string>("input_cloud_topic", "/livox/lidar/pointcloud");
-  input_imu_topic_ = declare_parameter<std::string>("input_imu_topic", "/livox/imu");
-  output_cloud_topic_ =
-    declare_parameter<std::string>("output_cloud_topic", "/sensor/mid360/cloud");
-  output_imu_topic_ = declare_parameter<std::string>("output_imu_topic", "/sensor/mid360/imu");
-  output_health_topic_ =
-    declare_parameter<std::string>("output_health_topic", "/sensor/mid360/health");
+  const auto input_custom = declare_parameter<std::string>("input_custom_topic", "/livox/lidar");
+  const auto input_cloud = declare_parameter<std::string>("input_cloud_topic", "/livox/lidar/pointcloud");
+  const auto input_imu = declare_parameter<std::string>("input_imu_topic", "/livox/imu");
+  const auto output_custom = declare_parameter<std::string>("output_custom_topic", "/sensor/mid360/lidar");
+  const auto output_cloud = declare_parameter<std::string>("output_cloud_topic", "/sensor/mid360/cloud");
+  const auto output_imu = declare_parameter<std::string>("output_imu_topic", "/sensor/mid360/imu");
+  const auto output_health = declare_parameter<std::string>("output_health_topic", "/sensor/mid360/health");
   output_imu_frame_ = declare_parameter<std::string>("output_imu_frame", "mid360_imu_frame");
-
-  expected_cloud_hz_ = declare_parameter<double>("expected_cloud_hz", 10.0);
-  expected_imu_hz_ = declare_parameter<double>("expected_imu_hz", 200.0);
+  contract_.cloud_frame = declare_parameter<std::string>("input_cloud_frame", "mid360_frame");
+  contract_.imu_frame = declare_parameter<std::string>("input_imu_frame", "livox_frame");
+  require_custom_msg_ = declare_parameter<bool>("require_custom_msg", true);
+  contract_.max_age_s = declare_parameter<double>("max_measurement_age_s", 0.5);
+  contract_.max_future_s = declare_parameter<double>("max_future_s", 0.05);
+  contract_.max_scan_span_s = declare_parameter<double>("max_scan_span_s", 0.2);
+  const double expected_cloud_hz = declare_parameter<double>("expected_cloud_hz", 10.0);
+  const double expected_imu_hz = declare_parameter<double>("expected_imu_hz", 200.0);
   min_cloud_hz_ = declare_parameter<double>("min_cloud_hz", 5.0);
   min_imu_hz_ = declare_parameter<double>("min_imu_hz", 100.0);
   window_s_ = declare_parameter<double>("window_s", 1.0);
-  health_publish_hz_ = declare_parameter<double>("health_publish_hz", 10.0);
-  if (!std::isfinite(window_s_) || window_s_ <= 0.0) {
-    throw std::invalid_argument("window_s 必须是有限且 > 0 的数");
+  const double health_publish_hz = declare_parameter<double>("health_publish_hz", 10.0);
+  for (const double value : {expected_cloud_hz, expected_imu_hz, min_cloud_hz_, min_imu_hz_,
+    window_s_, health_publish_hz, contract_.max_age_s, contract_.max_future_s, contract_.max_scan_span_s})
+  {
+    if (!std::isfinite(value) || value <= 0.0) {
+      throw std::invalid_argument("频率、窗口与测量时间预算必须为有限正数");
+    }
   }
-  if (!std::isfinite(health_publish_hz_) || health_publish_hz_ <= 0.0) {
-    throw std::invalid_argument("health_publish_hz 必须是有限且 > 0 的数");
+  if (min_cloud_hz_ > expected_cloud_hz || min_imu_hz_ > expected_imu_hz ||
+    health_publish_hz > 1e6 || health_publish_hz < 1e-6)
+  {
+    throw std::invalid_argument("最低频率不能超过预期频率，健康发布周期必须可表示");
+  }
+  for (const auto & text : {input_custom, input_cloud, input_imu, output_custom, output_cloud,
+    output_imu, output_health, output_imu_frame_, contract_.cloud_frame, contract_.imu_frame})
+  {
+    if (text.empty()) {throw std::invalid_argument("话题和 frame 参数不能留空");}
+  }
+  if (input_custom == output_custom || input_cloud == output_cloud || input_imu == output_imu) {
+    throw std::invalid_argument("输入和输出话题不能相同，否则会形成回路");
   }
 
   const auto sensor_qos = rclcpp::SensorDataQoS();
-  const auto reliable_qos = rclcpp::QoS(10).reliable();
-
+  if (require_custom_msg_) {
+    custom_sub_ = create_subscription<livox_ros_driver2::msg::CustomMsg>(
+      input_custom, sensor_qos, std::bind(&Mid360PipelineNode::onCustom, this, std::placeholders::_1));
+    custom_pub_ = create_publisher<livox_ros_driver2::msg::CustomMsg>(output_custom, sensor_qos);
+  }
   cloud_sub_ = create_subscription<sensor_msgs::msg::PointCloud2>(
-    input_cloud_topic_, sensor_qos,
-    std::bind(&Mid360PipelineNode::onCloud, this, std::placeholders::_1));
+    input_cloud, sensor_qos, std::bind(&Mid360PipelineNode::onCloud, this, std::placeholders::_1));
   imu_sub_ = create_subscription<sensor_msgs::msg::Imu>(
-    input_imu_topic_, sensor_qos,
-    std::bind(&Mid360PipelineNode::onImu, this, std::placeholders::_1));
-
-  cloud_pub_ = create_publisher<sensor_msgs::msg::PointCloud2>(output_cloud_topic_, sensor_qos);
-  imu_pub_ = create_publisher<sensor_msgs::msg::Imu>(output_imu_topic_, sensor_qos);
-  health_pub_ =
-    create_publisher<sentry_interfaces::msg::SensorHealth>(output_health_topic_, reliable_qos);
-
-  const auto health_period = std::chrono::duration<double>(1.0 / health_publish_hz_);
+    input_imu, sensor_qos, std::bind(&Mid360PipelineNode::onImu, this, std::placeholders::_1));
+  cloud_pub_ = create_publisher<sensor_msgs::msg::PointCloud2>(output_cloud, sensor_qos);
+  imu_pub_ = create_publisher<sensor_msgs::msg::Imu>(output_imu, sensor_qos);
+  health_pub_ = create_publisher<sentry_interfaces::msg::SensorHealth>(output_health, rclcpp::QoS(10).reliable());
   health_timer_ = create_wall_timer(
-    std::chrono::duration_cast<std::chrono::nanoseconds>(health_period),
+    std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::duration<double>(1.0 / health_publish_hz)),
     std::bind(&Mid360PipelineNode::onHealthTick, this));
-
-  RCLCPP_INFO(get_logger(), "mid360_pipeline_node started.");
-  RCLCPP_INFO(
-    get_logger(), "  in:  %s, %s", input_cloud_topic_.c_str(), input_imu_topic_.c_str());
-  RCLCPP_INFO(
-    get_logger(), "  out: %s, %s [%s], %s", output_cloud_topic_.c_str(),
-    output_imu_topic_.c_str(), output_imu_frame_.c_str(), output_health_topic_.c_str());
+  RCLCPP_INFO(get_logger(), "Mid360 输入校验已启动；CustomMsg 保护=%s，IMU 只规范化 frame",
+    require_custom_msg_ ? "启用" : "未使用（PointCloud2 输入模式）");
 }
 
-void Mid360PipelineNode::pruneWindow(std::deque<rclcpp::Time> & window, const rclcpp::Time & now)
+void Mid360PipelineNode::pruneWindow(StreamState & stream, const rclcpp::Time & now)
 {
-  const rclcpp::Duration window_dur = rclcpp::Duration::from_seconds(window_s_);
-  while (!window.empty() && (now - window.front()) > window_dur) {
-    window.pop_front();
+  while (!stream.arrivals.empty() && (now - stream.arrivals.front()).seconds() > window_s_) {
+    stream.arrivals.pop_front();
+  }
+}
+
+bool Mid360PipelineNode::accept(MeasurementCheck check, size_t index, const rclcpp::Time & now)
+{
+  auto & stream = streams_.at(index);
+  if (check.valid() && (check.stamp_ns <= stream.last_stamp_ns || check.end_ns <= stream.last_end_ns)) {
+    check.error = "测量时间冻结或回退";
+  }
+  if (!check.valid()) {
+    // 无效消息不能刷新有效时间基线或累积健康频率。
+    stream.error = check.error;
+    stream.arrivals.clear();
+    return false;
+  }
+  stream.last_stamp_ns = check.stamp_ns;
+  stream.last_end_ns = check.end_ns;
+  stream.error.clear();
+  stream.arrivals.push_back(now);
+  pruneWindow(stream, now);
+  return true;
+}
+
+void Mid360PipelineNode::onCustom(livox_ros_driver2::msg::CustomMsg::ConstSharedPtr msg)
+{
+  const auto now = this->now();
+  observeClock(now);
+  if (accept(validateMid360Custom(*msg, now.nanoseconds(), contract_), 0, now)) {
+    custom_pub_->publish(*msg);
   }
 }
 
@@ -87,73 +110,59 @@ void Mid360PipelineNode::onCloud(sensor_msgs::msg::PointCloud2::ConstSharedPtr m
 {
   const auto now = this->now();
   observeClock(now);
-  cloud_arrivals_.push_back(now);
-  pruneWindow(cloud_arrivals_, now);
-  last_cloud_stamp_ = rclcpp::Time(msg->header.stamp, RCL_ROS_TIME);
-  received_any_cloud_ = true;
-  cloud_pub_->publish(*msg);
+  if (accept(validateMid360Cloud(*msg, now.nanoseconds(), contract_), 1, now)) {
+    cloud_pub_->publish(*msg);
+  }
 }
 
 void Mid360PipelineNode::onImu(sensor_msgs::msg::Imu::ConstSharedPtr msg)
 {
   const auto now = this->now();
   observeClock(now);
-  imu_arrivals_.push_back(now);
-  pruneWindow(imu_arrivals_, now);
-  last_imu_stamp_ = rclcpp::Time(msg->header.stamp, RCL_ROS_TIME);
-  received_any_imu_ = true;
-  imu_pub_->publish(normalizeMid360ImuFrame(*msg, output_imu_frame_));
+  if (accept(validateMid360Imu(*msg, now.nanoseconds(), contract_), 2, now)) {
+    imu_pub_->publish(normalizeMid360ImuFrame(*msg, output_imu_frame_));
+  }
 }
 
 void Mid360PipelineNode::onHealthTick()
 {
   const auto now = this->now();
   observeClock(now);
-  pruneWindow(cloud_arrivals_, now);
-  pruneWindow(imu_arrivals_, now);
-
-  const double cloud_hz = static_cast<double>(cloud_arrivals_.size()) / window_s_;
-  const double imu_hz = static_cast<double>(imu_arrivals_.size()) / window_s_;
-
+  const std::array<const char *, 3> names{"CustomMsg", "PointCloud2", "IMU"};
+  std::string reason;
+  for (size_t i = require_custom_msg_ ? 0 : 1; i < streams_.size(); ++i) {
+    auto & stream = streams_[i];
+    pruneWindow(stream, now);
+    const double hz = static_cast<double>(stream.arrivals.size()) / window_s_;
+    const double age = static_cast<double>(now.nanoseconds() - stream.last_end_ns) * 1e-9;
+    std::string error = stream.error;
+    if (error.empty() && (age > contract_.max_age_s || age < -contract_.max_future_s)) {
+      error = "测量已过期或超前";
+    }
+    if (error.empty() && hz < (i == 2 ? min_imu_hz_ : min_cloud_hz_)) {
+      error = "有效消息频率低于阈值";
+    }
+    if (!error.empty()) {
+      if (!reason.empty()) {reason += "; ";}
+      reason += std::string(names[i]) + ":" + error;
+    }
+  }
   sentry_interfaces::msg::SensorHealth health;
   health.header.stamp = now;
-  health.sensor_name = kSensorName;
-
-  std::string reason;
-  if (!received_any_cloud_) {
-    reason = "no cloud received yet";
-  } else if (cloud_hz < min_cloud_hz_) {
-    reason = "cloud hz below threshold";
-  } else if (!received_any_imu_) {
-    reason = "no imu received yet";
-  } else if (imu_hz < min_imu_hz_) {
-    reason = "imu hz below threshold";
-  }
-
+  health.sensor_name = "mid360";
   health.healthy = reason.empty();
-  health.degraded = !reason.empty();
-  if (reason.empty()) {
-    health.diagnostic = "mid360 streams ok (cloud=" + std::to_string(static_cast<int>(cloud_hz)) +
-                        "hz, imu=" + std::to_string(static_cast<int>(imu_hz)) + "hz)";
-  } else {
-    health.diagnostic = reason;
-  }
+  health.degraded = !health.healthy;
+  health.diagnostic = reason.empty() ? "Mid360 输入语义、测量时间与有效频率正常" : reason;
   health_pub_->publish(health);
 }
 
 void Mid360PipelineNode::observeClock(const rclcpp::Time & now)
 {
   if (has_clock_sample_ && now.nanoseconds() < last_clock_time_ns_) {
-    RCLCPP_WARN(get_logger(), "检测到 ROS 时钟回拨，清空 Mid360 频率窗口并等待新数据");
-    cloud_arrivals_.clear();
-    imu_arrivals_.clear();
-    received_any_cloud_ = false;
-    received_any_imu_ = false;
-    last_cloud_stamp_ = rclcpp::Time(0, 0, RCL_ROS_TIME);
-    last_imu_stamp_ = rclcpp::Time(0, 0, RCL_ROS_TIME);
+    RCLCPP_WARN(get_logger(), "ROS 时钟回拨，清空有效窗口，等待新的测量序列");
+    streams_ = {};
   }
   last_clock_time_ns_ = now.nanoseconds();
   has_clock_sample_ = true;
 }
-
 }  // namespace sentry_sensor_pipeline

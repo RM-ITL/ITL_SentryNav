@@ -10,12 +10,14 @@ find_package(rclcpp REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(sentry_interfaces REQUIRED)
 find_package(std_msgs REQUIRED)
+find_package(livox_ros_driver2 REQUIRED)
 
 set(dependencies
   rclcpp
   sensor_msgs
   sentry_interfaces
   std_msgs
+  livox_ros_driver2
 )
 
 add_library(${PROJECT_NAME}_core
@@ -38,6 +40,7 @@ target_include_directories(${PROJECT_NAME}_node_lib PUBLIC
 )
 target_compile_features(${PROJECT_NAME}_node_lib PUBLIC cxx_std_17)
 ament_target_dependencies(${PROJECT_NAME}_node_lib ${dependencies})
+target_link_libraries(${PROJECT_NAME}_node_lib ${PROJECT_NAME}_core)
 
 add_executable(mid360_pipeline_node src/mid360_pipeline_main.cpp)
 target_link_libraries(mid360_pipeline_node ${PROJECT_NAME}_node_lib ${PROJECT_NAME}_core)
@@ -78,6 +81,12 @@ if(BUILD_TESTING)
   ament_add_gtest(mid360_mock_pipeline test/mid360_mock_pipeline_test.cpp)
   target_link_libraries(mid360_mock_pipeline ${PROJECT_NAME}_core)
   ament_target_dependencies(mid360_mock_pipeline ${dependencies})
+
+  ament_add_gtest(mid360_input_contract test/mid360_input_contract_test.cpp)
+  target_link_libraries(mid360_input_contract ${PROJECT_NAME}_core)
+  ament_target_dependencies(mid360_input_contract ${dependencies})
+
+  ament_add_pytest_test(mid360_input_runtime test/test_mid360_input_runtime.py TIMEOUT 120)
 
   ament_add_pytest_test(
     real_sensor_bag_verifier

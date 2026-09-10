@@ -12,7 +12,7 @@
         runtime_pos_log_enable: False                       # Option: True
 
         common:
-            lid_topic: "/livox/lidar"
+            lid_topic: "/sensor/mid360/lidar"                # 必须经过 pipeline 的 CustomMsg 语义校验
             imu_topic: "/sensor/mid360/imu"                  # 边界层只重标为官方 IMU frame，不改数值
             con_frame: False                                # True: if you need to combine several LiDAR frames into one
             con_frame_num: 1                                # the number of frames combined

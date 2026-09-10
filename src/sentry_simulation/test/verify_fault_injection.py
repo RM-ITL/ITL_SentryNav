@@ -3,6 +3,7 @@
 
 import math
 import statistics
+import struct
 import sys
 import time
 
@@ -11,7 +12,7 @@ from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from rosgraph_msgs.msg import Clock
-from sensor_msgs.msg import Imu, JointState, PointCloud2
+from sensor_msgs.msg import Imu, JointState, PointCloud2, PointField
 from sentry_interfaces.msg import SensorHealth, TfContractStatus
 
 
@@ -95,6 +96,12 @@ class FaultHarness:
             cloud = PointCloud2()
             cloud.header.stamp = stamp
             cloud.header.frame_id = "fault_lio_body"
+            cloud.height, cloud.width = 1, 1
+            cloud.point_step = cloud.row_step = 12
+            cloud.fields = [PointField(name=name, offset=index*4,
+                                      datatype=PointField.FLOAT32, count=1)
+                            for index, name in enumerate(('x', 'y', 'z'))]
+            cloud.data = struct.pack('<fff', 1.0, 0.0, 0.0)
             self.cloud_pub.publish(cloud)
 
         imu = Imu()

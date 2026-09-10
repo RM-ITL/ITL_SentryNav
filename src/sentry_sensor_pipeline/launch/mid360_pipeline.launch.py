@@ -10,6 +10,14 @@ from launch_ros.actions import Node
 def generate_launch_description() -> LaunchDescription:
     args = [
         DeclareLaunchArgument("use_sim_time", default_value="false"),
+        DeclareLaunchArgument("require_custom_msg", default_value="true"),
+        DeclareLaunchArgument("input_custom_topic", default_value="/livox/lidar"),
+        DeclareLaunchArgument("output_custom_topic", default_value="/sensor/mid360/lidar"),
+        DeclareLaunchArgument("input_cloud_frame", default_value="mid360_frame"),
+        DeclareLaunchArgument("input_imu_frame", default_value="livox_frame"),
+        DeclareLaunchArgument("max_measurement_age_s", default_value="0.5"),
+        DeclareLaunchArgument("max_future_s", default_value="0.05"),
+        DeclareLaunchArgument("max_scan_span_s", default_value="0.2"),
         DeclareLaunchArgument("input_cloud_topic", default_value="/livox/lidar/pointcloud"),
         DeclareLaunchArgument("input_imu_topic", default_value="/livox/imu"),
         DeclareLaunchArgument("output_cloud_topic", default_value="/sensor/mid360/cloud"),
@@ -32,6 +40,14 @@ def generate_launch_description() -> LaunchDescription:
         parameters=[
             {
                 "use_sim_time": LaunchConfiguration("use_sim_time"),
+                "require_custom_msg": LaunchConfiguration("require_custom_msg"),
+                "input_custom_topic": LaunchConfiguration("input_custom_topic"),
+                "output_custom_topic": LaunchConfiguration("output_custom_topic"),
+                "input_cloud_frame": LaunchConfiguration("input_cloud_frame"),
+                "input_imu_frame": LaunchConfiguration("input_imu_frame"),
+                "max_measurement_age_s": LaunchConfiguration("max_measurement_age_s"),
+                "max_future_s": LaunchConfiguration("max_future_s"),
+                "max_scan_span_s": LaunchConfiguration("max_scan_span_s"),
                 "input_cloud_topic": LaunchConfiguration("input_cloud_topic"),
                 "input_imu_topic": LaunchConfiguration("input_imu_topic"),
                 "output_cloud_topic": LaunchConfiguration("output_cloud_topic"),

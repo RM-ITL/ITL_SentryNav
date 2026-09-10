@@ -4,7 +4,7 @@
 # 协方差、体素分辨率）全部保持一致——否则仿真验出的定位/几何行为迁移不到实车。
 #
 # 差异：
-#   lid_topic       /livox/lidar (CustomMsg) -> /livox/lidar/pointcloud (PointCloud2)
+#   lid_topic       /sensor/mid360/lidar (CustomMsg) -> /sensor/mid360/cloud (PointCloud2)
 #   lidar_type      1 (Livox) -> 2 (VELO16)：Ignition 出不了 Livox CustomMsg
 #   timestamp_unit  3 (纳秒) -> 0 (秒)：sim_cloud_adapter 的 time 字段单位是秒
 #   scan_line       4 -> 32：仿真 gpu_lidar 的 vertical samples
@@ -29,7 +29,7 @@
         runtime_pos_log_enable: False                       # Option: True
 
         common:
-            lid_topic: "/livox/lidar/pointcloud"            # 仿真：PointCloud2 侧输出（经 sim_cloud_adapter 补 time 字段）
+            lid_topic: "/sensor/mid360/cloud"              # 仿真：补 time 字段后也经过 pipeline 校验
             imu_topic: "/sensor/mid360/imu"                  # 边界层只重标为官方 IMU frame，不改数值
             con_frame: False                                # True: if you need to combine several LiDAR frames into one
             con_frame_num: 1                                # the number of frames combined

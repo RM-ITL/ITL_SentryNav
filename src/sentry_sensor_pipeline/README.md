@@ -6,12 +6,23 @@
 
 | 输入 | 类型/实际语义 | 输出 | 处理 |
 | --- | --- | --- | --- |
-| `/livox/lidar/pointcloud` | `sensor_msgs/msg/PointCloud2`，`mid360_frame` | `/sensor/mid360/cloud` | 原样转发，保留测量时间戳和 frame。 |
-| `/livox/imu` | `sensor_msgs/msg/Imu`，数值属于 Mid360 内置 IMU，驱动标签为 `livox_frame` | `/sensor/mid360/imu` | 仅把标签规范化为 `mid360_imu_frame`，不旋转、不平移、不改时间戳或测量值。 |
-| 两路到达频率 | cloud 10 Hz、IMU 200 Hz 期望值 | `/sensor/mid360/health` | 滑动窗口检测缺流/低频并发布 `SensorHealth`。 |
+| `/livox/lidar` | `livox_ros_driver2/msg/CustomMsg`，`mid360_frame` | `/sensor/mid360/lidar` | 检查点数、timebase、逐点时间与有限坐标后原样转发，供真实 Point-LIO 使用。 |
+| `/livox/lidar/pointcloud` | `sensor_msgs/msg/PointCloud2`，`mid360_frame` | `/sensor/mid360/cloud` | 检查字段、步长、长度、有限坐标和时间后原样转发。 |
+| `/livox/imu` | `sensor_msgs/msg/Imu`，驱动标签为 `livox_frame` | `/sensor/mid360/imu` | 检查六轴有限性与时间；仅将标签规范化为 `mid360_imu_frame`，保留其余字段。 |
+| 三路有效消息 | cloud 10 Hz、IMU 200 Hz 期望值 | `/sensor/mid360/health` | 仅有效消息进入频率窗口；任一路无效、过期或低频都会降级。 |
 | `/mapping/scan_raw` | 已由 terrain 投影的 LaserScan | `/mapping/scan` | `mapping_scan_gate` 丢弃不足 3 条有效测距的扫描，保留其余消息的测量戳与 frame。仅建图分支使用。 |
 
-Point-LIO 的点云仍直接订阅 `/livox/lidar` 的 `livox_ros_driver2/CustomMsg`，以保留逐点时间；IMU 则订阅规范化后的 `/sensor/mid360/imu`。`xfer_format=4` 时驱动同时提供这两种点云输出。
+正式 Point-LIO 订阅 `/sensor/mid360/lidar` 和 `/sensor/mid360/imu`，非法数据不会进入估计器。
+`xfer_format=4` 时驱动同时提供两种原始点云。原始流保留用于录包和诊断。
+
+所有输入要求非零且合法的 header；跨帧 header 和帧末测量时刻均严格推进。默认帧末年龄不超过
+0.5 s、超前不超过 0.05 s、点云跨度在 (0, 0.2] s 内。**帧内数组允许时间无序**：真实 Livox
+组帧已有该现象，使用最小/最大逐点时间判断，不排序、不重写消息。无效输入不更新有效时间基线，
+并清空相应频率窗口；恢复后重新累计有效样本。最低频率为点云 5 Hz、IMU 100 Hz。
+频率、窗口、时间预算必须是有限正数，最低频率不得超过预期频率，否则启动失败。
+
+仿真显式使用 `require_custom_msg=false`，Point-LIO 改从 `/sensor/mid360/cloud` 读取
+校验后的 PointCloud2；`use_sim_time=true` 本身不会关闭 CustomMsg 保护，真实 bag 回放仍走主链。
 
 建图过滤器避免把全 `inf` 等无有效测距的扫描送入 SLAM。建图配置另外允许按最高 5 Hz
 接收静止扫描；过滤器不修改测距或位姿，也不产生额外 TF。
@@ -40,7 +51,7 @@ Point-LIO 的点云仍直接订阅 `/livox/lidar` 的 `livox_ros_driver2/CustomM
 的 offset_time、PointCloud2 的逐点绝对 timestamp 求帧末时间；延迟预算按帧末到录制时刻
 计算，中位数仍为 0.10 s、P99 仍为 0.50 s。逐点时间缺失/非有限、首点不匹配、帧末不递增，
 或帧跨度不在 (0, 0.2] s 内都失败。0.2 s 是当前 10 Hz profile 的异常跨度上界；不能靠
-伪造超长帧抵消陈旧延迟。此修正只影响离线检查，不改传感器时间戳、IMU 或运行节点。
+伪造超长帧抵消陈旧延迟。运行节点也采用同一测量范围语义，不改传感器时间戳或 IMU。
 
 它只证明某段静止数据与当前 `inverted_520` 候选自洽，**不能**证明水平偏移、yaw 方向或
 雷达随哪一级机构转动。完整录制命令、自动阈值与人工轴向/随动门禁只维护在
