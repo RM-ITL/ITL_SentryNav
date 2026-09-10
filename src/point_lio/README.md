@@ -234,3 +234,11 @@ PULSAR is a self-rotating UAV actuated by only one motor, [PULSAR](https://githu
 ## 7. Contact us
 
 If you have any questions about this work, please feel free to contact me <hdj65822ATconnect.hku.hk> and Dr. Fu Zhang <fuzhangAThku.hk> via email.
+# 本工作区输入与自点云过滤约定
+
+正式 Mid360 profile 从 `/sensor/mid360/lidar` 接收通过语义检查的 CustomMsg，从
+`/sensor/mid360/imu` 接收规范化 IMU。原始数据仍在 `/livox/*` 录制；回放时须重建 pipeline。
+
+`preprocess.self_filter_enable` 默认关闭。开启时 boxes 必须是非空、长度为 6 的倍数的有限
+数值数组，每组按 `[min_x,min_y,min_z,max_x,max_y,max_z]` 给出 LiDAR 坐标下箱体；min/max
+反转会终止启动，不会自动交换或忽略坏配置。尚未测量本车箱体，不将示例值投入生产。

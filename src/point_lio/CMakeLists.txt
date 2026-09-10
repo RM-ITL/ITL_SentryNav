@@ -131,6 +131,11 @@ if(BUILD_TESTING)
   )
   target_link_libraries(set_init_test ${PCL_LIBRARIES})
 
+  ament_add_gtest(self_filter_test test/self_filter_test.cpp src/preprocess.cpp)
+  target_include_directories(self_filter_test PRIVATE include src)
+  ament_target_dependencies(self_filter_test rclcpp sensor_msgs pcl_ros pcl_conversions livox_ros_driver2)
+  target_link_libraries(self_filter_test ${PCL_LIBRARIES})
+
   add_test(
     NAME rejects_invalid_imu_parameters
     COMMAND

@@ -1,6 +1,8 @@
 #include "preprocess.h"
 
 #include <algorithm>
+#include <cmath>
+#include <stdexcept>
 
 #define RETURN0 0x00
 #define RETURN0AND1 0x10
@@ -51,44 +53,35 @@ void Preprocess::set(bool feat_en, int lid_type, double bld, int pfilt_num)
 void Preprocess::set_self_filter(
   bool enable, const std::vector<double> & boxes_flat, const rclcpp::Logger & logger)
 {
-  self_filter_enable = enable;
+  self_filter_enable = false;
   self_filter_boxes.clear();
-
-  if (boxes_flat.empty()) {
-    if (self_filter_enable) {
-      RCLCPP_WARN(
-        logger,
-        "preprocess.self_filter_enable is true but preprocess.self_filter_boxes is empty");
-    }
-    return;
+  if (!enable) {return;}
+  if (boxes_flat.empty() || boxes_flat.size() % 6 != 0) {
+    throw std::invalid_argument("启用自点云过滤时，boxes 必须为非空且长度是 6 的倍数的数组");
   }
-
-  const size_t remainder = boxes_flat.size() % 6;
-  if (remainder != 0) {
-    RCLCPP_WARN(
-      logger,
-      "preprocess.self_filter_boxes has %zu values, expected a multiple of 6; ignoring the last "
-      "%zu value(s)",
-      boxes_flat.size(), remainder);
+  if (!std::all_of(boxes_flat.begin(), boxes_flat.end(), [](double value) {return std::isfinite(value);})) {
+    throw std::invalid_argument("自点云过滤 boxes 不允许 NaN 或无穷值");
   }
 
   self_filter_boxes.reserve(boxes_flat.size() / 6);
   for (size_t i = 0; i + 5 < boxes_flat.size(); i += 6) {
     SelfFilterBox box;
-    box.min_x = std::min(boxes_flat[i], boxes_flat[i + 3]);
-    box.min_y = std::min(boxes_flat[i + 1], boxes_flat[i + 4]);
-    box.min_z = std::min(boxes_flat[i + 2], boxes_flat[i + 5]);
-    box.max_x = std::max(boxes_flat[i], boxes_flat[i + 3]);
-    box.max_y = std::max(boxes_flat[i + 1], boxes_flat[i + 4]);
-    box.max_z = std::max(boxes_flat[i + 2], boxes_flat[i + 5]);
+    for (size_t axis = 0; axis < 3; ++axis) {
+      if (boxes_flat[i + axis] > boxes_flat[i + axis + 3]) {
+        throw std::invalid_argument("自点云过滤 boxes 的 min/max 反转");
+      }
+    }
+    box.min_x = boxes_flat[i];
+    box.min_y = boxes_flat[i + 1];
+    box.min_z = boxes_flat[i + 2];
+    box.max_x = boxes_flat[i + 3];
+    box.max_y = boxes_flat[i + 4];
+    box.max_z = boxes_flat[i + 5];
     self_filter_boxes.push_back(box);
   }
 
-  if (self_filter_enable && !self_filter_boxes.empty()) {
-    RCLCPP_INFO(
-      logger, "Enabled LiDAR self-filter with %zu LiDAR-frame box mask(s)",
-      self_filter_boxes.size());
-  }
+  self_filter_enable = true;
+  RCLCPP_INFO(logger, "已启用 %zu 个 LiDAR 坐标系自点云过滤箱体", self_filter_boxes.size());
 }
 
 bool Preprocess::should_reject_by_self_filter(const PointType & point) const

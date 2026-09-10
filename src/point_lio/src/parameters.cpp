@@ -244,6 +244,9 @@ void readParameters(std::shared_ptr<rclcpp::Node> & nh)
     } else if (
       self_filter_boxes_param.get_type() !=
       rclcpp::ParameterType::PARAMETER_NOT_SET) {
+      if (self_filter_enable) {
+        throw std::invalid_argument("启用自点云过滤时，boxes 必须是数值数组");
+      }
       RCLCPP_WARN(
         nh->get_logger(),
         "preprocess.self_filter_boxes should be a numeric array; got parameter type %d, "
