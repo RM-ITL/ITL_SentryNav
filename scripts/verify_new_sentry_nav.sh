@@ -122,28 +122,7 @@ run_mock_launch_check() {
 }
 
 check_manifest_drift() {
-  local warning_count=0
-  while IFS= read -r line; do
-    [[ "${line}" == *"source commit hash:"* ]] || continue
-    local relative_path expected target current
-    relative_path="$(printf '%s\n' "${line}" | sed -E 's/.*`(src\/[^`]*)`.*/\1/')"
-    expected="$(printf '%s\n' "${line}" | sed -E 's/.*source commit hash: `([0-9a-f]+)`.*/\1/')"
-    target="$(realpath "${WS_ROOT}/${relative_path}")"
-    current="$(git -C "${target}" rev-parse HEAD 2>/dev/null || true)"
-    if [[ -z "${current}" ]]; then
-      printf 'WARNING: manifest drift check could not read HEAD for %s\n' "${relative_path}"
-      warning_count=$((warning_count + 1))
-    elif [[ "${current}" != "${expected}" ]]; then
-      printf 'WARNING: manifest HEAD drift for %s recorded=%s current=%s\n' "${relative_path}" "${expected}" "${current}"
-      warning_count=$((warning_count + 1))
-    fi
-  done < "${WS_ROOT}/MANIFEST.md"
-
-  if [[ "${warning_count}" -eq 0 ]]; then
-    printf 'PASS: manifest symlink source HEADs match recorded commits\n'
-  else
-    printf 'PASS: manifest symlink source HEAD drift check completed with warnings\n'
-  fi
+  python3 "${WS_ROOT}/scripts/check_source_lock.py" --workspace "${WS_ROOT}"
 }
 
 restore_diag_ignore() {
@@ -158,6 +137,7 @@ run_quick() {
   mkdir -p "${EVIDENCE_DIR}"
   setup_workspace
   {
+    check_manifest_drift
     run_static_checks
     run_default_graph_check
     run_show_args_check

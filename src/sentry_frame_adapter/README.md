@@ -26,6 +26,9 @@ Nav2 的 `angular.z` 被丢弃，自旋仅来自 `/cmd_spin`。命令或 TF 过�
   `-1` 表示不附加上限，`0` 表示禁止相应运动。competition 的 `legacy_nav_validation=true`
   将末级平移模长限制为 0.35 m/s，并禁止自旋；它仍使用 wire v3。
 - `enabled=false` 仅跳过健康许可；过期/非有限命令和速度上限仍生效。
+- `startup_inhibit=true` 强制末级零速，包括健康旁通情形。新车入口在实际栈启动后做只读预检，
+  通过后才把该参数设为 false；解除保持后仍逐周期执行所有健康、地形与速度条件。
+  保持期间诊断加 `startup_inhibit:` 前缀并保留真实故障原因，普通预检不会把保持状态当通过。
 
 输出状态在 `/safety_gate/status`。如 `terrain_map:stale` 表示来源过期，
 `recovery_hold` 表示恢复等待，`speed_limited:ok` 表示健康正常但速度被限幅。

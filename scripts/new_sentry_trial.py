@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""新车首轮平地入口：显式地图与包络，预检期间零速，失败则停止本次启动。"""
+
+import argparse
+from datetime import datetime
+import json
+import math
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import time
+
+import yaml
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+def make_plan(mode, world, radius, device, root=REPO):
+    if not re.fullmatch(r'trial_[A-Za-z0-9][A-Za-z0-9_-]*', world):
+        raise ValueError('新车地图必须使用新的 trial_ 前缀名称，不能复用通用默认图')
+    if not math.isfinite(radius) or radius < math.hypot(.260, .250):
+        raise ValueError('半径必须显式提供，且至少覆盖当前 520×500 mm 外接矩形；仍需实测包络并加余量')
+    if not device.startswith('/dev/') or any(char.isspace() for char in device):
+        raise ValueError('串口必须是 /dev/ 下的明确设备路径')
+    map_dirs = [root/'src/sentry_localization/maps/reality',
+                root/'install/sentry_localization/share/sentry_localization/maps/reality']
+    if mode == 'mapping':
+        for directory in map_dirs:
+            if any((directory/(world+suffix)).exists() for suffix in ('.yaml', '.pgm', '.posegraph', '.data')):
+                raise ValueError('该地图名已有文件，请为本次建图选择新名称')
+    else:
+        map_file = map_dirs[1]/(world+'.yaml')
+        if not map_file.is_file() or not map_file.with_suffix('.pgm').is_file():
+            raise ValueError('新地图尚未部署到本仓安装目录，请先检查和部署地图')
+        metadata = yaml.safe_load(map_file.read_text())
+        if not isinstance(metadata, dict) or Path(str(metadata.get('image', ''))).name != world+'.pgm':
+            raise ValueError('地图 YAML 必须指向同名的 PGM')
+    settings = {
+        'slam': str(mode == 'mapping').lower(), 'world': world, 'mode': 'reality',
+        'lidar_mount': 'inverted_520', 'robot_radius': str(radius),
+        'legacy_nav_validation': 'true', 'localization_mode': 'lio_only',
+        'use_static_map': 'true', 'start_terrain_obstacles': 'true',
+        'enable_safety_gate': 'true', 'gate_require_bridge': 'true',
+        'startup_inhibit': str(mode == 'navigation').lower(),
+        'use_serial': str(mode == 'navigation').lower(),
+        'mock_serial': str(mode != 'navigation').lower(), 'device_name': device,
+        'start_bridge': 'true', 'start_legacy_decision': 'false',
+        'use_odin': 'false', 'use_rviz': 'false', 'decision_default_permit': 'false',
+    }
+    launch = ['ros2', 'launch', 'sentry_bringup', 'competition.launch.py']
+    launch += [key+':='+value for key, value in settings.items()]
+    readiness = ['ros2', 'run', 'sentry_bringup', 'check_runtime_readiness', '--mode', mode,
+                 '--required-radius', str(radius), '--lidar-mount', 'inverted_520', '--duration', '8']
+    if mode == 'navigation':
+        readiness.append('--startup-held')
+    return {'启动': launch, '预检': readiness, '配置': settings}
+
+
+def ros_guard_and_release(release=False):
+    """启动前拒绝重复链；解除保持只更新指定节点的参数，并检查服务确认。"""
+    import rclpy
+    from rclpy.parameter import Parameter
+    from rclpy.signals import SignalHandlerOptions
+    from rcl_interfaces.srv import SetParametersAtomically
+    from ament_index_python.packages import get_package_prefix
+
+    prefix = Path(get_package_prefix('sentry_bringup')).absolute()
+    if not prefix.is_relative_to(REPO/'install'):
+        raise RuntimeError('当前 ROS overlay 不是本仓 install，请先按指南重新 source')
+    rclpy.init(args=[], signal_handler_options=SignalHandlerOptions.NO)
+    node = rclpy.create_node('new_sentry_trial_guard')
+    try:
+        if not release:
+            deadline = time.monotonic()+1.5
+            while time.monotonic() < deadline:
+                rclpy.spin_once(node, timeout_sec=.05)
+            occupied = [name for name in ('/livox/lidar', '/livox/imu', '/odom', '/cmd_vel')
+                        if node.count_publishers(name) > 0]
+            if occupied:
+                raise RuntimeError('已有运行链发布 '+', '.join(occupied)+'；请先正常停止旧链，不能重复启动')
+            return
+        client = node.create_client(SetParametersAtomically, '/safety_gate/set_parameters_atomically')
+        if not client.wait_for_service(timeout_sec=3):
+            raise RuntimeError('安全门参数服务不可达，保持零速')
+        request = SetParametersAtomically.Request(parameters=[
+            Parameter('startup_inhibit', value=False).to_parameter_msg()])
+        future = client.call_async(request)
+        rclpy.spin_until_future_complete(node, future, timeout_sec=3)
+        if not future.done() or future.exception() is not None or not future.result().result.successful:
+            raise RuntimeError('安全门未确认解除启动保持，本次启动失败')
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+def stop(process):
+    if process is None:
+        return
+    if process.poll() is None:
+        try:
+            os.killpg(process.pid, signal.SIGINT)
+        except ProcessLookupError:
+            pass
+    try:
+        process.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+
+
+def run_plan(plan, mode, directory, timeout):
+    stopped = [False]
+    handlers = {sig: signal.signal(sig, lambda *_: stopped.__setitem__(0, True))
+                for sig in (signal.SIGINT, signal.SIGTERM)}
+    child = checker = None
+    result = {'配置': plan['配置'], '预检通过': False, '启动保持已解除': False}
+    try:
+        ros_guard_and_release()
+        with (directory/'stack.log').open('w') as log:
+            child = subprocess.Popen(plan['启动'], stdin=subprocess.DEVNULL,
+                                     stdout=log, stderr=log, start_new_session=True)
+        deadline = time.monotonic()+timeout
+        attempts = 0
+        while not stopped[0] and time.monotonic() < deadline:
+            if child.poll() is not None:
+                raise RuntimeError('业务入口提前退出，见 stack.log')
+            attempts += 1
+            output = directory/f'readiness_{attempts}.json'
+            with (directory/f'readiness_{attempts}.log').open('w') as log:
+                checker = subprocess.Popen(plan['预检']+['--output', str(output)],
+                                           stdout=log, stderr=log, start_new_session=True)
+            query_deadline = min(deadline, time.monotonic()+20)
+            while checker.poll() is None and time.monotonic() < query_deadline and not stopped[0]:
+                if child.poll() is not None:
+                    raise RuntimeError('预检期间业务入口已退出')
+                time.sleep(.1)
+            if checker.poll() is None:
+                stop(checker)
+                continue
+            if checker.returncode == 0 and output.is_file():
+                checked = json.loads(output.read_text())
+                if checked.get('软件预检通过') is True:
+                    result['预检通过'] = True
+                    result['预检证据'] = str(output)
+                    break
+            print('尚未通过预检；导航启动保持仍为零速。' if mode == 'navigation' else
+                  '建图链尚未通过预检。', flush=True)
+        if stopped[0]:
+            return 130
+        if not result['预检通过']:
+            raise RuntimeError('启动预检未通过，停止本次栈；见 readiness 日志')
+        if mode == 'navigation':
+            if stopped[0] or child.poll() is not None:
+                raise RuntimeError('解除保持前启动已中断')
+            ros_guard_and_release(release=True)
+            result['启动保持已解除'] = True
+        print('预检通过。'+('安全门已解除启动保持，可按现场顺序操作。' if mode == 'navigation'
+                          else '建图链持续更新，可按现场诊断顺序采集。'), flush=True)
+        print('lio_only 仍要求复现建图起点、车体朝向与云台零位。', flush=True)
+        (directory/'trial.json').write_text(json.dumps(result, ensure_ascii=False, indent=2)+'\n')
+        while child.poll() is None and not stopped[0]:
+            time.sleep(.1)
+        return 0 if stopped[0] else (child.returncode or 1)
+    except (OSError, ValueError, RuntimeError) as error:
+        result['错误'] = str(error)
+        print('新车启动失败：'+str(error), flush=True)
+        return 1
+    finally:
+        stop(checker)
+        stop(child)
+        for sig, handler in handlers.items():
+            signal.signal(sig, handler)
+        (directory/'trial.json').write_text(json.dumps(result, ensure_ascii=False, indent=2)+'\n')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('mode', choices=('mapping', 'navigation'))
+    parser.add_argument('--world', required=True, help='本轮新地图 stem，必须以 trial_ 开头')
+    parser.add_argument('--robot-radius', required=True, type=float, help='实测旋转包络加余量，米；无默认值')
+    parser.add_argument('--device', default='/dev/gimbal', help='导航串口设备')
+    parser.add_argument('--startup-timeout', type=float, default=60, help='启动预检超时秒数')
+    parser.add_argument('--dry-run', action='store_true', help='只校验和显示配置，不连接设备')
+    args = parser.parse_args()
+    try:
+        if not math.isfinite(args.startup_timeout) or args.startup_timeout < 12:
+            raise ValueError('启动预检时间必须是至少 12 秒的有限数')
+        plan = make_plan(args.mode, args.world, args.robot_radius, args.device)
+    except (ValueError, OSError, yaml.YAMLError) as error:
+        parser.error(str(error))
+    if args.dry_run:
+        print(json.dumps(plan, ensure_ascii=False, indent=2))
+        return 0
+    directory = REPO/'outputs/first_trials'/(datetime.now().strftime('%Y%m%d_%H%M%S_%f')+'_'+args.world)
+    directory.mkdir(parents=True)
+    print('本次启动记录：'+str(directory), flush=True)
+    return run_plan(plan, args.mode, directory, args.startup_timeout)
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

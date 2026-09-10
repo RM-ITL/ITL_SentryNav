@@ -18,6 +18,8 @@ SafetyGateNode::SafetyGateNode(const rclcpp::NodeOptions & options)
   cmd_vel_timeout_s_ = declare_parameter<double>("cmd_vel_timeout_s", 0.5);
   recovery_hold_s_ = declare_parameter<double>("recovery_hold_s", 0.5);
   enabled_ = declare_parameter<bool>("enabled", true);
+  // 新车入口在只读预检完成前保持零速；解除保持不绕过任何原有门禁。
+  declare_parameter<bool>("startup_inhibit", false);
   require_terrain_ = declare_parameter<bool>("require_terrain", false);
   terrain_timeout_s_ = declare_parameter<double>("terrain_timeout_s", 0.3);
   terrain_frame_ = declare_parameter<std::string>("terrain_frame", "odom");
@@ -221,6 +223,8 @@ void SafetyGateNode::onTick()
     // 显式旁通仍不能把 NaN/Inf 送给下游。旁通只跳过健康源许可，不跳过数据合法性。
     allow = true;
   }
+  const bool startup_inhibit = get_parameter("startup_inhibit").as_bool();
+  allow = allow && !startup_inhibit;
 
   geometry_msgs::msg::Twist out = zeroTwist();
   bool limited = false;
@@ -257,6 +261,9 @@ void SafetyGateNode::onTick()
     status.diagnostic = "recovery_hold";
   } else {
     status.diagnostic = limited ? "speed_limited:" + decision.diagnostic : decision.diagnostic;
+  }
+  if (startup_inhibit) {
+    status.diagnostic = "startup_inhibit:" + status.diagnostic;
   }
   status_pub_->publish(status);
 

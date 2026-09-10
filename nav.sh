@@ -1749,6 +1749,8 @@ write_upstream_provenance() {
 cmd_sync_code() {
     info "同步代码: 笔记本 → NUC"
     info "目标: ${NUC}:${NUC_WS}/"
+    python3 "${LAPTOP_WS}/scripts/check_source_lock.py" --workspace "${LAPTOP_WS}" \
+        || error "来源锁核验失败，停止同步"
     write_upstream_provenance
     local remote_ws remote_sync_target
     remote_ws="$(remote_path_expr "$NUC_WS")"
@@ -1760,6 +1762,7 @@ cmd_sync_code() {
         --exclude="/${REALITY_MAP_DIR}/" --exclude="/${REALITY_PCD_DIR}/" \
         --include='src/***' --include='scripts/***' \
         --include='nav.sh' --include='README.md' --include='MANIFEST.md' \
+        --include='SOURCE_LOCK.json' \
         --include='.gitignore' --exclude='*' \
         "${LAPTOP_WS}/" "$remote_sync_target/"
     # 快照随代码上机，便于现场直接核对本次构建的真实来源。
@@ -1790,12 +1793,27 @@ normalize_bool() {
 }
 
 cmd_local_rviz() {
-    local enabled profile rviz_name rviz_config use_sim_time
+    local enabled profile rviz_name rviz_config use_sim_time dds_peer dds_profile dds_selection=""
     enabled="$(normalize_bool "${1:-true}")"
     profile="${2:-navigation}"
     # 仿真下必须为 true：仿真节点的时间戳是 sim time（从 0 开始），wall time 是 1.7e9
     # 量级，两者相差十几亿秒，RViz 会把所有 TF 判成过期，机器人和 TF 一律显示不出来。
     use_sim_time="$(normalize_bool "${3:-false}")"
+    dds_peer="${SENTRY_DDS_PEER:-}"
+    dds_profile="${SENTRY_DDS_PROFILE:-${FASTDDS_DEFAULT_PROFILES_FILE:-${FASTRTPS_DEFAULT_PROFILES_FILE:-}}}"
+    if (( $# >= 3 )); then shift 3; else set --; fi
+    while (( $# )); do
+        case "$1" in
+            --dds-peer)
+                [[ "$dds_selection" != profile ]] || error "DDS peer 与 profile 参数不能同时指定"
+                dds_peer="${2:?缺少 peer IPv4}"; dds_profile=""; dds_selection=peer; shift 2 ;;
+            --dds-profile)
+                [[ "$dds_selection" != peer ]] || error "DDS peer 与 profile 参数不能同时指定"
+                dds_profile="${2:?缺少 profile 路径}"; dds_peer=""; dds_selection=profile; shift 2 ;;
+            *) error "未知 RViz 参数: $1" ;;
+        esac
+    done
+    [[ -z "$dds_peer" || -z "$dds_profile" ]] || error "DDS peer 与已有 profile 只能选择一种"
     case "$profile" in
         navigation)
             rviz_name="远程导航"
@@ -1819,6 +1837,20 @@ cmd_local_rviz() {
     export ROS_DOMAIN_ID="${SENTRY_ROS_DOMAIN_ID:-${ROS_DOMAIN_ID:-0}}"
     export ROS_LOCALHOST_ONLY=0
     export RMW_IMPLEMENTATION="${SENTRY_RMW_IMPLEMENTATION:-${RMW_IMPLEMENTATION:-rmw_fastrtps_cpp}}"
+    if [[ -n "$dds_peer" || -n "$dds_profile" ]]; then
+        [[ "$RMW_IMPLEMENTATION" == rmw_fastrtps_cpp ]] || error "Fast DDS profile 要求 rmw_fastrtps_cpp"
+        if [[ -n "$dds_peer" ]]; then
+            dds_profile="$(python3 "${LAPTOP_WS}/scripts/fastdds_profile.py" \
+                --peer "$dds_peer" --domain "$ROS_DOMAIN_ID")" || error "无法生成 DDS peer 配置"
+        fi
+        python3 "${LAPTOP_WS}/scripts/fastdds_profile.py" --describe "$dds_profile" \
+            || error "DDS profile 不存在或无法解析"
+        dds_profile="$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).expanduser().resolve(strict=True))' "$dds_profile")"
+        export FASTRTPS_DEFAULT_PROFILES_FILE="$dds_profile"
+        export FASTDDS_DEFAULT_PROFILES_FILE="$dds_profile"
+    else
+        info "DDS 使用默认组播发现；未指定 profile 或单播 peer。"
+    fi
 
     set +u
     # 避免从其他 colcon overlay 遗留的内部变量把 /opt/ros 的 setup 错指向当前目录。
@@ -2333,9 +2365,12 @@ cmd_help() {
     echo "  rviz [true|false]              local-rviz 的短别名"
     echo "  raw-rviz [true|false]          本地只看 /livox/lidar/pointcloud，Fixed Frame=mid360_frame"
     echo "  sim-rviz [true|false]          同 local-rviz 但 use_sim_time:=true（仿真必须用这个）"
+    echo "  可选参数: --dds-peer <IPv4> 或 --dds-profile <持久XML路径>；默认组播"
     echo "  环境变量: SENTRY_ROS_DOMAIN_ID（默认 0）、SENTRY_RMW_IMPLEMENTATION（默认 rmw_fastrtps_cpp）"
     echo ""
     echo "二维栅格地图管理（NUC 上 slam:=true 建图后用）:"
+    echo "  first-trial <mapping|navigation> --world <trial_新图名> --robot-radius <实测米>"
+    echo "                                 在本机/NUC 本仓启动新车首轮链；导航预检期间强制零速"
     echo "  pull-slam <场地名> [模式]      建图结果 → outputs/slam/<场地名_时间戳>/（先检查）"
     echo "  export-map <场地名> [模式]     建图结果 → 笔记本导航输入"
     echo "  deploy-map <场地名> [模式]     笔记本地图 → NUC + 远程编译 sentry_localization"
@@ -2369,9 +2404,10 @@ case "${1:-help}" in
     ssh)          cmd_ssh ;;
     sync-code)    cmd_sync_code ;;
     build)        cmd_build ;;
-    local-rviz|rviz) cmd_local_rviz "${2:-true}" "navigation" ;;
-    raw-rviz)     cmd_local_rviz "${2:-true}" "raw" ;;
-    sim-rviz)     cmd_local_rviz "${2:-true}" "navigation" "true" ;;
+    local-rviz|rviz) cmd_local_rviz "${2:-true}" "navigation" "false" "${@:3}" ;;
+    raw-rviz)     cmd_local_rviz "${2:-true}" "raw" "false" "${@:3}" ;;
+    sim-rviz)     cmd_local_rviz "${2:-true}" "navigation" "true" "${@:3}" ;;
+    first-trial)  python3 "${LAPTOP_WS}/scripts/new_sentry_trial.py" "${@:2}" ;;
     pull-slam)    cmd_pull_slam "${2:-}" "${3:-}" ;;
     export-map)   cmd_export_map "${2:-}" "${3:-}" ;;
     activate-slam) cmd_activate_slam "${2:-}" ;;

@@ -2,12 +2,23 @@
 
 本文是 `ITL_SentryNav` 仓库的真源码 / 符号链接 / opt-in 分类的真源。任何包的新增、搬移、淘汰必须**先**改本文，再改实现。
 
+外部依赖的可执行来源锁为根目录 `SOURCE_LOCK.json`，覆盖下方六项外部来源，分别记录仓库 HEAD、
+仓库与子目录 dirty 状态、逐文件哈希和完整子目录哈希。`scripts/check_source_lock.py` 在 quick/full
+检查和代码同步前执行：零条、漏项、缺失目录、内容或来源 HEAD 漂移均失败。NUC 上实体化的副本按
+完整内容核验，记录的 HEAD 只表示来源；不能把部署副本的 Git 状态误当成上游状态。
+冻结归档和交付分支将下表外部符号链接实体化，仍按来源锁保留其来源与修改边界。
+
+`small_gicp` 的 FetchContent 默认来源已固定到当前干净缓存的
+`78f2e7a221720625eb95271ad9da21a04fb77f86`。冻结与内容核验入口为
+`scripts/freeze_workspace.py`，归档实际源码、配置、地图和解引用依赖；系统 Humble、Livox SDK
+及显式 `FETCHCONTENT_SOURCE_DIR_SMALL_GICP` 的现场副本仍需在部署环境核验。
+
 ## 真源码
 
 - `src/sentry_interfaces/` — 跨包消息接口（新建于 sentry_nav_ws，S1 阶段迁入本仓）
 - `src/sentry_description/` — URDF/xacro + robot_state_publisher launch（同上）
 - `src/sentry_frame_adapter/` — `fake_yaw_base ↔ big_yaw_link` TF + 速度旋转 + `cmd_spin` 注入（同上）
-- `src/sentry_sensor_pipeline/` — Mid360 真实驱动边界层（PointCloud2 透明转发、IMU frame 规范化、频率 health）+ 首次上电静止 bag 的 QoS/离线门禁 + 建图前空扫描过滤；mock helper 仅保留作契约测试
+- `src/sentry_sensor_pipeline/` — Mid360 真实驱动边界层（CustomMsg/PointCloud2/IMU 语义与时序校验、拒绝无效输入、IMU frame 规范化、有效频率 health）+ 首次上电静止 bag 的 QoS/离线门禁 + 建图前空扫描过滤；Point-LIO 订阅校验后的流
 - `src/sentry_localization/` — `map → odom` owner 契约（同上，当前契约函数，S2 真实化）
 - `src/sentry_bridge/` — **电控**串口（`/dev/gimbal`，USB CDC）唯一 owner（同上；mock 与真串口双模式，真串口 2026-08-31 起可用）。⚠ 不是"唯一的串口 owner"，裁判系统另有一个，见下方 `referee_driver`
 - `src/sentry_bringup/` — launch 编排入口（同上）
@@ -58,10 +69,14 @@
 
 | Target | Source | 记录 commit hash | 默认构建 | 修改规则 |
 |---|---|---|---|---|
-| `src/Messages` | `ITL_AutoAim/src/Messages` | `eda7d88cfc1f0b395a4b5031d3df5f9cb839330c` | 默认 | 不在本仓修改；字段变更前必须通知导航组并更新本表 hash |
+| `src/Messages` | `ITL_AutoAim/src/Messages` | `8b7a05bcb926c5db9004b50c3e42c85a1b5e27c9` | 默认 | 不在本仓修改；字段变更前必须通知导航组并更新本表 hash |
 | `src/sentry_decision` | `ITL_SentryUpstream/src/pb2025_sentry_nav/sentry_decision` | `e327af97a57bb00560e990938e9b73c09d0630d9` | 默认可见但 launch 默认关闭 | S5 前不修复旧 bug；S6 阶段由新建 `src/sentry_bt` 重写后归档；不创建 `sentry_decision_interface` |
 
 ### Messages drift 追踪
+
+2026-09-10 当前采用 `8b7a05bcb926c5db9004b50c3e42c85a1b5e27c9`。
+相对下方 05-15 基线，Messages 只在 Debug.msg 追加小陀螺观测字段；未改变本轮控制消息定义。
+具体子目录内容和 dirty 状态已登记 SOURCE_LOCK.json。下列内容保留为 05-15 历史升级说明。
 
 - 上一代 sentry_nav_ws 记录 hash：`2e75f22535ca06ccf52b292d422a7fb0875ab0e8`
 - 本仓采纳 hash：`eda7d88cfc1f0b395a4b5031d3df5f9cb839330c`（2026-05-15 S1 阶段采集）
@@ -85,7 +100,7 @@
 | `src/sentry_diagnostics/` | `sentry_nav_ws/src/sentry_diagnostics/` | opt-in 真源码 | N/A | 默认 `COLCON_IGNORE` 排除 | 仅显式 full/diagnostics 流程启用，不得污染默认依赖图 |
 | `src/sentry_odin_overlay/` | `sentry_nav_ws/src/sentry_odin_overlay/` | opt-in 真源码 | N/A | 默认 `COLCON_IGNORE` 排除 | 外部 `odin_ros_driver` 由 `odin_ws` 提供；本包只做可选启动编排、消息契约校验、话题规范化和健康/TF 观测，不反向改写未经验证的 mode 2 TF，不向默认 Nav2 障碍链注入点云 |
 | `src/sisyphus_nav/` | `sisyphus_nav_ws/src/sisyphus_nav/` | 真源码 | N/A | 默认 | 可在本仓修改；Nav2 主 base 维持 `fake_yaw_base`；cmd_vel 输出必须 remap 到 `cmd_vel_nav2_result` |
-| `src/Messages` | `sentry_nav_ws/src/Messages` symlink | 过渡符号链接 | `eda7d88cfc1f0b395a4b5031d3df5f9cb839330c` | 默认 | 不在本仓修改；字段变更前先通知导航组并更新本表 |
+| `src/Messages` | `sentry_nav_ws/src/Messages` symlink | 过渡符号链接 | `8b7a05bcb926c5db9004b50c3e42c85a1b5e27c9` | 默认 | 不在本仓修改；字段变更前先通知导航组并更新本表 |
 | `src/sentry_decision` | `sentry_nav_ws/src/sentry_decision` symlink | 过渡符号链接 | `e327af97a57bb00560e990938e9b73c09d0630d9` | 默认可见 launch 默认关闭 | S5 前不修复；S6 由 sentry_bt 重写后归档 |
 | `src/livox_ros_driver2` | `sentry_nav_ws/src/livox_ros_driver2` symlink | 上游通用符号链接 | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 | 旧上游只读参考 |
 | `src/point_lio` | `sentry_nav_ws/src/point_lio` symlink → 2026-07-26 fork | 真源码（已升级） | `e327af97a57bb00560e990938e9b73c09d0630d9`（fork 起点） | 按依赖 | 2026-07-26 fork 修 `reserve()` 越界 UB；定位策略改动仍应先进入 `sentry_localization` 契约；上游有更新时手动 cherry-pick |

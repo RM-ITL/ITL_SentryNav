@@ -30,6 +30,7 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/launch)
     DESTINATION share/${PROJECT_NAME}
   )
 endif()
+install(DIRECTORY config DESTINATION share/${PROJECT_NAME})
 
 install(PROGRAMS scripts/check_runtime_readiness.py
   DESTINATION lib/${PROJECT_NAME}
@@ -44,6 +45,10 @@ if(BUILD_TESTING)
   ament_add_pytest_test(nav_script test/nav_script_test.py)
   # 实车取证录制脚本契约：原始输入话题、磁盘门禁与 dry-run 不得退化。
   ament_add_pytest_test(real_evidence_script test/real_evidence_script_test.py)
+  ament_add_pytest_test(real_evidence_failure test/real_evidence_failure_test.py TIMEOUT 60)
+  ament_add_pytest_test(real_evidence_probe_runtime test/real_evidence_probe_runtime_test.py TIMEOUT 30)
+  ament_add_pytest_test(field_entry test/field_entry_test.py TIMEOUT 45)
+  ament_add_pytest_test(mapping_readiness_freshness test/mapping_readiness_freshness_test.py TIMEOUT 45)
   ament_add_pytest_test(map_content_validation test/map_content_validation_test.py)
   ament_add_pytest_test(mapping_projection_runtime test/mapping_projection_runtime_test.py TIMEOUT 90)
   ament_add_pytest_test(mapping_pipeline_runtime test/mapping_pipeline_runtime_test.py TIMEOUT 120)

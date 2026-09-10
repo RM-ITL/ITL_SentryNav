@@ -27,7 +27,8 @@ set(FETCHCONTENT_UPDATES_DISCONNECTED ON)
 FetchContent_Declare(
   small_gicp
   GIT_REPOSITORY https://github.com/koide3/small_gicp.git
-  GIT_TAG "master"
+  # 固定当前已构建并验证的来源，避免干净构建随 master 更新而换算法实现。
+  GIT_TAG "78f2e7a221720625eb95271ad9da21a04fb77f86"
 )
 FetchContent_MakeAvailable(small_gicp)
 

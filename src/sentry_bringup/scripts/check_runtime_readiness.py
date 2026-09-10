@@ -52,8 +52,16 @@ def adapter_readiness(data):
     return None
 
 
-def gate_readiness(data, adapter):
+def gate_readiness(data, adapter, startup_held=False):
     """门的豁免必须由 adapter 证据解释，混合故障、恢复保持和旁通都不能通过。"""
+    if startup_held:
+        diagnostic = data.get('诊断', '')
+        if (data.get('健康') is not False or data.get('降级') is not True or
+                not diagnostic.startswith('startup_inhibit:')):
+            return None
+        data = dict(data, 诊断=diagnostic[len('startup_inhibit:'):])
+        data['健康'] = data['诊断'] in ('ok', 'speed_limited:ok')
+        data['降级'] = not data['健康']
     state = adapter_readiness(adapter)
     if (state == '健康' and data.get('健康') is True and data.get('降级') is False and
             data.get('诊断') in ('ok', 'speed_limited:ok')):
@@ -67,7 +75,7 @@ def gate_readiness(data, adapter):
 
 
 def evaluate(snapshot, mode='navigation', simulation=False, required_radius=None,
-             lidar_mount='inverted_520'):
+             lidar_mount='inverted_520', startup_held=False):
     """只根据已取得的证据判断；缺失值不能用节点默认值补齐。"""
     checks = []
 
@@ -77,7 +85,7 @@ def evaluate(snapshot, mode='navigation', simulation=False, required_radius=None
     topics = dict(COMMON_TOPICS)
     if mode == 'mapping':
         topics['/mapping/scan'] = (4.0, 0.3, 'fake_yaw_base')
-        topics['/map'] = (None, None, 'map')
+        topics['/map'] = (None, 2.5, 'map')
     else:
         topics.update({
             '/local_costmap/costmap_raw': (1.0, 1.0, 'odom'),
@@ -99,6 +107,11 @@ def evaluate(snapshot, mode='navigation', simulation=False, required_radius=None
         if frame:
             good = good and data.get('frame') == frame
         good = good and data.get('回退次数', 0) == 0
+        if mode == 'mapping' and name == '/map':
+            # 缓存、重复 header 或缺失推进证据均不能证明 SLAM 正在更新。
+            # 静态导航地图不受这个刷新条件限制，也不要求地图内容每次变化。
+            good = (good and data.get('数量', 0) >= 3 and
+                    data.get('推进次数', 0) >= 2)
         check(name, good, data)
     for topic in ('/sensor/mid360/health', '/localization/status'):
         data = snapshot.get('话题', {}).get(topic, {})
@@ -109,7 +122,7 @@ def evaluate(snapshot, mode='navigation', simulation=False, required_radius=None
         gate = snapshot.get('话题', {}).get('/safety_gate/status', {})
         for topic, data, state in (
                 ('/sentry_frame_adapter/status', adapter, adapter_readiness(adapter)),
-                ('/safety_gate/status', gate, gate_readiness(gate, adapter))):
+                ('/safety_gate/status', gate, gate_readiness(gate, adapter, startup_held))):
             stable = data.get('连续可用秒')
             check(topic + ' 运行状态', state is not None and finite(stable) and stable >= 2.0,
                   {'可用状态': state, '连续可用秒': stable, '实际状态': data})
@@ -163,6 +176,8 @@ def evaluate(snapshot, mode='navigation', simulation=False, required_radius=None
                            'minimum_travel_distance': 0.0, 'minimum_time_interval': 0.2}.items():
             parameter('slam_toolbox', key, value)
     else:
+        if startup_held:
+            parameter('safety_gate', 'startup_inhibit', True)
         nodes = NAVIGATION_NODES + (() if simulation else ('map_server',))
         for node in nodes:
             state = snapshot.get('生命周期', {}).get(node)
@@ -236,7 +251,7 @@ def evaluate(snapshot, mode='navigation', simulation=False, required_radius=None
     return checks
 
 
-def collect(mode, simulation, duration):
+def collect(mode, simulation, duration, startup_held=False):
     # 延迟导入，纯判断测试和 --help 不依赖已 source 的 ROS 环境。
     import rclpy
     from rclpy.node import Node
@@ -281,10 +296,13 @@ def collect(mode, simulation, duration):
         now = ros_now()
         if simulation and now <= 0.0:
             return
-        sample = samples.setdefault(topic, {'times': [], 'latest': None, '回退次数': 0, 'healthy_since': now})
+        sample = samples.setdefault(topic, {'times': [], 'latest': None, '回退次数': 0,
+                                            '推进次数': 0, 'healthy_since': now})
         source = stamp(message)
-        if sample['latest'] is not None and source < stamp(sample['latest']):
-            sample['回退次数'] += 1
+        if sample['latest'] is not None:
+            previous = stamp(sample['latest'])
+            sample['回退次数'] += int(source < previous)
+            sample['推进次数'] += int(source > previous)
         sample['times'].append(now)
         sample['latest'] = message
         if isinstance(message, SensorHealth) and (not message.healthy or message.degraded):
@@ -294,7 +312,8 @@ def collect(mode, simulation, duration):
             gate = samples.get('/safety_gate/status', {})
             adapter_data = status_data(adapter.get('latest'))
             for current, state in ((adapter, adapter_readiness(adapter_data)),
-                                   (gate, gate_readiness(status_data(gate.get('latest')), adapter_data))):
+                                   (gate, gate_readiness(status_data(gate.get('latest')), adapter_data,
+                                                         startup_held))):
                 if current:
                     current.setdefault('ready_since', now)
                     if state is None:
@@ -326,7 +345,7 @@ def collect(mode, simulation, duration):
                                   'do_loop_closing', 'minimum_travel_distance', 'minimum_time_interval']
     else:
         queries.update({
-            'safety_gate': ['enabled', 'require_sensor_health', 'require_localization_status',
+            'safety_gate': ['enabled', 'startup_inhibit', 'require_sensor_health', 'require_localization_status',
                             'require_frame_status', 'require_bridge_status', 'require_terrain',
                             'terrain_timeout_s', 'max_planar_speed_mps', 'max_angular_speed_radps'],
             'cmd_vel_adapter': ['source_frame', 'target_frame'],
@@ -419,7 +438,8 @@ def collect(mode, simulation, duration):
             data = {'数量': len(times), '频率': (len(times)-1)/(times[-1]-times[0]) if times[-1] > times[0] else 0.0,
                     '接收年龄': now-times[-1], '测量年龄': now-stamp(message),
                     '发布者数': len(node.get_publishers_info_by_topic(topic)),
-                    'frame': message.header.frame_id, '合法': True, '回退次数': sample['回退次数']}
+                    'frame': message.header.frame_id, '合法': True,
+                    '回退次数': sample['回退次数'], '推进次数': sample['推进次数']}
             if isinstance(message, (SensorHealth, TfContractStatus)):
                 data.update(status_data(message))
                 data['连续健康秒'] = now-sample['healthy_since']
@@ -446,7 +466,8 @@ def collect(mode, simulation, duration):
                 width = meta.width if isinstance(message, OccupancyGrid) else meta.size_x
                 height = meta.height if isinstance(message, OccupancyGrid) else meta.size_y
                 data['尺寸'] = [width, height]
-                data['合法'] = width > 0 and height > 0 and width*height == len(message.data) and meta.resolution > 0
+                data['合法'] = (width > 0 and height > 0 and width*height == len(message.data) and
+                               finite(meta.resolution) and meta.resolution > 0)
             elif isinstance(message, LaserScan):
                 data['合法'] = sum(math.isfinite(v) and message.range_min < v < message.range_max
                                    for v in message.ranges) >= 3
@@ -482,14 +503,17 @@ def main():
     parser.add_argument('--duration', type=float, default=8.0, help='采样秒数，至少 3 秒')
     parser.add_argument('--required-radius', type=float, help='实测完整旋转包络加余量后的最小半径，单位米')
     parser.add_argument('--lidar-mount', choices=('legacy', 'inverted_520'), default='inverted_520')
+    parser.add_argument('--startup-held', action='store_true',
+                        help='供新车入口使用：要求启动保持仍开启，检查保持下的真实安全条件')
     parser.add_argument('--output', type=Path, help='保存完整 JSON 证据')
     args = parser.parse_args()
     if not math.isfinite(args.duration) or args.duration < 3:
         parser.error('采样时间必须为至少 3 秒的有限数')
     if args.required_radius is not None and (not math.isfinite(args.required_radius) or args.required_radius <= 0):
         parser.error('最小半径必须是有限正数')
-    snapshot = collect(args.mode, args.simulation, args.duration)
-    checks = evaluate(snapshot, args.mode, args.simulation, args.required_radius, args.lidar_mount)
+    snapshot = collect(args.mode, args.simulation, args.duration, args.startup_held)
+    checks = evaluate(snapshot, args.mode, args.simulation, args.required_radius, args.lidar_mount,
+                      args.startup_held)
     passed = all(check['通过'] for check in checks)
     report = {'模式': args.mode, '仿真': args.simulation, '软件预检通过': passed, '检查': checks,
               '证据': snapshot, '边界': '只证明采样期间的软件接线、配置与新鲜度；不证明实车运动学、地图对齐或停止距离'}

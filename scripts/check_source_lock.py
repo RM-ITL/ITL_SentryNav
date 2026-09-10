@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""锁定并核验六项外部源码：实际内容、仓库 HEAD 与 dirty 状态分开记录。"""
+
+import argparse
+from datetime import datetime
+import hashlib
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+
+REPO = Path(__file__).resolve().parents[1]
+EXPECTED_SOURCES = {
+    'src/Messages': ('ITL_AutoAim', 'src/Messages'),
+    'src/livox_ros_driver2': ('ITL_SentryUpstream', 'src/pb2025_sentry_nav/livox_ros_driver2'),
+    'src/pb2025_robot_description': ('ITL_SentryUpstream', 'src/pb2025_robot_description'),
+    'src/pointcloud_to_laserscan': ('ITL_SentryUpstream', 'src/pb2025_sentry_nav/pointcloud_to_laserscan'),
+    'src/sentry_decision': ('ITL_SentryUpstream', 'src/pb2025_sentry_nav/sentry_decision'),
+    'src/terrain_analysis': ('ITL_SentryUpstream', 'src/pb2025_sentry_nav/terrain_analysis'),
+}
+SKIP = {'.git', 'build', 'install', 'log', '__pycache__', '.pytest_cache'}
+
+
+def content_snapshot(root):
+    root = Path(root)
+    if not root.is_dir():
+        raise ValueError('源码目录不存在：'+str(root))
+    files = {}
+    visited = set()
+    for directory, directories, names in os.walk(root, followlinks=True):
+        resolved = Path(directory).resolve()
+        if resolved in visited:
+            raise ValueError('源码含目录循环或重复链接：'+str(directory))
+        visited.add(resolved)
+        directories[:] = sorted(name for name in directories if name not in SKIP)
+        for name in sorted(names):
+            if name in SKIP:
+                continue
+            path = Path(directory)/name
+            if not path.is_file():
+                raise ValueError('源码含不可读取的条目：'+str(path))
+            files[path.relative_to(root).as_posix()] = {
+                'sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
+                'executable_bits': stat.S_IMODE(path.stat().st_mode) & 0o111,
+            }
+    if not files:
+        raise ValueError('源码目录为空：'+str(root))
+    digest = hashlib.sha256(json.dumps(files, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    return {'file_count': len(files), 'content_sha256': digest, 'files': files}
+
+
+def git(repository, *arguments):
+    return subprocess.check_output(['git', '-C', str(repository), *arguments],
+                                   stderr=subprocess.PIPE, timeout=10, text=True).strip()
+
+
+def generate(workspace):
+    entries = []
+    for target, (repository_name, subdirectory) in sorted(EXPECTED_SOURCES.items()):
+        repository = workspace.parent/repository_name
+        source = workspace/target
+        if source.resolve() != (repository/subdirectory).resolve():
+            raise ValueError('生成来源锁要求原始依赖路径可辨识：'+target)
+        entries.append({
+            'path': target, 'source_repository': '../'+repository_name,
+            'source_subdirectory': subdirectory, 'repository_head': git(repository, 'rev-parse', 'HEAD'),
+            'repository_dirty': bool(git(repository, 'status', '--porcelain')),
+            'source_dirty': bool(git(repository, 'status', '--porcelain', '--', subdirectory)),
+            **content_snapshot(source),
+        })
+    return {'schema_version': 1, 'recorded_at': datetime.now().astimezone().isoformat(),
+            'sources': entries}
+
+
+def verify(workspace, lock):
+    errors, observations = [], []
+    entries = lock.get('sources') if isinstance(lock, dict) else None
+    if (not isinstance(entries, list) or not entries or
+            lock.get('schema_version') != 1):
+        return {'通过': False, '错误': ['来源锁版本非法或预期条目为零'], '条目': []}
+    paths = [entry.get('path') for entry in entries if isinstance(entry, dict)]
+    if len(paths) != len(entries) or len(paths) != len(set(paths)) or set(paths) != set(EXPECTED_SOURCES):
+        errors.append('来源锁必须恰好覆盖全部六项外部依赖，不能为空、缺项或重复')
+    for entry in entries:
+        if not isinstance(entry, dict) or entry.get('path') not in EXPECTED_SOURCES:
+            errors.append('来源锁含未登记的依赖条目')
+            continue
+        path = entry['path']
+        row = {'路径': path, '来源HEAD': entry.get('repository_head')}
+        observations.append(row)
+        try:
+            actual = content_snapshot(workspace/path)
+            row['实际内容SHA256'] = actual['content_sha256']
+            row['实际文件数'] = actual['file_count']
+            if any(actual[key] != entry.get(key) for key in ('content_sha256', 'file_count', 'files')):
+                errors.append(path+' 实际内容与来源锁不一致')
+            repository_name, subdirectory = EXPECTED_SOURCES[path]
+            if entry.get('source_repository') != '../'+repository_name or entry.get('source_subdirectory') != subdirectory:
+                errors.append(path+' 来源标识不一致')
+            if (workspace/path).is_symlink():
+                repository = workspace.parent/repository_name
+                if (workspace/path).resolve() != (repository/subdirectory).resolve():
+                    errors.append(path+' 链接不再指向登记的来源')
+                head = git(repository, 'rev-parse', 'HEAD')
+                row['当前仓库HEAD'] = head
+                row['当前仓库dirty'] = bool(git(repository, 'status', '--porcelain'))
+                row['当前子目录dirty'] = bool(git(repository, 'status', '--porcelain', '--', subdirectory))
+                if head != entry.get('repository_head'):
+                    errors.append(path+' 来源仓库 HEAD 已变化，请重新审查后更新来源锁')
+            else:
+                row['来源形式'] = '已实体化；按完整内容核验，HEAD 为来源记录'
+        except (ValueError, OSError, subprocess.SubprocessError) as error:
+            errors.append(path+' 核验失败：'+str(error))
+    return {'通过': not errors, '错误': errors, '条目': observations}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--workspace', type=Path, default=REPO)
+    parser.add_argument('--lock', type=Path, help='默认工作区根目录 SOURCE_LOCK.json')
+    parser.add_argument('--write', action='store_true', help='审查后显式登记当前外部源码状态')
+    args = parser.parse_args()
+    workspace = args.workspace.resolve()
+    path = args.lock or workspace/'SOURCE_LOCK.json'
+    try:
+        if args.write:
+            data = generate(workspace)
+            path.write_text(json.dumps(data, ensure_ascii=False, indent=2)+'\n')
+            print(f'已记录 {len(data["sources"])} 项来源：{path}')
+            return 0
+        result = verify(workspace, json.loads(path.read_text()))
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result['通过'] else 1
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        print('来源核验失败：'+str(error))
+        return 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

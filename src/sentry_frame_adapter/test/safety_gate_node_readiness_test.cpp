@@ -138,6 +138,19 @@ TEST_F(SafetyGateReadiness, FreshTerrainAllowsMotion)
   EXPECT_TRUE(status_.healthy) << status_.diagnostic;
 }
 
+TEST_F(SafetyGateReadiness, StartupInhibitHoldsMotionAndReleasePreservesFaultGates)
+{
+  ASSERT_TRUE(gate_->set_parameter(rclcpp::Parameter("startup_inhibit", true)).successful);
+  pump(0.35);
+  expectStopped();
+  EXPECT_EQ(status_.diagnostic, "startup_inhibit:ok");
+  ASSERT_TRUE(gate_->set_parameter(rclcpp::Parameter("startup_inhibit", false)).successful);
+  pump(0.15);
+  EXPECT_GT(output_.linear.x, 0.1);
+  pump(0.3, false, false);
+  expectStopped();
+}
+
 TEST_F(SafetyGateReadiness, HealthHeartbeatsWithoutTerrainCannotPermitMotion)
 {
   pump(0.35, false, false);

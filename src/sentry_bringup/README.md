@@ -38,6 +38,12 @@ Point-LIO/pose_adapter TF，但不启动 `sisyphus_bringup`、Nav2 或 bridge；
 让 MPPI 和退让也受地图禁行约束。两层均不清空当前轮廓覆盖的地图格；自身回波需在感知输入中排除。
 隧道、台阶等已观测的禁行区域仍须标成占用，地图对齐与车体包络仍需现场核对。
 
+新车首轮使用仓库 `nav.sh first-trial` 包装入口，内部仍调用 competition。它固定 inverted_520、
+首轮低速与零自旋，强制填写半径和 trial_ 新地图名。导航先保持末级零速，实际栈的预检通过后
+才解除启动保持；超时或查询失败停止本次启动。建图阶段仍由人工遥控，本入口不限制遥控速度。
+持久 DDS 的模板在 `config/fastdds_unicast.xml`，由 `scripts/fastdds_profile.py` 显式生成，
+`nav.sh local-rviz` 默认组播，显式 peer/profile 时打印文件路径、哈希与 peer 并拒绝丢失文件。
+
 已安装的 `check_runtime_readiness` 只读检查数据、TF 来源、生命周期和有效参数。
 它核对两套地图策略与 adapter 的结构化状态。门必须健康，或在 TF 正常且 adapter 明确
 报告 `cmd_vel_stale`、门仅报告 `frame:unhealthy` 时等待新命令；上述可用状态须连续至少 2 秒。
@@ -45,6 +51,10 @@ Point-LIO/pose_adapter TF，但不启动 `sisyphus_bringup`、Nav2 或 bridge；
 地形故障、混合诊断、恢复保持和旁通也不能豁免。
 TF 来源由辅助可执行文件 `tf_ownership_probe` 读取真实 GID，兼容 Humble 的 Python 接口限制。
 该工具不发送速度、Goal、复位或生命周期切换请求；通过不代表实车运动学和地图对齐已验收。
+
+mapping 模式还要求至少三条地图、至少两次测量戳推进、最新接收与测量年龄不超过 2.5 s，
+且没有时间回退；导航静态地图保留缓存语义。`--startup-held` 只供新车包装入口的保持阶段使用，
+要求真实 startup_inhibit 参数为 true，并核对保持背后的全部状态，不豁免其他故障。
 
 `use_odin` 是保留参数，当前没有实现启用路径。Odin 与可选诊断包默认不进入构建图。
 配置能够解析不代表节点激活、障碍输入、串口或实车闭环已通过。

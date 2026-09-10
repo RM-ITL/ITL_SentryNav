@@ -52,6 +52,8 @@ def generate_launch_description() -> LaunchDescription:
         ),
         DeclareLaunchArgument("use_serial", default_value="false"),
         DeclareLaunchArgument("mock_serial", default_value="true"),
+        DeclareLaunchArgument("startup_inhibit", default_value="false",
+                              description="新车入口预检期间保持末级零速；解除后仍执行全部安全条件。"),
         DeclareLaunchArgument("device_name", default_value="/dev/gimbal"),
         DeclareLaunchArgument("baudrate", default_value="115200"),
         DeclareLaunchArgument("status_rate_hz", default_value="20.0"),
@@ -200,6 +202,7 @@ def generate_launch_description() -> LaunchDescription:
         ),
         launch_arguments={
             "enabled": LaunchConfiguration("enable_safety_gate"),
+            "startup_inhibit": LaunchConfiguration("startup_inhibit"),
             "input_cmd_vel_topic": "/cmd_vel_gated",
             "output_cmd_vel_topic": LaunchConfiguration("cmd_vel_output_topic"),
             "require_bridge_status": LaunchConfiguration("gate_require_bridge"),

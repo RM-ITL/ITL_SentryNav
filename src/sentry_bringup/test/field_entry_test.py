@@ -1,0 +1,194 @@
+"""新车入口、持久 DDS 和机器可读来源锁的失败行为。"""
+
+import importlib.util
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tarfile
+import xml.etree.ElementTree as ET
+
+import pytest
+
+REPO = Path(__file__).parents[3]
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(name, REPO/'scripts'/(name+'.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+trial = load('new_sentry_trial')
+dds = load('fastdds_profile')
+lock = load('check_source_lock')
+sys.path.insert(0, str(REPO/'scripts'))
+freezer = load('freeze_workspace')
+
+
+@pytest.mark.parametrize('world,radius', [('full_test_20260719', .42), ('../escape', .42),
+    ('trial_ok', .25), ('trial_ok', float('nan')), ('trial_ok', float('inf'))])
+def test_new_vehicle_rejects_implicit_or_invalid_configuration(tmp_path, world, radius):
+    with pytest.raises(ValueError):
+        trial.make_plan('mapping', world, radius, '/dev/gimbal', tmp_path)
+
+
+def test_new_vehicle_has_no_default_radius():
+    result = subprocess.run([sys.executable, str(REPO/'scripts/new_sentry_trial.py'),
+                             'mapping', '--world', 'trial_new', '--dry-run'], capture_output=True)
+    assert result.returncode == 2
+
+
+def map_pair(root):
+    directory = root/'install/sentry_localization/share/sentry_localization/maps/reality'
+    directory.mkdir(parents=True)
+    (directory/'trial_new.yaml').write_text('image: trial_new.pgm\nresolution: 0.05\n')
+    (directory/'trial_new.pgm').write_bytes(b'P5\n1 1\n255\n\xfe')
+
+
+def test_new_map_and_same_radius_are_enforced(tmp_path):
+    with pytest.raises(ValueError):
+        trial.make_plan('navigation', 'trial_new', .41, '/dev/gimbal', tmp_path)
+    map_pair(tmp_path)
+    with pytest.raises(ValueError):
+        trial.make_plan('mapping', 'trial_new', .41, '/dev/gimbal', tmp_path)
+    plan = trial.make_plan('navigation', 'trial_new', .41, '/dev/gimbal', tmp_path)
+    assert plan['配置']['startup_inhibit'] == 'true'
+    assert plan['配置']['lidar_mount'] == 'inverted_520'
+    assert plan['配置']['legacy_nav_validation'] == 'true'
+    assert plan['配置']['start_legacy_decision'] == 'false'
+    assert plan['配置']['use_odin'] == 'false'
+    assert plan['配置']['robot_radius'] == plan['预检'][plan['预检'].index('--required-radius')+1]
+    assert '--startup-held' in plan['预检']
+
+
+@pytest.mark.parametrize('passed', [False, True])
+def test_navigation_never_releases_hold_before_successful_readiness(tmp_path, monkeypatch, passed):
+    map_pair(tmp_path)
+    binary = tmp_path/'bin'
+    binary.mkdir()
+    (binary/'ros2').write_text('''#!/usr/bin/env python3
++import json,os,signal,sys,time
++from pathlib import Path
++if sys.argv[1]=='launch':
++    signal.signal(signal.SIGINT,lambda *_:sys.exit(0))
++    while True:time.sleep(.02)
++else:
++    value=os.environ['TRIAL_TEST_PASS']=='1'
++    Path(sys.argv[sys.argv.index('--output')+1]).write_text(json.dumps({'软件预检通过':value}))
++    sys.exit(0 if value else 1)
++'''.replace('\n+', '\n'))
+    (binary/'ros2').chmod(0o755)
+    monkeypatch.setenv('PATH', str(binary)+os.pathsep+os.environ['PATH'])
+    monkeypatch.setenv('TRIAL_TEST_PASS', '1' if passed else '0')
+    calls = []
+    def guard(release=False):
+        calls.append(release)
+        if release:
+            reports = list(tmp_path.glob('readiness_*.json'))
+            assert any(json.loads(path.read_text())['软件预检通过'] for path in reports)
+            os.kill(os.getpid(), signal.SIGINT)
+    monkeypatch.setattr(trial, 'ros_guard_and_release', guard)
+    plan = trial.make_plan('navigation', 'trial_new', .41, '/dev/gimbal', tmp_path)
+    code = trial.run_plan(plan, 'navigation', tmp_path, .5)
+    assert calls == ([False, True] if passed else [False])
+    assert (code == 0) is passed
+    assert json.loads((tmp_path/'trial.json').read_text())['启动保持已解除'] is passed
+
+
+def test_dds_profile_is_persistent_and_covers_expected_ports(tmp_path, monkeypatch):
+    monkeypatch.setenv('XDG_STATE_HOME', str(tmp_path/'state'))
+    path = dds.generate('192.168.8.117', 12, participants=3)
+    assert path.is_relative_to(tmp_path/'state')
+    tree = ET.parse(path)
+    assert [int(node.text) for node in tree.findall('.//{'+dds.NAMESPACE+'}port')] == [10410, 10412, 10414]
+    text = dds.describe(path)
+    assert '192.168.8.117' in text and 'SHA256' in text and str(path) in text
+
+
+@pytest.mark.parametrize('peer,domain', [('bad host', 0), ('239.255.0.1', 0), ('0.0.0.0', 0),
+    ('127.0.0.1', -1), ('127.0.0.1', 233), ('127.0.0.1', 232)])
+def test_invalid_dds_configuration_fails(peer, domain, tmp_path):
+    with pytest.raises(ValueError):
+        dds.generate(peer, domain, output=tmp_path/'bad.xml')
+    assert not (tmp_path/'bad.xml').exists()
+
+
+def test_missing_dds_profile_fails_before_rviz_launch(tmp_path, monkeypatch):
+    monkeypatch.setenv('DISPLAY', ':0')
+    for name in ('SENTRY_DDS_PEER', 'SENTRY_DDS_PROFILE', 'FASTDDS_DEFAULT_PROFILES_FILE',
+                 'FASTRTPS_DEFAULT_PROFILES_FILE'):
+        monkeypatch.delenv(name, raising=False)
+    result = subprocess.run(['bash', str(REPO/'nav.sh'), 'local-rviz', 'true',
+                             '--dds-profile', str(tmp_path/'gone.xml')], capture_output=True, text=True)
+    assert result.returncode != 0
+    assert 'DDS profile' in result.stdout+result.stderr
+
+
+def materialized_lock(root):
+    entries = []
+    for path, (repository, subdirectory) in lock.EXPECTED_SOURCES.items():
+        folder = root/path
+        folder.mkdir(parents=True)
+        (folder/'source.txt').write_text('锁定内容\n')
+        entries.append({'path': path, 'source_repository': '../'+repository,
+                        'source_subdirectory': subdirectory, 'repository_head': 'test_head',
+                        **lock.content_snapshot(folder)})
+    return {'schema_version': 1, 'sources': entries}
+
+
+def test_empty_missing_duplicate_and_changed_source_locks_fail(tmp_path):
+    data = materialized_lock(tmp_path)
+    assert lock.verify(tmp_path, data)['通过']
+    assert not lock.verify(tmp_path, {'schema_version': 1, 'sources': []})['通过']
+    assert not lock.verify(tmp_path, dict(data, sources=data['sources'][:-1]))['通过']
+    assert not lock.verify(tmp_path, dict(data, sources=data['sources']+[data['sources'][0]]))['通过']
+    (tmp_path/'src/Messages/source.txt').write_text('未审查的新内容\n')
+    assert not lock.verify(tmp_path, data)['通过']
+    (tmp_path/'src/Messages/source.txt').unlink()
+    assert not lock.verify(tmp_path, data)['通过']
+
+
+def test_native_fastrtps_accepts_generated_profile(tmp_path, monkeypatch):
+    path = dds.generate('127.0.0.1', 204, participants=4, output=tmp_path/'native.xml')
+    monkeypatch.setenv('ROS_DOMAIN_ID', '204')
+    monkeypatch.setenv('ROS_LOCALHOST_ONLY', '1')
+    monkeypatch.setenv('RMW_IMPLEMENTATION', 'rmw_fastrtps_cpp')
+    monkeypatch.setenv('FASTRTPS_DEFAULT_PROFILES_FILE', str(path))
+    monkeypatch.setenv('FASTDDS_DEFAULT_PROFILES_FILE', str(path))
+    code = 'import rclpy; rclpy.init(); n=rclpy.create_node("dds_profile_test"); n.destroy_node(); rclpy.shutdown()'
+    result = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, timeout=8)
+    assert result.returncode == 0, result.stderr
+    assert 'XMLPARSER Error' not in result.stderr+result.stdout
+
+
+def test_frozen_archive_reconstructs_source_and_detects_tampering(tmp_path):
+    source = tmp_path/'workspace'
+    data = materialized_lock(source)
+    (source/'SOURCE_LOCK.json').write_text(json.dumps(data))
+    output = tmp_path/'frozen'
+    manifest = freezer.freeze(source, output)
+    restored = tmp_path/'restored'
+    restored.mkdir()
+    with tarfile.open(output/'source.tar.gz') as archive:
+        assert all(member.isfile() for member in archive.getmembers())
+        archive.extractall(restored)
+    assert freezer.verify_directory(restored, manifest)['通过']
+    (restored/'src/Messages/source.txt').write_text('意外修改\n')
+    assert not freezer.verify_directory(restored, manifest)['通过']
+    with pytest.raises(FileExistsError):
+        freezer.freeze(source, output)
+
+
+def test_explicit_dds_option_overrides_stale_inherited_profile(tmp_path):
+    script = '''
+source ./nav.sh help >/dev/null
+export FASTRTPS_DEFAULT_PROFILES_FILE=/tmp/old_missing_profile.xml
+unset SENTRY_DDS_PEER SENTRY_DDS_PROFILE FASTDDS_DEFAULT_PROFILES_FILE
+cmd_local_rviz false navigation false --dds-peer 192.168.8.117
+'''
+    result = subprocess.run(['bash', '-c', script], cwd=REPO, capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout+result.stderr

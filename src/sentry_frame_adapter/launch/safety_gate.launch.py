@@ -17,6 +17,8 @@ from launch_ros.actions import Node
 def generate_launch_description() -> LaunchDescription:
     args = [
         DeclareLaunchArgument("use_sim_time", default_value="false"),
+        DeclareLaunchArgument("startup_inhibit", default_value="false",
+                              description="启动保持零速，预检通过后才允许解除。"),
         DeclareLaunchArgument(
             "enabled",
             default_value="true",
@@ -88,6 +90,7 @@ def generate_launch_description() -> LaunchDescription:
             {
                 "use_sim_time": LaunchConfiguration("use_sim_time"),
                 "enabled": LaunchConfiguration("enabled"),
+                "startup_inhibit": LaunchConfiguration("startup_inhibit"),
                 "health_timeout_s": LaunchConfiguration("health_timeout_s"),
                 "cmd_vel_timeout_s": LaunchConfiguration("cmd_vel_timeout_s"),
                 "recovery_hold_s": LaunchConfiguration("recovery_hold_s"),

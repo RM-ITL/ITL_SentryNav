@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<profiles xmlns="http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles">
+  <!-- 仅在显式指定 peer 时生成；不关闭组播，不固定本机 participant ID。 -->
+  <participant profile_name="sentry_explicit_peer" is_default_profile="true">
+    <rtps>
+      <builtin>
+        <initialPeersList />
+      </builtin>
+    </rtps>
+  </participant>
+</profiles>

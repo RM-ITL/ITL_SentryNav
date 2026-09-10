@@ -20,7 +20,8 @@ def valid_snapshot():
                    '/global_costmap/costmap_raw': 'map', '/safety_gate/status': '',
                    '/sentry_bridge/status': '', '/sentry_frame_adapter/status': ''})
     for name, frame in frames.items():
-        topics[name] = {'数量': 100, '频率': 20.0, '接收年龄': 0.01, '测量年龄': 0.02,
+        topics[name] = {'数量': 100, '推进次数': 99, '回退次数': 0,
+                        '频率': 20.0, '接收年龄': 0.01, '测量年龄': 0.02,
                         '发布者数': 1, 'frame': frame, '合法': True, '健康': True,
                         '连续健康秒': 4.0, '连续可用秒': 4.0,
                         '串口模式': True, '在线': True, '降级': False}
@@ -207,3 +208,53 @@ def test_nonfinite_evidence_can_still_be_saved_as_a_failed_report():
     assert not all(check['通过'] for check in checks)
     result = json.dumps(readiness.json_safe(checks), ensure_ascii=False, allow_nan=False)
     assert '非有限数' in result
+
+
+@pytest.mark.parametrize('change,expected', [
+    ({}, True), ({'测量年龄': 3600.0}, False), ({'测量年龄': -0.1}, False),
+    ({'数量': 1, '推进次数': 0}, False), ({'数量': 20, '推进次数': 0}, False),
+    ({'推进次数': 1}, False), ({'回退次数': 1}, False), ({'合法': False}, False),
+])
+def test_mapping_requires_fresh_advancing_map(change, expected):
+    snapshot = valid_snapshot()
+    snapshot['话题']['/map'].update(change)
+    check = next(row for row in readiness.evaluate(snapshot, mode='mapping')
+                 if row['项目'] == '/map')
+    assert check['通过'] is expected
+
+
+def test_missing_map_progress_evidence_fails_closed():
+    snapshot = valid_snapshot()
+    del snapshot['话题']['/map']['推进次数']
+    check = next(row for row in readiness.evaluate(snapshot, mode='mapping')
+                 if row['项目'] == '/map')
+    assert not check['通过']
+
+
+def test_navigation_still_accepts_a_valid_latched_static_map():
+    snapshot = valid_snapshot()
+    snapshot['话题']['/map'].update(数量=1, 推进次数=0, 频率=0.0, 测量年龄=3600.0)
+    assert passing(snapshot)
+
+
+@pytest.mark.parametrize('reason,expected', [('ok', True), ('frame:unhealthy', False),
+    ('sensor:unhealthy', False), ('cmd_vel_stale', False), ('disabled_bypass:ok', False)])
+def test_startup_hold_only_excuses_the_hold_itself(reason, expected):
+    snapshot = valid_snapshot()
+    snapshot['参数']['safety_gate']['startup_inhibit'] = True
+    snapshot['话题']['/safety_gate/status'].update(
+        健康=False, 降级=True, 诊断='startup_inhibit:'+reason)
+    assert not passing(snapshot)
+    assert all(row['通过'] for row in readiness.evaluate(
+        snapshot, required_radius=.41, startup_held=True)) is expected
+
+
+def test_startup_hold_requires_actual_parameter_and_handles_idle_adapter():
+    snapshot = valid_snapshot()
+    snapshot['话题']['/sentry_frame_adapter/status'].update(健康=False, 过期=True, 诊断='cmd_vel_stale')
+    snapshot['话题']['/safety_gate/status'].update(健康=False, 降级=True, 诊断='startup_inhibit:frame:unhealthy')
+    assert not all(row['通过'] for row in readiness.evaluate(
+        snapshot, required_radius=.41, startup_held=True))
+    snapshot['参数']['safety_gate']['startup_inhibit'] = True
+    assert all(row['通过'] for row in readiness.evaluate(
+        snapshot, required_radius=.41, startup_held=True))

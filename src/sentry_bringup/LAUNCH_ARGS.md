@@ -47,6 +47,7 @@ NUC 默认不启动本机 RViz；操作手电脑需要显示时用 `./nav.sh loc
 | `start_bridge` | `true` | 是否启动 wire v3 `sentry_bridge`。仅隔离 bench/legacy 串口 owner 时才设 `false` |
 | `cmd_vel_output_topic` | `/cmd_vel` | **`safety_gate` 的输出**话题（`big_yaw_link` 语义）；`sentry_bridge` 订阅它 |
 | `enable_safety_gate` | `true` | `false` 时跳过健康许可，仅用于对照实验；命令新鲜度、有限性与末级速度上限仍生效 |
+| `startup_inhibit` | `false` | 新车首轮入口预检期间保持末级零速；只有预检通过后解除，原有健康、地形、限速门继续生效 |
 | `gate_require_bridge` | `true` | 是否要求 `BridgeStatus` 参与速度许可。**默认 true 会导致门拒绝放行**，见下 |
 | `legacy_nav_validation` | `false` | MPPI 的 vx/vy 各 0.35 m/s，末级平移模长 0.35 m/s、禁止自旋、XY 容差 0.10 m；不切换 wire v3 |
 | `use_odin` | `false` | **只声明不读取，无任何运行时效果**，见下方「死参数」 |
