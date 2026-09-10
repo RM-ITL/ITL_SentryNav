@@ -14,7 +14,8 @@ import tarfile
 from check_source_lock import verify
 
 REPO = Path(__file__).resolve().parents[1]
-SKIP = {'.git', 'build', 'install', 'log', '__pycache__', '.pytest_cache', 'Log', 'PCD', 'node_modules'}
+SKIP = {'.git', 'build', 'install', 'log', '__pycache__', '.pytest_cache', 'Log', 'PCD',
+        'node_modules', '.vscode', '.idea'}
 ROOT_FILES = ('nav.sh', 'README.md', 'MANIFEST.md', 'SOURCE_LOCK.json', '.gitignore',
               'LICENSE', 'LICENSE.md', 'LICENSE.txt', '.gitmodules', 'dependencies.repos')
 
