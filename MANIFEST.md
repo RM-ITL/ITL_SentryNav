@@ -7,15 +7,32 @@
 - `src/sentry_interfaces/` — 跨包消息接口（新建于 sentry_nav_ws，S1 阶段迁入本仓）
 - `src/sentry_description/` — URDF/xacro + robot_state_publisher launch（同上）
 - `src/sentry_frame_adapter/` — `fake_yaw_base ↔ big_yaw_link` TF + 速度旋转 + `cmd_spin` 注入（同上）
-- `src/sentry_sensor_pipeline/` — 传感器抽象层（同上，当前 mock 库，S2 真实化）
+- `src/sentry_sensor_pipeline/` — Mid360 真实驱动边界层（PointCloud2 透明转发、IMU frame 规范化、频率 health）+ 首次上电静止 bag 的 QoS/离线门禁 + 建图前空扫描过滤；mock helper 仅保留作契约测试
 - `src/sentry_localization/` — `map → odom` owner 契约（同上，当前契约函数，S2 真实化）
-- `src/sentry_bridge/` — 比赛串口唯一 owner（同上，当前 mock 节点，S2 真实化）
+- `src/sentry_bridge/` — **电控**串口（`/dev/gimbal`，USB CDC）唯一 owner（同上；mock 与真串口双模式，真串口 2026-08-31 起可用）。⚠ 不是"唯一的串口 owner"，裁判系统另有一个，见下方 `referee_driver`
 - `src/sentry_bringup/` — launch 编排入口（同上）
 - `src/sisyphus_nav/` — Nav2 配置（MPPI + SmacPlanner2D + 完整 Recovery BT）+ `odom_bridge`（新建于 sisyphus_nav_ws，S1 阶段迁入本仓）
 - `src/sentry_simulation/` — Ignition Gazebo 仿真（2026-07-26 新建）。仿真 SDF 的雷达安装几何与 `sentry_description` 的 URDF 逐字同源并由测试强制；只提供传感器数据，定位与导航复用实车 launch。用于在无实车时验证感知几何（costmap 高度门等）
 - `src/small_gicp_relocalization/` — GICP 重定位（S2.B fork 自 ITL_SentryUpstream @ e327af97，加 `tf_publish_with_odom_stamp` 参数修复 P0 时间戳）
 - `src/pb_nav2_plugins/` — Nav2 扩展插件（S2.F.1 fork 自 ITL_SentryUpstream @ e327af97，加 `pb_nav2_costmap_layers` 唯一库名修复，避免与 Nav2 自身 `liblayers.so` 冲突）
 - `src/point_lio/` — Point-LIO 里程计（2026-07-26 fork 自 ITL_SentryUpstream @ e327af97，修 `laserMapping.cpp` 两处 `reserve()` 后下标写入的越界 UB）
+- `src/loam_interface/` — 2026-09-08 从当前上游目录 fork，修复落地变换未初始化时发布错误点云；来源文件哈希保存在本轮 mapping_fixes 证据中
+- `src/terrain_analysis_ext/` — 2026-09-08 从当前上游目录 fork，保留近场来源时间并在失效时暂停输出；上游目标保持只读
+
+### 计划新增（协议已定，代码未落地）
+
+按本文开头的规则，**包必须先在 MANIFEST 登记再落地**，所以先记在这里。
+
+- `src/referee_driver/` — **裁判系统**串口（`/dev/referee`，真 UART 115200 8N1）唯一 owner。
+  独立包，**与 `sentry_bridge` 无耦合**：不共享协议代码（用裁判系统官方帧格式，不是本仓 wire v3
+  协议），不互相依赖，不读对方的设备节点。当前协议真源 `src/sentry_bridge/PROTOCOL.md §1.2`；`docs/reference/SERIAL_PROTOCOL.md` 仅作历史 wire v2 追溯。
+
+  落地时三条硬要求（§1.2 已写明）：CRC8 与 CRC16 都必须真校验（真 UART 没有 CDC 的硬件校验
+  兜底）；必须共地；必须有独立 udev 规则固定 `/dev/referee`（转接板多为 CP2102/CH340，
+  `idVendor` 与电控的 `0483` 不同，不固定会与 `/dev/gimbal` 争抢 `ttyUSB*` 编号）。
+
+  ⚠ 它的存在是**红线 1 收窄的原因**：旧口径「比赛主链只有一个串口 owner」是裁判系统还走电控
+  透传（`0xCF`）时的说法，协议改直连后已不成立。现口径见 `ARCHITECTURE.md §8.1` 的链路表。
 
 ### 已淘汰
 
@@ -24,7 +41,7 @@
 ## opt-in 真源码（默认 COLCON_IGNORE 排除）
 
 - `src/sentry_diagnostics/` — 健康监控 / TF 时间审计 / 降级触发器骨架；S5 起逐步真实化
-- `src/sentry_odin_overlay/` — Odin O1 适配层占位；S4 起真实化
+- `src/sentry_odin_overlay/` — opt-in 真源码；启动外部 `odin_ws/src/odin_ros_driver` 的 Odin1 mode 0/2 入口，保留 `odin1_*` 原始 TF，提供 Odin topic/frame/time 适配与健康监视；不进入默认构建或默认 Mid360 运行链
 
 ## 上游通用符号链接
 
@@ -32,9 +49,7 @@
 |---|---|---|---|
 | `src/livox_ros_driver2` | `ITL_SentryUpstream/src/pb2025_sentry_nav/livox_ros_driver2` | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 |
 | `src/pb2025_robot_description` | `ITL_SentryUpstream/src/pb2025_robot_description` | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 |
-| `src/loam_interface` | `ITL_SentryUpstream/src/pb2025_sentry_nav/loam_interface` | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 |
 | `src/terrain_analysis` | `ITL_SentryUpstream/src/pb2025_sentry_nav/terrain_analysis` | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 |
-| `src/terrain_analysis_ext` | `ITL_SentryUpstream/src/pb2025_sentry_nav/terrain_analysis_ext` | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 |
 | `src/pointcloud_to_laserscan` | `ITL_SentryUpstream/src/pb2025_sentry_nav/pointcloud_to_laserscan` | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 |
 
 修改规则：只读参考。需要改动时先迁入新源码（从 symlink 升级为真源码），并在本文记录搬迁原因 + 新 commit hash。
@@ -68,7 +83,7 @@
 | `src/sentry_bridge/` | `sentry_nav_ws/src/sentry_bridge/` | 真源码 | N/A | 默认 | 可在本仓修改；保持比赛串口 owner，不新增速度旋转 |
 | `src/sentry_bringup/` | `sentry_nav_ws/src/sentry_bringup/` | 真源码 | N/A | 默认 | 可在本仓修改；启动入口只编排，不放业务逻辑 |
 | `src/sentry_diagnostics/` | `sentry_nav_ws/src/sentry_diagnostics/` | opt-in 真源码 | N/A | 默认 `COLCON_IGNORE` 排除 | 仅显式 full/diagnostics 流程启用，不得污染默认依赖图 |
-| `src/sentry_odin_overlay/` | `sentry_nav_ws/src/sentry_odin_overlay/` | opt-in 真源码 | N/A | 默认 `COLCON_IGNORE` 排除 | Odin 适配保持可选，默认启动和默认构建均关闭 |
+| `src/sentry_odin_overlay/` | `sentry_nav_ws/src/sentry_odin_overlay/` | opt-in 真源码 | N/A | 默认 `COLCON_IGNORE` 排除 | 外部 `odin_ros_driver` 由 `odin_ws` 提供；本包只做可选启动编排、消息契约校验、话题规范化和健康/TF 观测，不反向改写未经验证的 mode 2 TF，不向默认 Nav2 障碍链注入点云 |
 | `src/sisyphus_nav/` | `sisyphus_nav_ws/src/sisyphus_nav/` | 真源码 | N/A | 默认 | 可在本仓修改；Nav2 主 base 维持 `fake_yaw_base`；cmd_vel 输出必须 remap 到 `cmd_vel_nav2_result` |
 | `src/Messages` | `sentry_nav_ws/src/Messages` symlink | 过渡符号链接 | `eda7d88cfc1f0b395a4b5031d3df5f9cb839330c` | 默认 | 不在本仓修改；字段变更前先通知导航组并更新本表 |
 | `src/sentry_decision` | `sentry_nav_ws/src/sentry_decision` symlink | 过渡符号链接 | `e327af97a57bb00560e990938e9b73c09d0630d9` | 默认可见 launch 默认关闭 | S5 前不修复；S6 由 sentry_bt 重写后归档 |
@@ -77,15 +92,15 @@
 | `src/small_gicp_relocalization` | `sentry_nav_ws/src/small_gicp_relocalization` symlink → S2.B fork | 真源码（已升级） | `e327af97a57bb00560e990938e9b73c09d0630d9`（fork 起点） | 默认 | S2.B fork 加 `tf_publish_with_odom_stamp` 参数修复 P0；上游有更新时手动 cherry-pick |
 | `src/pb_nav2_plugins` | `sentry_nav_ws/src/pb_nav2_plugins` symlink → S2.F.1 fork | 真源码（已升级） | `e327af97a57bb00560e990938e9b73c09d0630d9`（fork 起点） | 按依赖 | S2.F.1 fork 加 `pb_nav2_costmap_layers` 唯一库名修复；上游有更新时手动 cherry-pick |
 | `src/pb2025_robot_description` | `sentry_nav_ws/src/pb2025_robot_description` symlink | 上游通用符号链接 | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 | 旧上游只读参考；新 frame 契约以 `sentry_description` 为准 |
-| `src/loam_interface` | `ITL_SentryUpstream/src/pb2025_sentry_nav/loam_interface` symlink | 上游通用符号链接 | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 | 旧上游只读参考；参数通过 `sisyphus_nav/config/nav2_params_terrain.yaml` 配置 |
+| `src/loam_interface` | 上游目录 → 2026-09-08 fork | 真源码 | `e327af97a57bb00560e990938e9b73c09d0630d9`（另存实际文件哈希） | 按依赖 | 在本仓维护；保留变换和时间语义，禁止回写上游 |
 | `src/terrain_analysis` | `ITL_SentryUpstream/src/pb2025_sentry_nav/terrain_analysis` symlink | 上游通用符号链接 | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 | 旧上游只读参考；调参优先走 terrain profile |
-| `src/terrain_analysis_ext` | `ITL_SentryUpstream/src/pb2025_sentry_nav/terrain_analysis_ext` symlink | 上游通用符号链接 | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 | 旧上游只读参考；调参优先走 terrain profile |
+| `src/terrain_analysis_ext` | 上游目录 → 2026-09-08 fork | 真源码 | `e327af97a57bb00560e990938e9b73c09d0630d9`（另存实际文件哈希） | 按依赖 | 在本仓维护近场新鲜度边界；参数区分建图和导航用途 |
 | `src/pointcloud_to_laserscan` | `ITL_SentryUpstream/src/pb2025_sentry_nav/pointcloud_to_laserscan` symlink | 上游通用符号链接 | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 | 旧上游只读参考；仅用于二维栅格建图输入转换 |
 
 ## opt-in 包默认排除原因
 
 - `src/sentry_diagnostics/COLCON_IGNORE` — 监控/审计/降级触发器，S5 起按 `enable_diagnostics:=true` 显式启用
-- `src/sentry_odin_overlay/COLCON_IGNORE` — Odin O1 SDK 依赖封闭在此包，按 `sensor_chain:=dual` 显式启用
+- `src/sentry_odin_overlay/COLCON_IGNORE` — Odin O1 SDK 依赖封闭在此包，按 `odin1_dual.launch.py` 或 standalone opt-in 流程显式启用
 
 ## sentry_decision 过渡依赖图
 
@@ -96,6 +111,11 @@
 
 ## 历史变更记录
 
+- 2026-09-08：落地 `sentry_odin_overlay` 的 Odin1 mode 0/2 opt-in child launch、消息契约适配和只读 TF/health 监视；保持 `COLCON_IGNORE`、主链唯一 `map → odom` owner，不向 Nav2 注入未经外参验证的 Odin 点云。
+
+
+- 2026-09-06：新车 Mid360 当前 preset 从历史粗估 `inverted_580` 收敛为 `inverted_520`；`sentry_sensor_pipeline` 增加显式 rosbag QoS 配置和只读 `verify_real_sensor_bag`，用于首次上电时在 Point-LIO/terrain/SLAM 之前检查原始静止证据。该工具不替代 xy、yaw 或随动关系的机械确认，当前只有软件/合成 bag 证据。
+
 - 2026-05-15：S1 阶段从 `sentry_nav_ws` + `sisyphus_nav_ws` 迁入本仓；淘汰 `sentry_nav2`；Messages hash 升级到 `eda7d88c`
 - 2026-05-17：S2.B 把 `small_gicp_relocalization` 从上游通用 symlink 升级为本仓真源码（fork 自 `e327af97`），原因：S2.B.3 需要改源码修复 P0 时间戳红线（让 publishTransform 的 TF stamp 追 last_scan_time_，与 Point-LIO odom 同源），symlink 只读不可改
 - 2026-05-20：S2.F.0 现场实测发现两处缺漏，纯软件补丁（不动 symlink）：
@@ -105,4 +125,5 @@
 - 2026-07-07：S2.F.1 把 `pb_nav2_plugins` 从上游通用 symlink 升级为本仓真源码（fork 自 `e327af97`），原因：NUC mock 暴露上游 costmap 插件库名 `layers` 安装为 `liblayers.so`，会与 Nav2 自身库冲突并触发 `dlopen undefined symbol`；本仓 fork 改为唯一库名 `pb_nav2_costmap_layers`
 - 2026-07-17：第一版纯 Point-LIO + 手摆导航采用预建二维栅格图，新增上游 `pointcloud_to_laserscan` symlink，供 terrain 点云转换为 slam_toolbox 的 LaserScan 输入。
 - 2026-07-26：把 `point_lio` 从上游通用 symlink 升级为本仓真源码（fork 自 `e327af97`），原因：审查发现 `src/laserMapping.cpp` 对全局 `crossmat_list`/`pbody_list` 只 `reserve()` 就用 `operator[]` 写入，是标准越界 UB（Release 下可致偶发崩溃或静默内存破坏），symlink 只读不可改。fork 中改为 `resize()`，并剔除上游遗留的 43 MB `PCD/*.pcd` 运行产物（保留空目录，代码用它作运行时写出路径）。
+- 2026-08-31：**红线 1 收窄，并登记计划包 `referee_driver`。** 原因不是有人违规，是**协议改了架构而红线停在旧口径**：`SERIAL_PROTOCOL.md §1.2` 把裁判系统从"经电控透传（`0xCF RefereeRaw`）"改成"直连上位机"之后，第二个串口 owner 成了协议要求的结果，而红线仍写「比赛主链只有一个串口 owner」，`ARCHITECTURE.md §8.1`、`docs/CLAUDE.md` 与本文三处都零提及 `referee_driver` / `/dev/referee`。收窄后的口径是「**每条物理链路恰好一个 owner，业务节点不碰串口**」——实质不变，字面放宽。链路表见 `ARCHITECTURE.md §8.1`；一致性由 `sentry_bridge/test/protocol_doc_drift_test.py` 的红线守卫强制（协议里有 §1.2 而三处文档没登记就红）。
 - 2026-07-26（晚间）：新增本仓自有包 `sentry_simulation`（Ignition Gazebo / gz-sim 6）。动机：暑假无实车，而 costmap 高度门错位这类缺陷只在"点云真实存在且几何正确"时才暴露（频率级、存在性级检查全部通过）。设计约束：仿真 SDF 的 mid360 安装位姿与 `sentry_description/urdf/sentry.urdf.xacro` 逐字一致并由 `test_sim_geometry_matches_urdf.py` 强制——上游 pb2025 的同名模型 IMU 离地 0.3806 m 而本仓实车是 0.49690 m，沿用会让仿真结论迁移不到实车。不复用上游 `rmoss_gz_plugins` 的自定义插件（只用 Ignition 自带 `mecanum-drive-system`），不建模云台 pitch/装甲板/发射机构。另新增 `sisyphus_nav/config/nav2_params_simulation.yaml` 与 `sentry_localization/config/point_lio_mid360_simulation.yaml`，均由实车配置派生且由测试逐键断言"除白名单项外完全一致"。

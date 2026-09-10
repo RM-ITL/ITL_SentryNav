@@ -278,7 +278,8 @@ bool sync_packages(MeasureGroup & meas)
       if (p_imu->imu_need_init_) {
         double imu_time = get_time_sec(imu_deque.front()->header.stamp);
         imu_next = *(imu_deque.front());
-        meas.imu.shrink_to_fit();
+        // IMU_init 已有跨帧均值和计数，每次只交付本帧的新样本。
+        meas.imu.clear();
         while (imu_time < lidar_end_time) {
           meas.imu.emplace_back(imu_deque.front());
           imu_last = imu_next;
@@ -295,7 +296,8 @@ bool sync_packages(MeasureGroup & meas)
       /*** push imu data, and pop from imu buffer ***/
       if (p_imu->imu_need_init_) {
         double imu_time = get_time_sec(imu_deque.front()->header.stamp);
-        meas.imu.shrink_to_fit();
+        // 丢失激光帧时同样不得重复统计上一批 IMU。
+        meas.imu.clear();
 
         imu_next = *(imu_deque.front());
         while (imu_time < meas.lidar_beg_time + lidar_time_inte) {

@@ -4,7 +4,7 @@
 注入的 angular.z 会绕过本门 —— adapter 是 cmd_spin 的汇入点。
 
 它订阅四路 health/status（在本节点出现之前它们全仓零订阅者），任一必需源无数据、
-过期或自报不健康时输出零速。红线 4 不受影响：本节点只做零/透传，不做坐标旋转。
+过期或自报不健康时输出零速。正式导航还检查地形来源并按需限制速度，不做坐标旋转。
 """
 # pyright: reportMissingImports=false, reportAttributeAccessIssue=false
 
@@ -20,7 +20,7 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument(
             "enabled",
             default_value="true",
-            description="false 时无条件透传（仅用于对照实验）；仍照常发布状态，"
+            description="false 时跳过健康许可；有效性与速度上限仍生效；仍照常发布状态，"
                         "这样'门被关掉了'本身是可观测的。",
         ),
         DeclareLaunchArgument(
@@ -39,6 +39,22 @@ def generate_launch_description() -> LaunchDescription:
             "frame_status_topic", default_value="/sentry_frame_adapter/status"
         ),
         DeclareLaunchArgument("bridge_status_topic", default_value="/sentry_bridge/status"),
+        DeclareLaunchArgument("terrain_topic", default_value="/terrain_map"),
+        DeclareLaunchArgument("terrain_ext_topic", default_value="/terrain_map_ext"),
+        DeclareLaunchArgument("terrain_frame", default_value="odom"),
+        DeclareLaunchArgument("terrain_timeout_s", default_value="0.3"),
+        DeclareLaunchArgument(
+            "require_terrain", default_value="false",
+            description="正式导航要求两路地形点云均新鲜；独立运动/串口台架可不启动地形链。",
+        ),
+        DeclareLaunchArgument(
+            "max_planar_speed_mps", default_value="-1.0",
+            description="末级平移模长上限，-1 不附加限制，0 禁止平移。",
+        ),
+        DeclareLaunchArgument(
+            "max_angular_speed_radps", default_value="-1.0",
+            description="末级自旋绝对值上限，-1 不附加限制，0 禁止自旋。",
+        ),
         DeclareLaunchArgument(
             "health_timeout_s",
             default_value="1.0",
@@ -82,6 +98,11 @@ def generate_launch_description() -> LaunchDescription:
                 ),
                 "require_frame_status": LaunchConfiguration("require_frame_status"),
                 "require_bridge_status": LaunchConfiguration("require_bridge_status"),
+                "require_terrain": LaunchConfiguration("require_terrain"),
+                "terrain_timeout_s": LaunchConfiguration("terrain_timeout_s"),
+                "terrain_frame": LaunchConfiguration("terrain_frame"),
+                "max_planar_speed_mps": LaunchConfiguration("max_planar_speed_mps"),
+                "max_angular_speed_radps": LaunchConfiguration("max_angular_speed_radps"),
             }
         ],
         remappings=[
@@ -91,6 +112,8 @@ def generate_launch_description() -> LaunchDescription:
             ("localization_status", LaunchConfiguration("localization_status_topic")),
             ("frame_status", LaunchConfiguration("frame_status_topic")),
             ("bridge_status", LaunchConfiguration("bridge_status_topic")),
+            ("terrain_map", LaunchConfiguration("terrain_topic")),
+            ("terrain_map_ext", LaunchConfiguration("terrain_ext_topic")),
         ],
     )
 

@@ -1,0 +1,18 @@
+odin1_tf_monitor:
+  ros__parameters:
+    use_sim_time: false
+    health_topic: /sensor/odin/tf_health
+    status_topic: /sensor/odin/tf_status
+    odom_frame: odin1_odom
+    imu_frame: odin1_imu
+    lidar_frame: odin1_lidar
+    camera_frame: odin1_camera
+    map_frame: odin1_map
+    tf_timeout_s: 0.5
+    measurement_timeout_s: 1.0
+    future_stamp_tolerance_s: 0.25
+    publish_rate_hz: 10.0
+    require_odom_imu: true
+    require_imu_lidar: true
+    require_odom_camera: false
+    require_relocalization_tf: false

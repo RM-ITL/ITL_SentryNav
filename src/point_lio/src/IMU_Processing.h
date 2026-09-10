@@ -39,7 +39,15 @@ public:
   void Process(const MeasureGroup & meas, PointCloudXYZI::Ptr pcl_un_);
   void set_gyr_cov(const V3D & scaler);
   void set_acc_cov(const V3D & scaler);
-  void Set_init(Eigen::Vector3d & tmp_gravity, Eigen::Matrix3d & rot);
+  // 成功才返回 true；失败时 rot 仅写成有限的恒等矩阵供防御，调用方不得提交状态。
+  bool Set_init(const Eigen::Vector3d & tmp_gravity, Eigen::Matrix3d & rot);
+  // 在归一化 mean_acc 之前做有限性/零模长检查，避免 0/0 先产生 NaN。
+  bool Set_init_from_mean_acc(
+    const Eigen::Vector3d & mean_acceleration, double expected_acceleration_norm,
+    double gravity_magnitude, Eigen::Matrix3d & rot);
+  // 返回初始化窗口的陀螺均值。该窗口本来就假设车辆静止；调用方只有在显式启用
+  // A/B 诊断开关时才把它作为 ESKF bg 初值，默认行为保持上游兼容。
+  bool initial_gyro_bias(Eigen::Vector3d & bias) const;
 
   MD(12, 12) state_cov = MD(12, 12)::Identity();
   int lidar_type;

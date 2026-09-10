@@ -15,11 +15,37 @@
 
 #include "pb_nav2_plugins/behaviors/back_up_free_space.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+
 namespace pb_nav2_behaviors
 {
 
+geometry_msgs::msg::Twist velocityForWorldDirection(double direction, double yaw, double speed)
+{
+  geometry_msgs::msg::Twist velocity;
+  velocity.linear.x = std::cos(direction - yaw) * speed;
+  velocity.linear.y = std::sin(direction - yaw) * speed;
+  return velocity;
+}
+
+geometry_msgs::msg::Pose2D projectHolonomicMotion(
+  const geometry_msgs::msg::Pose2D & pose, const geometry_msgs::msg::Twist & velocity, double time)
+{
+  auto projected = pose;
+  projected.x +=
+    (velocity.linear.x * std::cos(pose.theta) - velocity.linear.y * std::sin(pose.theta)) * time;
+  projected.y +=
+    (velocity.linear.x * std::sin(pose.theta) + velocity.linear.y * std::cos(pose.theta)) * time;
+  return projected;
+}
+
 void BackUpFreeSpace::onConfigure()
 {
+  // 基类构造时预测时长为 0；必须执行配置，不能让碰撞检查的循环始终为空。
+  nav2_behaviors::DriveOnHeading<BackUpAction>::onConfigure();
   auto node = node_.lock();
   if (!node) {
     throw std::runtime_error{"Failed to lock node"};
@@ -35,8 +61,36 @@ void BackUpFreeSpace::onConfigure()
   node->get_parameter("max_radius", max_radius_);
   node->get_parameter("service_name", service_name_);
   node->get_parameter("visualize", visualize_);
+  nav2_util::declare_parameter_if_not_declared(
+    node, behavior_name_ + ".costmap_timeout", rclcpp::ParameterValue(1.0));
+  node->get_parameter(behavior_name_ + ".costmap_timeout", costmap_timeout_s_);
+
+  if (
+    !std::isfinite(max_radius_) || max_radius_ <= 0.0 || !std::isfinite(simulate_ahead_time_) ||
+    simulate_ahead_time_ <= 0.0 || !std::isfinite(costmap_timeout_s_) ||
+    costmap_timeout_s_ <= 0.0) {
+    throw std::invalid_argument("退让搜索半径、碰撞预测时长和地图超时必须为有限正数");
+  }
 
   costmap_client_ = node->create_client<nav2_msgs::srv::GetCostmap>(service_name_);
+  // Humble 的 CostmapSubscriber 保留最后一张图，发布者退出也不使其失效。
+  // 检查与 BehaviorServer 碰撞检查器相同的话题，避免在旧缓存上持续退让。
+  std::string costmap_topic;
+  node->get_parameter_or<std::string>("costmap_topic", costmap_topic, "local_costmap/costmap_raw");
+  costmap_watch_sub_ = node->create_subscription<nav2_msgs::msg::Costmap>(
+    costmap_topic, rclcpp::QoS(1).transient_local().reliable(),
+    [this, clock = node->get_clock()](nav2_msgs::msg::Costmap::ConstSharedPtr msg) {
+      const bool stamp_valid =
+        msg->header.stamp.sec >= 0 && msg->header.stamp.nanosec < 1000000000U;
+      last_costmap_received_ns_ = clock->now().nanoseconds();
+      last_costmap_stamp_ns_ =
+        stamp_valid ? rclcpp::Time(msg->header.stamp, clock->get_clock_type()).nanoseconds() : 0;
+      costmap_valid_ =
+        stamp_valid && msg->header.frame_id == global_frame_ && msg->metadata.size_x > 0 &&
+        msg->metadata.size_y > 0 &&
+        static_cast<uint64_t>(msg->metadata.size_x) * msg->metadata.size_y == msg->data.size() &&
+        std::isfinite(msg->metadata.resolution) && msg->metadata.resolution > 0.0;
+    });
 
   if (visualize_) {
     marker_pub_ = node->template create_publisher<visualization_msgs::msg::MarkerArray>(
@@ -48,18 +102,45 @@ void BackUpFreeSpace::onConfigure()
 void BackUpFreeSpace::onCleanup()
 {
   costmap_client_.reset();
+  costmap_watch_sub_.reset();
+  costmap_valid_ = false;
+  last_costmap_stamp_ns_ = 0;
+  last_costmap_received_ns_ = 0;
   marker_pub_.reset();
+}
+
+bool BackUpFreeSpace::costmapIsFresh() const
+{
+  if (!costmap_valid_) {
+    return false;
+  }
+  const auto now_ns = clock_->now().nanoseconds();
+  for (const int64_t stamp_ns : {last_costmap_stamp_ns_.load(), last_costmap_received_ns_.load()}) {
+    const double age_s = static_cast<double>(now_ns - stamp_ns) * 1e-9;
+    if (stamp_ns <= 0 || age_s < 0.0 || age_s > costmap_timeout_s_) {
+      return false;
+    }
+  }
+  return true;
 }
 
 nav2_behaviors::Status BackUpFreeSpace::onRun(
   const std::shared_ptr<const BackUpAction::Goal> command)
 {
-  while (!costmap_client_->wait_for_service(std::chrono::seconds(1))) {
-    if (!rclcpp::ok()) {
-      RCLCPP_ERROR(logger_, "Interrupted while waiting for the service. Exiting.");
-      return nav2_behaviors::Status::FAILED;
-    }
-    RCLCPP_WARN(logger_, "service not available, waiting again...");
+  if (!costmapIsFresh()) {
+    RCLCPP_ERROR(logger_, "代价地图缺失、非法或过期，拒绝退让");
+    return nav2_behaviors::Status::FAILED;
+  }
+  if (
+    !std::isfinite(command->speed) || command->speed == 0.0 || !std::isfinite(command->target.x) ||
+    command->target.y != 0.0 || command->target.z != 0.0) {
+    RCLCPP_ERROR(logger_, "退让请求必须给出有限、非零速度和有效的平移距离");
+    return nav2_behaviors::Status::FAILED;
+  }
+  // 代价地图服务消失时及时失败，让 BT 和取消请求可以继续执行。
+  if (!costmap_client_->wait_for_service(std::chrono::seconds(1))) {
+    RCLCPP_ERROR(logger_, "代价地图服务不可用，拒绝退让");
+    return nav2_behaviors::Status::FAILED;
   }
 
   auto request = std::make_shared<nav2_msgs::srv::GetCostmap::Request>();
@@ -71,6 +152,10 @@ nav2_behaviors::Status BackUpFreeSpace::onRun(
 
   // get costmap
   auto costmap = result.get()->map;
+  if (costmap.header.frame_id != global_frame_) {
+    RCLCPP_ERROR(logger_, "代价地图坐标系与退让使用的坐标系不一致，拒绝退让");
+    return nav2_behaviors::Status::FAILED;
+  }
 
   if (!nav2_util::getCurrentPose(
         initial_pose_, *tf_, global_frame_, robot_base_frame_, transform_tolerance_)) {
@@ -86,20 +171,20 @@ nav2_behaviors::Status BackUpFreeSpace::onRun(
 
   // Find the best direction to back up
   float best_angle = findBestDirection(costmap, pose, -M_PI, M_PI, max_radius_, M_PI / 32.0);
+  if (!std::isfinite(best_angle)) {
+    RCLCPP_WARN(logger_, "代价地图无有效退让通道，拒绝输出速度");
+    return nav2_behaviors::Status::FAILED;
+  }
 
   // Calculate move command
-  twist_x_ = std::cos(best_angle) * command->speed;
-  twist_y_ = std::sin(best_angle) * command->speed;
+  const auto velocity = velocityForWorldDirection(best_angle, pose.theta, std::abs(command->speed));
+  twist_x_ = velocity.linear.x;
+  twist_y_ = velocity.linear.y;
   command_x_ = command->target.x;
   command_time_allowance_ = command->time_allowance;
 
   end_time_ = clock_->now() + command_time_allowance_;
 
-  if (!nav2_util::getCurrentPose(
-        initial_pose_, *tf_, global_frame_, robot_base_frame_, transform_tolerance_)) {
-    RCLCPP_ERROR(logger_, "Initial robot pose is not available.");
-    return nav2_behaviors::Status::FAILED;
-  }
   RCLCPP_WARN(
     logger_, "backing up %f meters towards free space at angle %f", command_x_, best_angle);
 
@@ -108,6 +193,11 @@ nav2_behaviors::Status BackUpFreeSpace::onRun(
 
 nav2_behaviors::Status BackUpFreeSpace::onCycleUpdate()
 {
+  if (!costmapIsFresh()) {
+    stopRobot();
+    RCLCPP_WARN(logger_, "代价地图停止更新或来源戳失效，停止退让");
+    return nav2_behaviors::Status::FAILED;
+  }
   rclcpp::Duration time_remaining = end_time_ - clock_->now();
   if (time_remaining.seconds() < 0.0 && command_time_allowance_.seconds() > 0.0) {
     stopRobot();
@@ -122,6 +212,7 @@ nav2_behaviors::Status BackUpFreeSpace::onCycleUpdate()
   if (!nav2_util::getCurrentPose(
         current_pose, *tf_, global_frame_, robot_base_frame_, transform_tolerance_)) {
     RCLCPP_ERROR(logger_, "Current robot pose is not available.");
+    stopRobot();
     return nav2_behaviors::Status::FAILED;
   }
 
@@ -157,78 +248,93 @@ nav2_behaviors::Status BackUpFreeSpace::onCycleUpdate()
   return nav2_behaviors::Status::RUNNING;
 }
 
+bool BackUpFreeSpace::isCollisionFree(
+  const double & distance, geometry_msgs::msg::Twist * cmd_vel, geometry_msgs::msg::Pose2D & pose)
+{
+  if (!collision_checker_ || !std::isfinite(cycle_frequency_) || cycle_frequency_ <= 0.0) {
+    return false;
+  }
+  const double speed = std::hypot(cmd_vel->linear.x, cmd_vel->linear.y);
+  if (!std::isfinite(speed) || speed <= 0.0) {
+    return false;
+  }
+  const double horizon =
+    std::min(simulate_ahead_time_, std::max(0.0, std::abs(command_x_) - distance) / speed);
+  const int steps = static_cast<int>(std::ceil(horizon * cycle_frequency_));
+  // 原基类只沿 linear.x 预测；全向退让必须同时使用 linear.y，并检查预测终点。
+  for (int index = 0; index <= steps; ++index) {
+    const double time = std::min(horizon, index / cycle_frequency_);
+    const auto projected = projectHolonomicMotion(pose, *cmd_vel, time);
+    if (!collision_checker_->isCollisionFree(projected, index == 0)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 float BackUpFreeSpace::findBestDirection(
   const nav2_msgs::msg::Costmap & costmap, geometry_msgs::msg::Pose2D pose, float start_angle,
   float end_angle, float radius, float angle_increment)
 {
-  float best_angle = start_angle;
-
-  float first_safe_angle = -1.0f;
-  float last_unsafe_angle = -1.0f;
-
-  float final_safe_angle = 0.0f;
-  float final_unsafe_angle = 0.0f;
-
-  float resolution = costmap.metadata.resolution;
-  float origin_x = costmap.metadata.origin.position.x;
-  float origin_y = costmap.metadata.origin.position.y;
-  int size_x = costmap.metadata.size_x;
-  int size_y = costmap.metadata.size_y;
-
-  float map_min_x = origin_x;
-  float map_max_x = origin_x + (size_x * resolution);
-  float map_min_y = origin_y;
-  float map_max_y = origin_y + (size_y * resolution);
-
-  for (float angle = start_angle; angle <= end_angle; angle += angle_increment) {
-    bool is_safe = true;
-
-    for (float r = 0; r <= radius; r += resolution) {
-      float x = pose.x + r * std::cos(angle);
-      float y = pose.y + r * std::sin(angle);
-
-      if (x >= map_min_x && x <= map_max_x && y >= map_min_y && y <= map_max_y) {
-        int i = static_cast<int>((x - origin_x) / resolution);
-        int j = static_cast<int>((y - origin_y) / resolution);
-
-        if (i >= 0 && i < size_x && j >= 0 && j < size_y) {
-          if (costmap.data[i + j * size_x] >= 253) {
-            is_safe = false;
-            break;
-          }
-        } else {
-          is_safe = false;
-          break;
-        }
-      } else {
-        is_safe = false;
+  const float invalid = std::numeric_limits<float>::quiet_NaN();
+  const double resolution = costmap.metadata.resolution;
+  const double origin_x = costmap.metadata.origin.position.x;
+  const double origin_y = costmap.metadata.origin.position.y;
+  const auto size_x = costmap.metadata.size_x;
+  const auto size_y = costmap.metadata.size_y;
+  const double span = static_cast<double>(end_angle) - start_angle;
+  if (
+    !std::isfinite(resolution) || resolution <= 0.0 || !std::isfinite(origin_x) ||
+    !std::isfinite(origin_y) || !std::isfinite(pose.x) || !std::isfinite(pose.y) ||
+    !std::isfinite(radius) || radius <= 0.0 || !std::isfinite(angle_increment) ||
+    angle_increment <= 0.0 || !std::isfinite(span) || span <= 0.0 || span > 2.0 * M_PI + 1e-4 ||
+    size_x == 0 || size_y == 0 || static_cast<uint64_t>(size_x) * size_y != costmap.data.size()) {
+    return invalid;
+  }
+  const double angle_count = std::ceil(span / angle_increment);
+  const double ray_steps = std::ceil(radius / resolution);
+  if (angle_count > 4096 || ray_steps > 100000) {
+    return invalid;
+  }
+  const int count = static_cast<int>(angle_count);
+  const double step = span / count;
+  std::vector<bool> safe(count, true);
+  for (int index = 0; index < count; ++index) {
+    const double angle = start_angle + index * step;
+    for (int sample = 0; sample <= static_cast<int>(ray_steps); ++sample) {
+      const double range = std::min(static_cast<double>(radius), sample * resolution);
+      const double x = (pose.x + range * std::cos(angle) - origin_x) / resolution;
+      const double y = (pose.y + range * std::sin(angle) - origin_y) / resolution;
+      if (
+        x < 0.0 || y < 0.0 || x >= size_x || y >= size_y ||
+        costmap.data[static_cast<size_t>(x) + static_cast<size_t>(y) * size_x] >= 253) {
+        safe[index] = false;
         break;
       }
     }
-    if (is_safe && first_safe_angle == -1.0f) {
-      first_safe_angle = angle;
-    }
-
-    if (!is_safe && first_safe_angle != -1.0f && last_unsafe_angle == -1.0f) {
-      last_unsafe_angle = angle;
-    }
-
-    if (
-      last_unsafe_angle - first_safe_angle > final_unsafe_angle - final_safe_angle &&
-      first_safe_angle != -1.0f && last_unsafe_angle != -1.0f) {
-      final_safe_angle = first_safe_angle;
-      final_unsafe_angle = last_unsafe_angle;
-      first_safe_angle = -1.0f;
-      last_unsafe_angle = -1.0f;
+  }
+  // 环形搜索把跨越 -pi/pi 的同一通道合并；没有通道时不得回落到 0 度。
+  const bool circular = std::abs(span - 2.0 * M_PI) < 1e-4;
+  int run = 0;
+  int best_run = 0;
+  int best_end = 0;
+  for (int index = 0; index < count * (circular ? 2 : 1); ++index) {
+    run = safe[index % count] ? std::min(run + 1, count) : 0;
+    if (run > best_run) {
+      best_run = run;
+      best_end = index;
     }
   }
-  best_angle = (final_safe_angle + final_unsafe_angle) / 2.0f;
-
+  if (best_run == 0) {
+    return invalid;
+  }
+  const double first = start_angle + (best_end + 1 - best_run) * step;
+  const double last = start_angle + best_end * step;
+  const double best = (first + last) / 2.0;
   if (visualize_) {
-    visualize(pose, radius, final_safe_angle, final_unsafe_angle);
+    visualize(pose, radius, first, last);
   }
-
-  return best_angle;
+  return static_cast<float>(std::atan2(std::sin(best), std::cos(best)));
 }
 
 std::vector<geometry_msgs::msg::Point> BackUpFreeSpace::gatherFreePoints(

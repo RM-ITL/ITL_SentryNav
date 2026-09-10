@@ -1,134 +1,45 @@
 # pb_nav2_plugins
 
-[![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
-[![Build and Test](https://github.com/SMBU-PolarBear-Robotics-Team/pb_nav2_plugins/actions/workflows/build_and_test.yml/badge.svg)](https://github.com/SMBU-PolarBear-Robotics-Team/pb_nav2_plugins/actions/workflows/build_and_test.yml)
-[![pre-commit](https://img.shields.io/badge/pre--commit-enabled-brightgreen?logo=pre-commit)](https://github.com/pre-commit/pre-commit)
+本仓 fork 提供全向退让行为 `BackUpFreeSpace` 和基于地形离地高度的 `IntensityVoxelLayer`。
+当前参数由 `sisyphus_nav/config/` 维护；上游示例不作为本仓运行配置。
 
-![PolarBear Logo](https://raw.githubusercontent.com/SMBU-PolarBear-Robotics-Team/.github/main/.docs/image/polarbear_logo_text.png)
+## BackUpFreeSpace
 
-## 1. Overview
+在代价地图中搜索连续可用方向，选择最长角度区间的中心。代价 >=253、未知格与地图外均不可用。
+搜索没有有效通道时拒绝动作，不能将默认的 0 度当作结果。
 
-`pb_nav2_plugins` 是一个用于扩展 `Navigation2`（Nav2）框架的插件库，当前提供提供了一些额外的行为逻辑和代价地图层以增强机器人在导航过程中灵活性。
+方向先在代价地图坐标系中求出，再按机器人当前锁定航向转换为 `robot_base_frame` 下的速度。
+每个执行周期按完整 `(vx, vy)` 预测运动并检查轮廓碰撞；原来的纵向预测不适用于横移。
+新增障碍或 TF 失效会归零并结束动作，代价地图服务不可用时有限等待后失败。
+运行时还检查碰撞检查器所用 costmap 的接收年龄、来源时间戳、frame 和基本结构，
+防止发布者消失后继续使用缓存。此处监听 BehaviorServer 的 `costmap_topic`。
 
-## 2. Plugins
+| 参数 | 默认值 | 含义 |
+|---|---|---|
+| `max_radius` | 1.0 m | 方向搜索距离，必须为有限正数 |
+| `service_name` | `local_costmap/get_costmap` | 搜索使用的代价地图服务 |
+| `visualize` | false | 是否发布搜索区域 Marker |
+| `simulate_ahead_time` | 2.0 s | 碰撞预测时长，必须为有限正数 |
+| `backup.costmap_timeout` | 1.0 s | 接收与来源时间上限；对应当前本地 costmap 的 2 Hz 发布 |
 
-### 2.1 Behaviors
+机器人轮廓来自 Nav2 的 footprint 发布者；本插件没有独立的 `robot_radius` 或 `free_threshold` 参数。
+它不会实现舵轮转向动力学，也不限制实际制动距离。
 
-#### 2.1.1 BackUpFreeSpace
+## IntensityVoxelLayer
 
-`BackUpFreeSpace` 插件是一个用于在机器人的导航过程中执行后退行为的插件，主要功能：
+`intensity` 在本仓表示相对地面的高度，不能使用反射强度点云替代 terrain 输入。
+`min_obstacle_intensity`、`max_obstacle_intensity` 属于层参数；
+`expected_update_rate` 属于每个 observation source，单位为秒。
+导航窗口与建图一致为 0.05–0.65 m，source 的最大更新间隔为 0.3 s。
 
-1. **动态调整半径**：通过调整搜索的半径范围，机器人在限定的范围内找到足够的自由空间后退。
-2. **退回到自由空间**：机器人根据当前的代价图，找出最接近的自由空间并退回到该位置。
+层每次更新重建障碍，不参与普通清空代价地图恢复；`isClearable()` 为 false。
+体素列最多 16 层，当前 `z_resolution=0.125` 对应 2 m 几何范围；该范围不代表所有高度都作为障碍。
 
-**Parameters:**
+## 验证
 
-- `robot_radius`: 机器人半径，用于确定搜索自由空间时的范围（default：0.1 m）。
-- `max_radius`: 搜索自由空间时的最大半径范围（default：1.0 m）。
-- `service_name`: 获取代价图的服务名称（default："local_costmap/get_costmap"）。
-- `free_threshold`: 定义自由空间的阈值，即自由空间中足够数量的点才能视为有效（default：5）。
-- `visualize`: 是否启用可视化功能。启用后会在 RViz 中显示自由空间和目标位置（default：false）。
-
-**Example:**
-
-```yaml
-behavior_server:
-ros__parameters:
-   use_sim_time: true
-   local_costmap_topic: local_costmap/costmap_raw
-   global_costmap_topic: global_costmap/costmap_raw
-   local_footprint_topic: local_costmap/published_footprint
-   global_footprint_topic: global_costmap/published_footprint
-   cycle_frequency: 10.0
-   behavior_plugins: ["spin", "backup", "drive_on_heading", "assisted_teleop", "wait"]
-   spin:
-      plugin: "nav2_behaviors/Spin"
-   backup:
-      plugin: "pb_nav2_behaviors/BackUpFreeSpace"
-   drive_on_heading:
-      plugin: "nav2_behaviors/DriveOnHeading"
-   wait:
-      plugin: "nav2_behaviors/Wait"
-   assisted_teleop:
-      plugin: "nav2_behaviors/AssistedTeleop"
-   local_frame: odom
-   global_frame: map
-   robot_base_frame: gimbal_yaw_fake
-   transform_tolerance: 0.1
-   simulate_ahead_time: 2.0
-   max_rotational_vel: 1.0
-   min_rotational_vel: 0.4
-   rotational_acc_lim: 3.2
-   # params for pb_nav2_behaviors/BackUpFreeSpace
-   robot_radius: 0.2
-   max_radius: 3.5
-   service_name: "global_costmap/get_costmap"
-   free_threshold: 5
-   visualize: True
-```
-
-### 2.2 Layers
-
-#### 2.2.1 IntensityVoxelLayer
-
-`IntensityVoxelLayer` 是一个用于处理点云数据中障碍物强度信息的代价地图层。它可以根据点云数据中的强度值来标记障碍物，并将这些障碍物信息添加到代价地图中，本插件推荐配合 [terrain_analysis](https://github.com/SMBU-PolarBear-Robotics-Team/terrain_analysis) 功能包使用。
-
-**Parameters:**
-
-Common to [costmap-plugins/voxel.html](https://docs.nav2.org/configuration/packages/costmap-plugins/voxel.html)。
-
-主要区别在于添加了 `min_obstacle_intensity` 和 `max_obstacle_intensity` 参数，注意此参数使用域在 `obstacle_layer` 下，而非 `observation_sources` 下。
-
-**Example:**
-
-```yaml
-local_costmap:
-  local_costmap:
-    ros__parameters:
-      use_sim_time: true
-      update_frequency: 10.0
-      publish_frequency: 5.0
-      global_frame: odom
-      robot_base_frame: gimbal_yaw_fake
-      rolling_window: true
-      width: 5
-      height: 5
-      resolution: 0.05
-      robot_radius: 0.2
-      plugins: ["static_layer", "intensity_voxel_layer", "inflation_layer"]
-      intensity_voxel_layer:
-        plugin: pb_nav2_costmap_2d::IntensityVoxelLayer
-        enabled: true
-        track_unknown_space: true
-        footprint_clearing_enabled: true
-        publish_voxel_map: false
-        combination_method: 1
-        mark_threshold: 0
-        origin_z: 0.0
-        unknown_threshold: 5
-        z_resolution: 0.05
-        z_voxels: 16
-        min_obstacle_height: 0.0
-        max_obstacle_height: 2.0
-        min_obstacle_intensity: 0.1
-        max_obstacle_intensity: 2.0
-        observation_sources: terrain_map
-        terrain_map:
-          data_type: PointCloud2
-          topic: /terrain_map
-          min_obstacle_height: 0.0
-          max_obstacle_height: 2.0
-          obstacle_max_range: 5.0
-          obstacle_min_range: 0.2
-      static_layer:
-        plugin: "nav2_costmap_2d::StaticLayer"
-        map_subscribe_transient_local: True
-      inflation_layer:
-        plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 4.0
-        inflation_radius: 0.7
-      always_send_full_costmap: False
-```
+包级测试覆盖预测时长、无可用通道、航向转换、横移预测和跨越 -pi/pi 的通道。
+`sentry_bringup/test/navigation_recovery_runtime_test.py` 用实际行为节点，在合成地图和
+0°/90° 两种锁定航向下验证选路方向及新增障碍后的停止；它不证明实车碰撞余量。
 
 ## Acknowledgements
 

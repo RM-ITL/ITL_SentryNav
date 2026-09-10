@@ -4,6 +4,8 @@
 #include <string>
 #include <vector>
 
+#include "geometry_msgs/msg/twist.hpp"
+
 namespace sentry_frame_adapter
 {
 
@@ -36,6 +38,9 @@ enum class SafetySourceVerdict
 
 /// 判定单路源。`timeout_s` 非有限或为负时一律按 Stale 处理（配置错误不得放行）。
 SafetySourceVerdict classifySafetySource(const SafetySource & source, double timeout_s);
+
+/// Twist 的六个分量必须全部是有限值。非有限速度即使来自显式旁通也不能进入执行链。
+bool isFiniteTwist(const geometry_msgs::msg::Twist & twist);
 
 struct SafetyGateDecision
 {

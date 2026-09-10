@@ -26,7 +26,7 @@ from launch.actions import (
     TimerAction,
 )
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
 
@@ -37,6 +37,7 @@ def generate_launch_description() -> LaunchDescription:
     world = LaunchConfiguration("world")
     headless = LaunchConfiguration("headless")
     drive_profile = LaunchConfiguration("drive_profile")
+    lidar_mount = LaunchConfiguration("lidar_mount")
     point_time_span_s = LaunchConfiguration("sim_point_time_span_s")
     use_rviz = LaunchConfiguration("use_rviz")
 
@@ -46,6 +47,7 @@ def generate_launch_description() -> LaunchDescription:
             "world": world,
             "headless": headless,
             "drive_profile": drive_profile,
+            "lidar_mount": lidar_mount,
             "sim_point_time_span_s": point_time_span_s,
         }.items(),
     )
@@ -132,6 +134,15 @@ def generate_launch_description() -> LaunchDescription:
             "output_cmd_vel_topic": "/cmd_vel_safe_sim",
             # 见下方 DeclareLaunchArgument 的说明：这是隔离实验用的注入点。
             "require_bridge_status": LaunchConfiguration("gate_require_bridge"),
+            "require_terrain": "true",
+            "max_planar_speed_mps": PythonExpression([
+                "0.35 if '", LaunchConfiguration("legacy_nav_validation"),
+                "'.lower() in ('true', '1') else -1.0",
+            ]),
+            "max_angular_speed_radps": PythonExpression([
+                "0.0 if '", LaunchConfiguration("legacy_nav_validation"),
+                "'.lower() in ('true', '1') else -1.0",
+            ]),
         }.items(),
     )
 
@@ -177,7 +188,13 @@ def generate_launch_description() -> LaunchDescription:
                 ]
             )
         ),
-        launch_arguments={"use_sim_time": "true"}.items(),
+        launch_arguments={
+            "use_sim_time": "true",
+            # 雷达安装 preset 必须与 gazebo.launch.py 的同名参数一致：SDF 模型与
+            # URDF 是同一几何契约的两份表述，一边 legacy 一边 inverted 时
+            # test_sim_geometry_matches_urdf 锁住的对应关系在运行时被打破。
+            "lidar_mount": lidar_mount,
+        }.items(),
     )
 
     navigation = IncludeLaunchDescription(
@@ -203,6 +220,8 @@ def generate_launch_description() -> LaunchDescription:
             # RSP 已在本文件最先启动，这里不能再起一份（两个 RSP 会重复发同一批静态 TF）。
             "start_robot_state_publisher": "false",
             "use_rviz": use_rviz,
+            "legacy_nav_validation": LaunchConfiguration("legacy_nav_validation"),
+            "robot_radius": LaunchConfiguration("robot_radius"),
             # 必须显式传：sisyphus_bringup 在 rviz_config 为空时会去找
             # nav2_bringup/rviz/nav2_default_view.rviz，而本机并未安装 nav2_bringup，
             # 于是它 fallback 成空字符串、RViz 以无配置启动——开出来是一个只有 Grid 的
@@ -216,8 +235,28 @@ def generate_launch_description() -> LaunchDescription:
             DeclareLaunchArgument("world", default_value="height_gate_test"),
             DeclareLaunchArgument("headless", default_value="true"),
             DeclareLaunchArgument("drive_profile", default_value="force"),
+            DeclareLaunchArgument(
+                "lidar_mount",
+                default_value="legacy",
+                choices=["legacy", "inverted_520"],
+                description=(
+                    "雷达安装 preset，同时传给 gazebo（选 SDF 模型）与"
+                    " robot_state_publisher（选 URDF preset），保证几何契约一致。"
+                    " legacy=老哨兵；inverted_520=新哨兵当前倒置标称（点云原点离地"
+                    " 520 mm、IMU 离地 0.56412）。高度有 SW 与带载尺量依据；方向、"
+                    "水平偏置与随动关系仍待现场确认。"
+                ),
+            ),
             DeclareLaunchArgument("sim_point_time_span_s", default_value="0.000001"),
             DeclareLaunchArgument("use_rviz", default_value="false"),
+            DeclareLaunchArgument(
+                "legacy_nav_validation", default_value="false",
+                description="使用首轮低速控制器配置，并将末级平移模长限制为 0.35 m/s、自旋为 0。",
+            ),
+            DeclareLaunchArgument(
+                "robot_radius", default_value="",
+                description="同时覆盖两套 costmap 的软件圆形包络半径；仿真输入不代表实测尺寸。",
+            ),
             DeclareLaunchArgument(
                 "enable_safety_gate",
                 default_value="true",

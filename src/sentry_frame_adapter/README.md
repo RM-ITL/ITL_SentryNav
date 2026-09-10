@@ -1,59 +1,45 @@
 # sentry_frame_adapter
 
-`sentry_frame_adapter` owns the phase-1 runtime frame and velocity semantic boundary between Nav2 and the sentry bridge.
+本包维护导航速度从 `fake_yaw_base` 到 `big_yaw_link` 的转换与最终许可。
+正式入口使用 `cmd_vel_adapter_node` 和 `safety_gate_node`；动态定位 TF 的 owner 是
+`sentry_localization/pose_adapter`。
 
-## Runtime nodes
+## 正式速度链
 
-- `frame_publisher_node` publishes the runtime `fake_yaw_base -> big_yaw_link` TF. The default transform is yaw `0.0` rad with `z_offset_m=0.20`, matching the model joint location while keeping runtime ownership in this package.
-- `twist_transformer_node` converts Nav2 linear velocity from `fake_yaw_base` semantics into `big_yaw_link` semantics and publishes the bridge-facing `cmd_vel`.
-- `safety_gate_node` 消费四路 health/status，做最终速度许可（详见下文专节）。
+`/cmd_vel_nav2_result` → `cmd_vel_adapter` → `/cmd_vel_gated` → `safety_gate` → `/cmd_vel`。
 
-## `twist_transformer_node` inputs
+`cmd_vel_adapter` 用 `fake_yaw_base ← big_yaw_link` 的最新 TF，将平移速度乘以逆向平面旋转。
+Nav2 的 `angular.z` 被丢弃，自旋仅来自 `/cmd_spin`。命令或 TF 过期时输出零速；自旋输入
+单独过期时只取消自旋。competition 的命令超时为 0.2 s，独立子入口默认为 0.5 s。
 
-- `cmd_vel_nav2_result` (`geometry_msgs/msg/Twist`): Nav2 velocity in `fake_yaw_base` semantics. `angular.z` is always discarded.
-- `cmd_spin` (`std_msgs/msg/Float64`): explicit output spin command in rad/s. This is the only source of `cmd_vel.angular.z`.
-- `serial/gimbal_joint_state` (`sensor_msgs/msg/JointState`): yaw source. The node first looks for `big_yaw_joint`; if unavailable it uses the first available `position` value as the stage-1 adapter assumption.
-- `local_plan` (`nav_msgs/msg/Path`): controller heartbeat. Any received path marks the controller signal fresh.
+## 最终速度许可
 
-## Outputs and degraded behavior
+许可门位于适配器之后，因此同时覆盖 Nav2 控制器、恢复行为和独立自旋。它不做坐标旋转。
 
-- `cmd_vel` (`geometry_msgs/msg/Twist`): velocity in `big_yaw_link` semantics for `sentry_bridge`.
-- `sentry_frame_adapter/status` (`sentry_interfaces/msg/TfContractStatus`): minimal health status for the frame adapter contract.
-- If `serial/gimbal_joint_state` is missing or stale for more than `200 ms`, `cmd_vel` is a zero twist and status is degraded.
-- If `local_plan` is missing or stale for more than `500 ms`, `cmd_vel` is a zero twist.
-- If `cmd_spin` is stale, spin is treated as `0 rad/s`.
-- If `cmd_vel_nav2_result` is stale, linear velocity is treated as `0 m/s`.
+- 检查传感器、定位、坐标转换和 bridge 四路健康状态；必需发布者消失时同样拒绝许可。
+- 正式导航与完整仿真还要求 `/terrain_map`、`/terrain_map_ext`。点云必须使用 `odom`，
+  接收年龄与来源戳年龄都不超过 `terrain_timeout_s=0.3`；未来戳、冻结戳和错误 frame 均拒绝。
+  独立运动/串口台架的子入口 `require_terrain` 默认 false，正式入口显式开启。
+- 无首个 Goal 时 `cmd_vel_stale` 是正常等待状态，但此时仍输出零速、状态为不许可。
+  新命令、TF、健康与地形均正常后，连续保持 `recovery_hold_s=0.5` 才重新放行。
+- `max_planar_speed_mps` 按平移模长限幅并保留方向；`max_angular_speed_radps` 限制自旋绝对值。
+  `-1` 表示不附加上限，`0` 表示禁止相应运动。competition 的 `legacy_nav_validation=true`
+  将末级平移模长限制为 0.35 m/s，并禁止自旋；它仍使用 wire v3。
+- `enabled=false` 仅跳过健康许可；过期/非有限命令和速度上限仍生效。
 
-## `safety_gate_node` — 最终速度许可门
+输出状态在 `/safety_gate/status`。如 `terrain_map:stale` 表示来源过期，
+`recovery_hold` 表示恢复等待，`speed_limited:ok` 表示健康正常但速度被限幅。
+新鲜点云只证明来源持续工作，不证明障碍几何、实际制动或舵轮响应已验收。
 
-四路 health/status 的第一个消费者。在它落地之前那四路话题全仓零订阅，健康信号不参与
-任何速度决策（实证危害：`localization.launch.py` 缺 `use_sim_time` 让
-`/localization/status` 恒 degraded，长期无人发现）。
+## 历史节点
 
-**位置必须在 `cmd_vel_adapter` 之后。** adapter 是 `/cmd_spin` 的汇入点；门放在它之前
-的话，自旋注入的 `angular.z` 会绕过门。红线 4 不受影响：本节点只做零/透传，不做任何
-坐标旋转。
+`frame_publisher_node`、`twist_transformer_node` 与依赖 `local_plan`、
+`serial/gimbal_joint_state` 的旧路径保留作隔离兼容用途，不属于 competition 主链。
+不要将它们与 `pose_adapter` 混用，以免增加动态 TF owner。
 
-输入 `cmd_vel_in`，输出 `cmd_vel_out`，另发 `safety_gate/status`
-（`sentry_interfaces/msg/SensorHealth`）。四路源各有 `require_*` 开关：
-`require_bridge_status` 默认 `false`（仿真链没有 `sentry_bridge`，要求它会让门永久拒绝），
-**实车入口应传 `true`**。
+## 验证与边界
 
-三条容易被忽略的语义：
-
-- **发布者静默 = 拒绝。** 崩溃的节点不会发 `healthy=false`，它什么都不发。只看消息内容
-  的门会在最危险的情况下失效开放（fail open），所以判据是"到达间隔超过
-  `health_timeout_s` 即拒绝"。用**到达时刻**而非 header 戳：这里判的是"发布者还活着吗"，
-  而 header 戳按红线 7 继承自更早的传感器数据。
-- **`cmd_vel_stale` 不算故障。** 未导航时 Nav2 本就不发速度，adapter 如实报 stale。
-  把它算故障会让门在"一切正常但还没下发目标"时拒绝，而 `recovery_hold_s` 又会吞掉
-  第一段速度。真正要拦的是 TF 缺失/过期。
-- **恢复需连续健康 `recovery_hold_s`。** 健康信号在故障边界会抖动，没有保持时间的门会
-  跟着抖，把速度切成断续脉冲 —— 那比干脆停住更危险。
-
-`enabled:=false` 为显式旁通（仅用于对照实验），此时仍照常发布状态，所以"门被关掉了"
-本身是可观测的。
-
-## Non-responsibilities
-
-This package does not implement serial protocol handling, Nav2 planning, localization, chassis or swerve kinematics, wheel decomposition, sensor processing, or bridge-side speed rotation. It does not use `base_link` as a runtime dependency or primary base frame.
+角度转换、超时、ROS 时钟回拨和健康决策有包级测试；`safety_gate_node_readiness_test.cpp`
+使用真实节点验证地形断流、冻结、未来戳、错误 frame、恢复和末级限速。
+本包不实现串口协议、舵轮运动学、轮组控制、速度平滑或定位。
+完整运行命令见项目 `docs/guide/`。

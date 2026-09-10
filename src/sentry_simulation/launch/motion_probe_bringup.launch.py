@@ -30,6 +30,7 @@ def generate_launch_description() -> LaunchDescription:
             "world": LaunchConfiguration("world"),
             "headless": LaunchConfiguration("headless"),
             "drive_profile": LaunchConfiguration("drive_profile"),
+            "lidar_mount": LaunchConfiguration("lidar_mount"),
             "sim_point_time_span_s": LaunchConfiguration("sim_point_time_span_s"),
         }.items(),
     )
@@ -44,7 +45,11 @@ def generate_launch_description() -> LaunchDescription:
                 ]
             )
         ),
-        launch_arguments={"use_sim_time": "true"}.items(),
+        launch_arguments={
+            "use_sim_time": "true",
+            # 与 gazebo.launch.py 的同名参数保持一致（SDF/URDF 几何契约）。
+            "lidar_mount": LaunchConfiguration("lidar_mount"),
+        }.items(),
     )
 
     sensor_pipeline = IncludeLaunchDescription(
@@ -100,6 +105,12 @@ def generate_launch_description() -> LaunchDescription:
             DeclareLaunchArgument("world", default_value="height_gate_test"),
             DeclareLaunchArgument("headless", default_value="true"),
             DeclareLaunchArgument("drive_profile", default_value="force"),
+            DeclareLaunchArgument(
+                "lidar_mount",
+                default_value="legacy",
+                choices=["legacy", "inverted_520"],
+                description="雷达安装 preset，同时传给 gazebo 与 RSP（见 gazebo.launch.py）。",
+            ),
             DeclareLaunchArgument("sim_point_time_span_s", default_value="0.000001"),
             gazebo,
             TimerAction(period=4.0, actions=[robot_state_publisher]),

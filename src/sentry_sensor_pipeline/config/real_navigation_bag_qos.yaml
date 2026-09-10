@@ -1,0 +1,86 @@
+# 实车建图与首轮导航取证。兼容传感器 Best Effort，并接收已在发布的静态 TF/地图。
+/livox/lidar:
+  reliability: best_effort
+  durability: volatile
+  history: keep_last
+  depth: 10
+/livox/lidar/pointcloud:
+  reliability: best_effort
+  durability: volatile
+  history: keep_last
+  depth: 10
+/livox/imu:
+  reliability: best_effort
+  durability: volatile
+  history: keep_last
+  depth: 100
+/sensor/mid360/imu:
+  reliability: best_effort
+  durability: volatile
+  history: keep_last
+  depth: 100
+/odom:
+  reliability: best_effort
+  durability: volatile
+  history: keep_last
+  depth: 10
+/aft_mapped_to_init:
+  reliability: best_effort
+  durability: volatile
+  history: keep_last
+  depth: 10
+/cloud_registered:
+  reliability: best_effort
+  durability: volatile
+  history: keep_last
+  depth: 10
+/registered_scan:
+  reliability: best_effort
+  durability: volatile
+  history: keep_last
+  depth: 10
+/terrain_map:
+  reliability: best_effort
+  durability: volatile
+  history: keep_last
+  depth: 10
+/terrain_map_ext:
+  reliability: best_effort
+  durability: volatile
+  history: keep_last
+  depth: 10
+/mapping/scan:
+  reliability: best_effort
+  durability: volatile
+  history: keep_last
+  depth: 10
+/tf:
+  reliability: best_effort
+  durability: volatile
+  history: keep_last
+  depth: 100
+/tf_static:
+  reliability: reliable
+  durability: transient_local
+  history: keep_last
+  depth: 100
+/map:
+  reliability: reliable
+  durability: transient_local
+  history: keep_last
+  depth: 10
+/local_costmap/costmap_raw:
+  reliability: reliable
+  durability: transient_local
+  history: keep_last
+  depth: 10
+/global_costmap/costmap_raw:
+  reliability: reliable
+  durability: transient_local
+  history: keep_last
+  depth: 10
+/navigate_to_pose/_action/status:
+  reliability: reliable
+  durability: transient_local
+  history: keep_last
+  depth: 10

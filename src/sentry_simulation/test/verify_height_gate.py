@@ -15,6 +15,8 @@
     # 终端 4
     ros2 launch sisyphus_nav sisyphus_bringup.launch.py use_sim_time:=true \
         start_terrain_obstacles:=true start_localization:=false use_rviz:=false
+    # 新哨兵倒置调试时，终端 1 的 gazebo 与终端 4 的 sisyphus 都要追加
+    # lidar_mount:=inverted_520，使 SDF 与其内部 RSP 的 URDF preset 一致。
     # 终端 5
     ros2 run sentry_simulation verify_height_gate
 

@@ -28,7 +28,17 @@ VelocityControl 后横移可用，绕障才有意义。
 判据 2 是核心：没有它，"车到了目标"可以由"障碍根本没被看见、车直接开过去"满足
 （Ignition 里车会撞停，但若障碍恰好被高度门滤掉、又恰好碰撞体没挡住，就会假通过）。
 
-用法（需要 simulation_bringup 已在运行且 Nav2 lifecycle active）：
+**goal 的坐标系（2026-08-28 修）**：障碍与目标的世界坐标由 SDF 设计，但 NavigateToPose
+只接受 map/odom 系坐标。LIO 世界系的 yaw 不可观：正装（legacy）碰巧与车体对齐
+（roll-only 安装下非退化对齐的最小旋转恰保持航向），倒置（当前为 inverted_520）时重力
+反平行、对齐 gauge 退化为单参数族，当前 Rx(π) 选择与安装外参组合后差约 90°
+（非数学必然，但无对齐保证）。因此本判据在发 goal 前用 /sim/odometry_gt 与
+/odom 的同刻位姿对求 T_odom←world，把世界系目标换算到 odom 系再下发
+（与 verify_terrain_geometry 的动态换算同式，共享实现见
+sentry_simulation/odom_world_transform.py）。适用前提：底盘自 pose_adapter
+启动后未旋转（本判据不转底盘，成立）。
+
+用法（需要 simulation_bringup 已在运行、车在出生点、Nav2 lifecycle active）：
     ros2 run sentry_simulation verify_obstacle_avoidance
 """
 
@@ -44,9 +54,20 @@ from nav_msgs.msg import Odometry, Path
 from rclpy.action import ActionClient
 from rclpy.qos import qos_profile_sensor_data
 from sentry_simulation.ground_truth_guard import GroundTruthGuard
+from sentry_simulation.odom_world_transform import (
+    derive_odom_from_world,
+    transform_xy,
+    yaw_from_quaternion,
+)
 
 GOAL_X = 0.0
 GOAL_Y = 4.0
+
+# 判据几何极计于出生点运行：起点不在 (0, -0.15) 附近时"直线正穿障碍"的前提不成立
+# （例如上一条判据把车开走后直接接着跑，会得到误导性的 FAIL）。
+EXPECTED_START_X = 0.0
+EXPECTED_START_Y = -0.15
+START_TOLERANCE_M = 0.5
 
 # 障碍与半宽取自 worlds/height_gate_test.sdf 的 obstacle_mid: pose (0, 2.0)、size 0.4×0.4×0.9。
 OBSTACLE_X = 0.0
@@ -68,6 +89,8 @@ class AvoidanceVerifier:
     def __init__(self, node) -> None:
         self.node = node
         self.gt_poses: list[tuple[float, float]] = []
+        self.latest_gt: Odometry | None = None
+        self.latest_odom: Odometry | None = None
         self.plan: list[tuple[float, float]] | None = None
         self.gt_guard = GroundTruthGuard(node)
 
@@ -76,13 +99,22 @@ class AvoidanceVerifier:
         node.create_subscription(
             Odometry, "/sim/odometry_gt", self._on_gt, qos_profile_sensor_data
         )
+        # /odom（fake_yaw_base 在 odom 中的位姿）只用于解 T_odom←world，把世界系
+        # 目标换算到 Nav2 接受的 map/odom 系。Best Effort 发布，同 QoS 订阅。
+        node.create_subscription(
+            Odometry, "/odom", self._on_odom, qos_profile_sensor_data
+        )
         node.create_subscription(Path, "/plan", self._on_plan, qos_profile_sensor_data)
 
     def _on_gt(self, msg: Odometry) -> None:
         # bridge 中途断开时轨迹会**停在断开那一刻**，绕行量与净空都按残缺轨迹算 ——
         # 有可能算出更"漂亮"的数字。守卫保证这种情况显式失败。
         self.gt_guard.observe(msg)
+        self.latest_gt = msg
         self.gt_poses.append((msg.pose.pose.position.x, msg.pose.pose.position.y))
+
+    def _on_odom(self, msg: Odometry) -> None:
+        self.latest_odom = msg
 
     def _on_plan(self, msg: Path) -> None:
         if self.plan is None and msg.poses:
@@ -97,9 +129,31 @@ class AvoidanceVerifier:
         deadline = time.monotonic() + 60.0
         while time.monotonic() < deadline:
             self.spin(0.2)
-            if self.gt_poses:
+            if self.gt_poses and self.latest_odom is not None:
                 return True
         return False
+
+    def odom_world_transform(self) -> tuple[float, float, float]:
+        """由同刻真值/odom 位姿对解 T_odom←world（车静止时采样，两帧即一致）。"""
+        assert self.latest_gt is not None and self.latest_odom is not None
+        gt_pose = self.latest_gt.pose.pose
+        odom_pose = self.latest_odom.pose.pose
+        gt_yaw = yaw_from_quaternion(
+            gt_pose.orientation.x,
+            gt_pose.orientation.y,
+            gt_pose.orientation.z,
+            gt_pose.orientation.w,
+        )
+        odom_yaw = yaw_from_quaternion(
+            odom_pose.orientation.x,
+            odom_pose.orientation.y,
+            odom_pose.orientation.z,
+            odom_pose.orientation.w,
+        )
+        return derive_odom_from_world(
+            (gt_pose.position.x, gt_pose.position.y, gt_yaw),
+            (odom_pose.position.x, odom_pose.position.y, odom_yaw),
+        )
 
 
 def _path_length(poses: list[tuple[float, float]]) -> float:
@@ -156,19 +210,43 @@ def main() -> int:
             return 2
 
         start = verifier.gt_poses[-1]
+        start_offset = math.hypot(start[0] - EXPECTED_START_X, start[1] - EXPECTED_START_Y)
+        if start_offset > START_TOLERANCE_M:
+            print(
+                f"FAIL: 车不在出生点（当前 ({start[0]:+.3f}, {start[1]:+.3f})，"
+                f"距预期 ({EXPECTED_START_X:+.2f}, {EXPECTED_START_Y:+.2f}) "
+                f"{start_offset:.3f} m > {START_TOLERANCE_M}）。\n"
+                "      判据几何（起点->目标直线正穿障碍）只在出生点成立；"
+                "先重启 simulation_bringup 再跑。"
+            )
+            return 1
         verifier.gt_poses.clear()
         verifier.gt_poses.append(start)
+
+        # 世界系目标 -> odom 系。LIO 世界系 yaw 不可观（倒置安装下当前 Rx(π) gauge
+        # 与安装外参组合后实测差
+        # 约 90°），直接把世界坐标发进 map 系会把目标送错地方，判据退化成
+        # "导航到任意可达点"。详见模块 docstring。
+        t_odom_world = verifier.odom_world_transform()
+        goal_odom_x, goal_odom_y = transform_xy(GOAL_X, GOAL_Y, t_odom_world)
 
         goal = NavigateToPose.Goal()
         goal.pose = PoseStamped()
         goal.pose.header.frame_id = "map"
         goal.pose.header.stamp = node.get_clock().now().to_msg()
-        goal.pose.pose.position.x = GOAL_X
-        goal.pose.pose.position.y = GOAL_Y
+        goal.pose.pose.position.x = goal_odom_x
+        goal.pose.pose.position.y = goal_odom_y
         goal.pose.pose.orientation.w = 1.0
 
         print(f"start (Gazebo 真值) = ({start[0]:+.3f}, {start[1]:+.3f})")
-        print(f"goal                = ({GOAL_X:+.2f}, {GOAL_Y:+.2f})")
+        print(
+            f"goal (世界系)       = ({GOAL_X:+.2f}, {GOAL_Y:+.2f})  "
+            f"-> odom 系 ({goal_odom_x:+.2f}, {goal_odom_y:+.2f})"
+        )
+        print(
+            f"  T_odom<-world     = yaw {math.degrees(t_odom_world[0]):+.1f} deg, "
+            f"t ({t_odom_world[1]:+.2f}, {t_odom_world[2]:+.2f})"
+        )
         print(
             f"障碍 obstacle_mid   = ({OBSTACLE_X:+.2f}, {OBSTACLE_Y:+.2f})"
             f"  半宽 {OBSTACLE_HALF}，车半径 {ROBOT_RADIUS}"

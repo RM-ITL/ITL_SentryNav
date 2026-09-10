@@ -13,10 +13,11 @@
 速度链：Nav2 → /cmd_vel_nav2_result → cmd_vel_adapter → **/cmd_vel_gated**
         → safety_gate → /cmd_vel（= cmd_vel_output_topic）→ sentry_bridge
 
-⚠ safety_gate 默认 `gate_require_bridge:=true`，而 sentry_bridge 当前无真串口、自报
-online=false/degraded=true，**所以默认配置下这道门会拒绝放行速度**。这是有意的
-fail-closed：宁可不动，也不在"下发链路根本没接通"时假装能动。真串口落地前若要在
-实车上放行，须显式 `gate_require_bridge:=false`。
+⚠ safety_gate 默认 `gate_require_bridge:=true`。sentry_bridge 自 2026-08-29 起有真串口
+实现（包内 `sentry_bridge/PROTOCOL.md` wire v3），但它默认跑 mock 模式；只有
+`use_serial:=true mock_serial:=false` 且端口能打开、上行帧新鲜、协议版本匹配时才报
+online=true。**任一条不满足这道门就会拒绝放行速度** —— 这是有意的 fail-closed：宁可不动，
+也不在"下发链路没接通"时假装能动。降级原因可从 `BridgeStatus.diagnostic` 直接读出。
 
 slam=true 时启用 Point-LIO 纯里程计坐标下的 slam_toolbox 二维栅格建图，不启动 Nav2 控制链。
 S2 阶段决策默认关闭（start_legacy_decision=false），仅占位。
@@ -51,6 +52,24 @@ def generate_launch_description() -> LaunchDescription:
         ),
         DeclareLaunchArgument("use_serial", default_value="false"),
         DeclareLaunchArgument("mock_serial", default_value="true"),
+        DeclareLaunchArgument("device_name", default_value="/dev/gimbal"),
+        DeclareLaunchArgument("baudrate", default_value="115200"),
+        DeclareLaunchArgument("status_rate_hz", default_value="20.0"),
+        DeclareLaunchArgument("gimbal_rate_hz", default_value="100.0"),
+        DeclareLaunchArgument("chassis_tx_rate_hz", default_value="50.0"),
+        DeclareLaunchArgument("gimbal_tx_rate_hz", default_value="100.0"),
+        DeclareLaunchArgument("decision_tx_rate_hz", default_value="20.0"),
+        DeclareLaunchArgument("cmd_vel_timeout_s", default_value="0.2"),
+        DeclareLaunchArgument("gimbal_cmd_timeout_s", default_value="0.2"),
+        DeclareLaunchArgument("decision_timeout_s", default_value="0.5"),
+        DeclareLaunchArgument("uplink_timeout_s", default_value="0.5"),
+        DeclareLaunchArgument(
+            "shoot_state_timeout_s",
+            default_value="0.5",
+            description="B2 弹速/发射状态缓存的新鲜度预算；过期只影响自瞄诊断，不影响导航链",
+        ),
+        DeclareLaunchArgument("decision_default_permit", default_value="false"),
+        DeclareLaunchArgument("publish_gimbal_frame_feedback", default_value="true"),
         DeclareLaunchArgument(
             "start_bridge",
             default_value="true",
@@ -70,7 +89,7 @@ def generate_launch_description() -> LaunchDescription:
             "enable_safety_gate",
             default_value="true",
             description=(
-                "false 时 safety_gate 无条件透传，仅用于对照实验。"
+                "false 时 safety_gate 跳过健康许可，仅用于对照实验；命令有效性和速度上限仍生效。"
                 "节点仍启动并发布 /safety_gate/status，所以'门被关掉了'本身可观测。"
             ),
         ),
@@ -79,24 +98,29 @@ def generate_launch_description() -> LaunchDescription:
             default_value="true",
             description=(
                 "实车默认 true：sentry_bridge 的 BridgeStatus 必须参与速度许可。"
-                "⚠ 当前 sentry_bridge 无真串口，它自报 online=false/degraded=true，"
-                "因此默认配置下门会**拒绝放行** —— 这是正确的 fail-closed。"
-                "真串口落地前若要在实车放行速度，须显式设 false 并明白后果。"
+                "⚠ bridge 默认跑 mock 模式（不开串口）；真串口需 use_serial:=true "
+                "mock_serial:=false。真串口下 online 要求端口已开 + 上行帧新鲜 + 协议版本匹配，"
+                "任一不满足门就**拒绝放行** —— 这是正确的 fail-closed，"
+                "降级原因见 BridgeStatus.diagnostic。"
             ),
         ),
         DeclareLaunchArgument(
             "legacy_nav_validation",
             default_value="false",
-            description="是否启用临时仅检查 XY 的 GoalChecker 和低速 MPPI 覆盖。",
+            description="首轮低速验证：XY 到点，末级平移模长不超过 0.35 m/s，禁止独立自旋。",
         ),
         DeclareLaunchArgument("use_odin", default_value="false"),
-        DeclareLaunchArgument("use_rviz", default_value="true"),
+        DeclareLaunchArgument("use_rviz", default_value="false"),
         DeclareLaunchArgument(
             "localization_mode",
             default_value="lio_only",
             description="relocalization: small_gicp + PCD; lio_only: identity map->odom without PCD.",
         ),
         DeclareLaunchArgument("start_terrain_obstacles", default_value="true"),
+        DeclareLaunchArgument(
+            "robot_radius", default_value="",
+            description="导航时同时覆盖两个 costmap 的整车圆形包络（米）；应由实测旋转包络加余量确定。",
+        ),
         DeclareLaunchArgument(
             "nav2_params_file",
             default_value="",
@@ -106,6 +130,18 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument(
             "livox_topic", default_value="/livox/lidar/pointcloud",
             description="Livox PointCloud2 side output used by sensor health/normalization.",
+        ),
+        DeclareLaunchArgument(
+            "lidar_mount",
+            default_value="legacy",
+            choices=["legacy", "inverted_520"],
+            description=(
+                "Mid360 安装 preset，透传给 robot_state_publisher 的 URDF。"
+                "legacy=老哨兵（正装 + roll -58.0645°）；inverted_520=新哨兵当前"
+                "倒置标称（点云原点离地 520 mm，SW 522.1 mm、带载尺量约 519 mm）。"
+                "方向、水平偏置与随动关系仍须现场确认；确认前只允许低风险传感器/定位"
+                "验证，不得据此宣称实车导航几何已经标定。"
+            ),
         ),
     ]
 
@@ -123,7 +159,12 @@ def generate_launch_description() -> LaunchDescription:
             PathJoinSubstitution(
                 [FindPackageShare("sentry_description"), "launch", "robot_state_publisher.launch.py"]
             )
-        )
+        ),
+        launch_arguments={
+            # 雷达安装 preset 必须与实车/仿真模型一致（几何契约，
+            # test_sim_geometry_matches_urdf 锁同一张表）。
+            "lidar_mount": LaunchConfiguration("lidar_mount"),
+        }.items(),
     )
 
     # ⚠ adapter 的输出不再直连 sentry_bridge，而是先过 safety_gate。
@@ -147,11 +188,10 @@ def generate_launch_description() -> LaunchDescription:
     # 的话，自旋注入的 angular.z 会绕过门。红线 4 不受影响 —— 本节点只做零/透传，
     # 不做任何坐标旋转。
     #
-    # 与仿真的唯一差异是 require_bridge_status:=true：实车有 sentry_bridge，它的
-    # BridgeStatus 必须参与许可（当前无真串口时它自报 online=false/degraded=true，
-    # 因此**默认配置下这道门会拒绝放行** —— 这是正确的 fail-closed 行为，不是 bug。
-    # 真串口落地前若要在实车上放行速度，须显式传 require_bridge_status:=false 并
-    # 明白自己在做什么）。
+    # 与仿真的差异之一是 require_bridge_status:=true：实车有 sentry_bridge，它的
+    # BridgeStatus 必须参与许可。默认 bridge 是 mock（不开串口），因此默认配置下门会拒绝
+    # 放行；真实模式还要求端口已开、上行帧新鲜且协议版本匹配。这是正确的 fail-closed 行为。
+    # 真实串口联调前不要用关闭 require_bridge_status 的方式冒充互操作证据。
     safety_gate = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             PathJoinSubstitution(
@@ -163,6 +203,17 @@ def generate_launch_description() -> LaunchDescription:
             "input_cmd_vel_topic": "/cmd_vel_gated",
             "output_cmd_vel_topic": LaunchConfiguration("cmd_vel_output_topic"),
             "require_bridge_status": LaunchConfiguration("gate_require_bridge"),
+            # 关闭 terrain 启动不能让正式入口继续无感知行驶。
+            "require_terrain": "true",
+            # 首轮舵轮低速检查：所有上游平移按模长限制，独立自旋也受末级门约束。
+            "max_planar_speed_mps": PythonExpression([
+                "0.35 if '", LaunchConfiguration("legacy_nav_validation"),
+                "'.lower() in ('true', '1') else -1.0",
+            ]),
+            "max_angular_speed_radps": PythonExpression([
+                "0.0 if '", LaunchConfiguration("legacy_nav_validation"),
+                "'.lower() in ('true', '1') else -1.0",
+            ]),
         }.items(),
         condition=UnlessCondition(slam),
     )
@@ -226,6 +277,7 @@ def generate_launch_description() -> LaunchDescription:
                     "use_rviz": use_rviz,
                     "params_file": LaunchConfiguration("nav2_params_file"),
                     "start_terrain_obstacles": LaunchConfiguration("start_terrain_obstacles"),
+                    "robot_radius": LaunchConfiguration("robot_radius"),
                     "start_localization": "false",
                     "start_map_server": LaunchConfiguration("use_static_map"),
                     "map": map_yaml,
@@ -248,6 +300,22 @@ def generate_launch_description() -> LaunchDescription:
         launch_arguments={
             "use_serial": LaunchConfiguration("use_serial"),
             "mock_serial": LaunchConfiguration("mock_serial"),
+            "device_name": LaunchConfiguration("device_name"),
+            "baudrate": LaunchConfiguration("baudrate"),
+            "status_rate_hz": LaunchConfiguration("status_rate_hz"),
+            "gimbal_rate_hz": LaunchConfiguration("gimbal_rate_hz"),
+            "chassis_tx_rate_hz": LaunchConfiguration("chassis_tx_rate_hz"),
+            "gimbal_tx_rate_hz": LaunchConfiguration("gimbal_tx_rate_hz"),
+            "decision_tx_rate_hz": LaunchConfiguration("decision_tx_rate_hz"),
+            "cmd_vel_timeout_s": LaunchConfiguration("cmd_vel_timeout_s"),
+            "gimbal_cmd_timeout_s": LaunchConfiguration("gimbal_cmd_timeout_s"),
+            "decision_timeout_s": LaunchConfiguration("decision_timeout_s"),
+            "uplink_timeout_s": LaunchConfiguration("uplink_timeout_s"),
+            "shoot_state_timeout_s": LaunchConfiguration("shoot_state_timeout_s"),
+            "decision_default_permit": LaunchConfiguration("decision_default_permit"),
+            "publish_gimbal_frame_feedback": LaunchConfiguration(
+                "publish_gimbal_frame_feedback"
+            ),
         }.items(),
         condition=IfCondition(LaunchConfiguration("start_bridge")),
     )

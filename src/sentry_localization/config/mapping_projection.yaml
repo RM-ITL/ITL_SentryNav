@@ -4,10 +4,15 @@ mapping_pointcloud_to_laserscan:
     target_frame: fake_yaw_base
     transform_tolerance: 0.5
 
-    # 实验室小范围初始值：排除地面与高处杂物，保留墙、柜体和常见障碍。
-    # 若地面形成障碍，提高 min_height；若墙体缺失，逐步降低 min_height。
-    min_height: 0.05
-    max_height: 1.5
+    # terrain_map_ext 的 intensity 是相对局部地面的高度（米），不是反射强度。
+    # 点云已落地，而 fake_yaw_base 的 z 沿用 LIO 初始原点；转换后的绝对 z
+    # 不能表示离地高度。例：倒置 520 静止地面会变成 z=+0.40412，旧 z 门会误收。
+    # 因此离地切片使用 intensity；z 只保留宽范围的几何异常限制。
+    min_intensity: 0.05
+    # 整车工作高度接近且不超过 0.60 m，保守增加 0.05 m；近远场使用相同上限。
+    max_intensity: 0.65
+    min_height: -10.0
+    max_height: 10.0
 
     angle_min: -3.1415926
     angle_max: 3.1415926
@@ -17,4 +22,3 @@ mapping_pointcloud_to_laserscan:
     range_max: 6.0
     use_inf: true
     inf_epsilon: 1.0
-

@@ -1,0 +1,21 @@
+# ================================================================
+#  哨兵决策参数 — RMUC 蓝方
+# ================================================================
+#  坐标是红方坐标绕场地中心旋转 180°。
+#  如果场地中心 = map 原点，则 x_blue = -x_red, y_blue = -y_red, yaw_blue = yaw_red + π。
+#
+sentry_decision:
+  ros__parameters:
+    home_point:
+      x: 0.0
+      y: 0.0
+      yaw: 3.14
+    patrol_points_x: [-4.2]
+    patrol_points_y: [3.5]
+    patrol_points_yaw: [3.14]
+    spin_speed: 9.42            # 必须与 nav2_params.yaml 的 init_spin_speed 保持一致！
+    hold_duration: 0.3
+    auto_start_delay: 3.0
+    hold_scan_duration: 20.0
+    home_stay_duration: 10.0
+    nav_retry_count: 2

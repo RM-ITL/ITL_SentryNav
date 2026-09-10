@@ -17,7 +17,10 @@ from launch_ros.substitutions import FindPackageShare
 def generate_launch_description() -> LaunchDescription:
     params_file = LaunchConfiguration("slam_params_file")
     projection_params_file = LaunchConfiguration("projection_params_file")
+    terrain_params_file = LaunchConfiguration("mapping_terrain_params_file")
 
+    # 建图和导航共用同一套 Point-LIO/pose_adapter TF 链。mapping 分支只关闭 Nav2
+    # 和 bridge，不关闭 localization；slam_toolbox 只生成栅格，不拥有 map->odom。
     localization = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             PathJoinSubstitution(
@@ -32,21 +35,21 @@ def generate_launch_description() -> LaunchDescription:
         executable="loam_interface_node",
         name="loam_interface",
         output="screen",
-        parameters=[PathJoinSubstitution([FindPackageShare("sisyphus_nav"), "config", "nav2_params_terrain.yaml"])],
+        parameters=[terrain_params_file],
     )
     terrain_analysis = Node(
         package="terrain_analysis",
         executable="terrainAnalysis",
         name="terrain_analysis",
         output="screen",
-        parameters=[PathJoinSubstitution([FindPackageShare("sisyphus_nav"), "config", "nav2_params_terrain.yaml"])],
+        parameters=[terrain_params_file],
     )
     terrain_analysis_ext = Node(
         package="terrain_analysis_ext",
         executable="terrainAnalysisExt",
         name="terrain_analysis_ext",
         output="screen",
-        parameters=[PathJoinSubstitution([FindPackageShare("sisyphus_nav"), "config", "nav2_params_terrain.yaml"])],
+        parameters=[terrain_params_file],
     )
 
     pointcloud_to_laserscan = Node(
@@ -54,8 +57,17 @@ def generate_launch_description() -> LaunchDescription:
         executable="pointcloud_to_laserscan_node",
         name="mapping_pointcloud_to_laserscan",
         output="screen",
-        remappings=[("cloud_in", "/terrain_map_ext"), ("scan", "/mapping/scan")],
+        remappings=[("cloud_in", "/terrain_map_ext"), ("scan", "/mapping/scan_raw")],
         parameters=[projection_params_file],
+    )
+
+    # 首帧和后续帧都应含有效测距；SLAM 已允许按受限时间频率接收静止扫描。
+    scan_gate = Node(
+        package="sentry_sensor_pipeline",
+        executable="mapping_scan_gate",
+        name="mapping_scan_gate",
+        output="screen",
+        remappings=[("scan_in", "/mapping/scan_raw"), ("scan_out", "/mapping/scan")],
     )
 
     slam_toolbox = Node(
@@ -93,12 +105,20 @@ def generate_launch_description() -> LaunchDescription:
             ]),
             description="PointCloud2 to LaserScan projection parameters.",
         ),
-        DeclareLaunchArgument("use_rviz", default_value="true"),
+        DeclareLaunchArgument("use_rviz", default_value="false"),
+        DeclareLaunchArgument(
+            "mapping_terrain_params_file",
+            default_value=PathJoinSubstitution([
+                FindPackageShare("sentry_localization"), "config", "mapping_terrain.yaml",
+            ]),
+            description="建图专用地形筛选参数，近远场高度语义一致。",
+        ),
         localization,
         loam_interface,
         terrain_analysis,
         terrain_analysis_ext,
         pointcloud_to_laserscan,
+        scan_gate,
         slam_toolbox,
         rviz,
     ])

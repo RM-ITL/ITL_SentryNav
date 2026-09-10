@@ -43,6 +43,11 @@ from nav_msgs.msg import Odometry
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import PointCloud2
 from sentry_simulation.ground_truth_guard import GroundTruthGuard
+from sentry_simulation.odom_world_transform import (
+    derive_odom_from_world,
+    invert_transform,
+    transform_xy,
+)
 
 # ---------------------------------------------------------------------------
 # 世界真值。全部抄自 worlds/height_gate_test.sdf，单位 m，世界坐标系。
@@ -154,14 +159,10 @@ def _derive_odom_from_world(
     robot_in_world: tuple[float, float, float],
     robot_in_odom: tuple[float, float, float],
 ) -> tuple[float, float, float]:
-    """由同一刚体的两套位姿求 T_odom_world=(yaw, tx, ty)。"""
-    world_x, world_y, world_yaw = robot_in_world
-    odom_x, odom_y, odom_yaw = robot_in_odom
-    yaw = odom_yaw - world_yaw
-    cos_yaw, sin_yaw = math.cos(yaw), math.sin(yaw)
-    tx = odom_x - (cos_yaw * world_x - sin_yaw * world_y)
-    ty = odom_y - (sin_yaw * world_x + cos_yaw * world_y)
-    return yaw, tx, ty
+    """由同一刚体的两套位姿求 T_odom_world=(yaw, tx, ty)。（共享实现，见包内
+    odom_world_transform.py；此处保留同名别名供本脚本与
+    test_terrain_geometry_math.py 按原路径访问。）"""
+    return derive_odom_from_world(robot_in_world, robot_in_odom)
 
 
 def _transform_xy(
@@ -169,23 +170,15 @@ def _transform_xy(
     y: np.ndarray | float,
     transform: tuple[float, float, float],
 ) -> tuple[np.ndarray | float, np.ndarray | float]:
-    """应用二维 T_target_source=(yaw, tx, ty)。"""
-    yaw, tx, ty = transform
-    cos_yaw, sin_yaw = math.cos(yaw), math.sin(yaw)
-    return cos_yaw * x - sin_yaw * y + tx, sin_yaw * x + cos_yaw * y + ty
+    """应用二维 T_target_source=(yaw, tx, ty)。（共享实现的向量化别名。）"""
+    return transform_xy(x, y, transform)
 
 
 def _invert_transform(
     transform: tuple[float, float, float],
 ) -> tuple[float, float, float]:
-    yaw, tx, ty = transform
-    inverse_yaw = -yaw
-    cos_yaw, sin_yaw = math.cos(inverse_yaw), math.sin(inverse_yaw)
-    return (
-        inverse_yaw,
-        -(cos_yaw * tx - sin_yaw * ty),
-        -(sin_yaw * tx + cos_yaw * ty),
-    )
+    """（共享实现的别名，见 odom_world_transform.invert_transform。）"""
+    return invert_transform(transform)
 
 
 def _inside_footprint(

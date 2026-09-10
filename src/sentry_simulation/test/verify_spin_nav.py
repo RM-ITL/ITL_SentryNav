@@ -31,6 +31,12 @@
   3. 到达目标 XY 容差内（排除"自旋时方向链断了，车画圈到不了"）
   4. LIO 位移与真值位移的偏差有界（排除"Point-LIO 在旋转下漂飞但 Nav2 碰巧到点"）
 
+坐标系说明（2026-08-28 修）：LIO 世界系（odom）与 Gazebo 世界系不一定对齐
+（倒置安装下差约 90°，yaw 不可观）。判据 4 的位移对照与障碍净空先把两侧旋到
+同一坐标系（旋转量取 /odom 的锁定 yaw，即 T_odom<-world）；goal 保持 odom 系
+语义（世界对称，判据不依赖方向）。旧实现跨系直接比，倒置下把正确的 3 m 位移
+判成 ~4.2 m（√2 放大）假红。
+
 边界（不要过度解读）：
   * 默认 2.0 rad/s（约 0.32 rev/s）只是**第一个可验证数据点**，不是实车小陀螺
     全速域的代表值；更高速率用 spin_rate 参数另行验证后才可下结论
@@ -58,9 +64,13 @@ from rclpy.qos import qos_profile_sensor_data
 from sentry_simulation.ground_truth_guard import GroundTruthGuard
 from std_msgs.msg import Float64
 
-# 与 verify_nav_loop 相同的目标与容差：+x 正前方 3 m，无障碍直线路径。
-GOAL_X = 3.0
-GOAL_Y = 0.0
+# 与 verify_nav_loop 相同的目标偏移与容差：odom 系 +x 方向 3 m（相对起点），
+# 无障碍直线路径。goal 取**相对当前位置**（首跑时车在原点，行为与历史基线一致）；
+# 若用绝对坐标，同会话重跑时车已停在目标附近，Nav2 无输出 -> cmd_vel_adapter 按
+# 失效语义全零（连 /cmd_spin 的角速度也不再转发），判据会以"没自旋"假红
+#（2026-08-28 实测）。
+GOAL_DX = 3.0
+GOAL_DY = 0.0
 GOAL_XY_TOLERANCE = 0.35
 
 # /cmd_spin 契约（NAVIGATION_INTERFACE §3.2）建议不低于 10 Hz；cmd_spin_bridge 的
@@ -133,6 +143,13 @@ class SpinNavVerifier:
         node.create_subscription(
             Odometry, "/sim/odometry_gt", self._on_ground_truth, qos_profile_sensor_data
         )
+        # /odom 的 orientation.yaw 是 fake_yaw_base 的**锁定** yaw；锁定时刻底盘/云台
+        # 均处零位，故它恰好等于 T_odom<-world 的旋转量（pose_adapter 语义）。倒置
+        # 安装下两世界系差约 90°，位移对照与障碍净空都必须先统一坐标系。
+        self._odom_yaw: float | None = None
+        node.create_subscription(
+            Odometry, "/odom", self._on_odom, qos_profile_sensor_data
+        )
         node.create_subscription(
             Twist, "/cmd_vel_sim", self._on_cmd_vel, qos_profile_sensor_data
         )
@@ -160,6 +177,13 @@ class SpinNavVerifier:
         self._last_gt_yaw = yaw
         pos = msg.pose.pose.position
         self._gt_samples.append((now_s, pos.x, pos.y, self._gt_yaw_accum))
+
+    def _on_odom(self, msg: Odometry) -> None:
+        self._odom_yaw = _yaw_from_quaternion(msg.pose.pose.orientation)
+
+    def odom_world_yaw(self) -> float | None:
+        """T_odom<-world 的旋转量（= /odom 锁定 yaw）；None 表示尚未收到 /odom。"""
+        return self._odom_yaw
 
     def _on_cmd_vel(self, msg: Twist) -> None:
         self._cmd_vel_total += 1
@@ -224,13 +248,21 @@ class SpinNavVerifier:
         return (window[-1][3] - window[0][3]) / dt
 
     def displacement_deviation(self) -> float | None:
-        """LIO 位移矢量与真值位移矢量的偏差（m）。两侧都取各自首末样本差。"""
+        """LIO 位移矢量与真值位移矢量的偏差（m）。两侧都取各自首末样本差。
+
+        真值位移先用 T_odom<-world 的旋转量旋到 odom 系再比（位移不经过平移
+        分量）；跨系直接比在倒置安装下会把一个正确的 3 m 位移判成 ~4.2 m
+        （√2 放大，2026-08-28 实测假红）。"""
         if len(self._tf_samples) < 2 or len(self._gt_samples) < 2:
             return None
         tf_dx = self._tf_samples[-1][1] - self._tf_samples[0][1]
         tf_dy = self._tf_samples[-1][2] - self._tf_samples[0][2]
         gt_dx = self._gt_samples[-1][1] - self._gt_samples[0][1]
         gt_dy = self._gt_samples[-1][2] - self._gt_samples[0][2]
+        if self._odom_yaw is not None:
+            yaw = self._odom_yaw
+            cos_y, sin_y = math.cos(yaw), math.sin(yaw)
+            gt_dx, gt_dy = cos_y * gt_dx - sin_y * gt_dy, sin_y * gt_dx + cos_y * gt_dy
         return math.hypot(tf_dx - gt_dx, tf_dy - gt_dy)
 
     def chassis_angular_median(self) -> float | None:
@@ -311,14 +343,22 @@ def main() -> int:
 
     t_nav_start = verifier.gt_samples[-1][0] if verifier.gt_samples else 0.0
 
+    # goal 相对当前 odom 位姿（见 GOAL_DX 注释）：重跑不需要回出生点。
+    start_tf = verifier.tf_samples[-1]
+    goal_x = start_tf[1] + GOAL_DX
+    goal_y = start_tf[2] + GOAL_DY
+
     goal = NavigateToPose.Goal()
     goal.pose = PoseStamped()
     goal.pose.header.frame_id = "map"
     goal.pose.header.stamp = node.get_clock().now().to_msg()
-    goal.pose.pose.position.x = GOAL_X
-    goal.pose.pose.position.y = GOAL_Y
+    goal.pose.pose.position.x = goal_x
+    goal.pose.pose.position.y = goal_y
     goal.pose.pose.orientation.w = 1.0
-    print(f"sending goal = ({GOAL_X:.2f}, {GOAL_Y:.2f}) while spinning...")
+    print(
+        f"sending goal = ({goal_x:.2f}, {goal_y:.2f}) odom 系"
+        f"（起点 ({start_tf[1]:+.2f}, {start_tf[2]:+.2f}) + 3m）while spinning..."
+    )
 
     send_future = client.send_goal_async(goal)
     rclpy.spin_until_future_complete(node, send_future, timeout_sec=15.0)
@@ -369,14 +409,24 @@ def main() -> int:
 
     t_nav_end = verifier.gt_samples[-1][0] if verifier.gt_samples else t_nav_start
     final = verifier.tf_samples[-1]
-    goal_dist = math.hypot(final[1] - GOAL_X, final[2] - GOAL_Y)
+    goal_dist = math.hypot(final[1] - goal_x, final[2] - goal_y)
     measured_rate = verifier.spin_rate_over(
         t_nav_start + RATE_MEASURE_SKIP_S, t_nav_end
     )
     deviation = verifier.displacement_deviation()
     chassis_wz = verifier.chassis_angular_median()
     nonzero, total = verifier.cmd_vel_stats
-    poses = [(x, y) for _, x, y in verifier.tf_samples]
+    # TF 轨迹在 odom 系，障碍在世界系：先把轨迹旋到世界系再比净空（倒置下两系
+    # 差约 90°，跨系直接比无意义；legacy 下旋转量为 0，行为不变）。
+    odom_yaw = verifier.odom_world_yaw()
+    if odom_yaw is not None:
+        cos_w, sin_w = math.cos(-odom_yaw), math.sin(-odom_yaw)
+        poses = [
+            (cos_w * x - sin_w * y, sin_w * x + cos_w * y)
+            for _, x, y in verifier.tf_samples
+        ]
+    else:
+        poses = [(x, y) for _, x, y in verifier.tf_samples]
     worst_name, worst_clearance = verifier.min_obstacle_clearance(poses)
     required_clearance = next(
         (r for n, _, _, r in OBSTACLES if n == worst_name), 0.30
@@ -399,6 +449,11 @@ def main() -> int:
     print(f"final pose (TF)       = ({final[1]:+.3f}, {final[2]:+.3f})")
     if gt_final is not None:
         print(f"final pose (GT)       = ({gt_final[1]:+.3f}, {gt_final[2]:+.3f})")
+    if odom_yaw is not None:
+        print(
+            f"T_odom<-world yaw    = {math.degrees(odom_yaw):+.1f} deg"
+            "（位移/净空对照已统一坐标系）"
+        )
     print(f"distance to goal      = {goal_dist:.3f} m  (tolerance {GOAL_XY_TOLERANCE})")
     if deviation is not None:
         print(

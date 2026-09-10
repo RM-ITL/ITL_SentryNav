@@ -104,7 +104,7 @@ TEST(SafetyGate, DiagnosticListsEveryFailureNotJustTheFirst)
   EXPECT_EQ(decision.diagnostic, "localization:unhealthy,bridge:stale");
 }
 
-TEST(SafetyGate, NotRequiredSourceIsSkippedEvenWhenSilentAndUnhealthy)
+TEST(SafetyGate, OptionalSourceIsSkippedButCannotBeTheOnlyConfiguredSource)
 {
   auto sources = allHealthy();
   sources[3].required = false;
@@ -113,6 +113,13 @@ TEST(SafetyGate, NotRequiredSourceIsSkippedEvenWhenSilentAndUnhealthy)
   const auto decision = evaluateSafetyGate(sources, 1.0);
   EXPECT_TRUE(decision.allow);
   EXPECT_EQ(decision.diagnostic, "ok");
+
+  for (auto & source : sources) {
+    source.required = false;
+  }
+  const auto optional_only = evaluateSafetyGate(sources, 1.0);
+  EXPECT_FALSE(optional_only.allow);
+  EXPECT_EQ(optional_only.diagnostic, "no_required_sources");
 }
 
 // 把四路全配成 required:=false 等于关掉了门；那种意图必须走显式的 enabled:=false。

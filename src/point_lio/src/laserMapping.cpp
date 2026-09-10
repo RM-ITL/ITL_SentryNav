@@ -70,6 +70,9 @@ PointCloudXYZI::Ptr loadPointcloudFromPcd(const std::string & file_path)
 
 inline void dump_lio_state_to_log(FILE * fp)
 {
+  // Log/ 目录不在 git 内，fresh checkout 首次运行时 fopen 会返回 NULL；
+  // 不加防护的 fprintf(NULL) 会在第一帧就崩溃。降级为跳过日志，不影响状态发布。
+  if (fp == nullptr) return;
   V3D rot_ang;
   if (!use_imu_as_input) {
     rot_ang = SO3ToEuler(kf_output.x_.rot);
@@ -464,8 +467,9 @@ int main(int argc, char ** argv)
           p_imu->imu_need_init_ = false;
           // p_imu->after_imu_init_ = true;
         }
-        G_m_s2 =
-          std::sqrt(gravity[0] * gravity[0] + gravity[1] * gravity[1] + gravity[2] * gravity[2]);
+        // 用 hypot 避免各分量 finite 但平方和在中间溢出；参数校验与 Set_init
+        // 使用同一数值契约（例如单轴 DBL_MAX 的模长仍可表示）。
+        G_m_s2 = std::hypot(std::hypot(gravity[0], gravity[1]), gravity[2]);
       }
 
       double t0, t1, t2, t3, t4, t5, match_start, solve_start;
@@ -494,18 +498,50 @@ int main(int argc, char ** argv)
       if (!p_imu->after_imu_init_)  // !p_imu->UseLIInit &&
       {
         if (!p_imu->imu_need_init_) {
-          V3D tmp_gravity;
+          M3D rot_init = Eye3d;
+          bool init_ok = false;
           if (imu_en) {
-            tmp_gravity = -p_imu->mean_acc / p_imu->mean_acc.norm() * G_m_s2;
+            // 必须在 mean_acc 归一化前检查有限性与模长。自由落体/加速度计失效时
+            // 姿态不可观，不能用恒等姿态假装初始化成功并继续建图/发 odom。
+            init_ok = p_imu->Set_init_from_mean_acc(
+              p_imu->mean_acc, acc_norm, G_m_s2, rot_init);
           } else {
+            V3D tmp_gravity;
             tmp_gravity << VEC_FROM_ARRAY(gravity_init);
+            init_ok = p_imu->Set_init(tmp_gravity, rot_init);
+          }
+          if (!init_ok) {
+            RCLCPP_ERROR(
+              LOGGER,
+              "IMU 初始姿态不可观：丢弃本轮并重新收集初始化窗口；不会提交状态、建图或发布 odom");
+            p_imu->Reset();
+            feats_undistort->clear();
+            continue;
+          }
+          if (!imu_en) {
             p_imu->after_imu_init_ = true;
           }
-          // V3D tmp_gravity << VEC_FROM_ARRAY(gravity_init);
-          M3D rot_init;
-          p_imu->Set_init(tmp_gravity, rot_init);
           kf_input.x_.rot = rot_init;
           kf_output.x_.rot = rot_init;
+          // 默认维持上游 bg=0 行为；仅在显式 A/B 参数启用时，将静止窗口均值作为
+          // 两套 ESKF 的一致初值。窗口非有限时 fail-closed，重新收集而不是提交 NaN。
+          if (imu_en && initialize_gyro_bias) {
+            V3D initial_bg = V3D::Zero();
+            if (!p_imu->initial_gyro_bias(initial_bg)) {
+              RCLCPP_ERROR(
+                LOGGER,
+                "IMU 初始陀螺均值不可用：丢弃本轮并重新收集初始化窗口；不会提交 bg");
+              p_imu->Reset();
+              feats_undistort->clear();
+              continue;
+            }
+            kf_input.x_.bg = initial_bg;
+            kf_output.x_.bg = initial_bg;
+            RCLCPP_WARN(
+              LOGGER,
+              "A/B 诊断：ESKF 初始 bg=[%.9f, %.9f, %.9f] rad/s（来自静止 mean_gyr）",
+              initial_bg.x(), initial_bg.y(), initial_bg.z());
+          }
           // kf_input.x_.rot; //.normalize();
           // kf_output.x_.rot; //.normalize();
           kf_output.x_.acc = -rot_init.transpose() * kf_output.x_.gravity;

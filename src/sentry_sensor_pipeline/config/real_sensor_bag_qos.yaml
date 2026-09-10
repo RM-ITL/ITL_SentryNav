@@ -1,0 +1,34 @@
+# QoS overrides for the first real Mid360 sensor bag.
+# The recorder requests best effort for all sensor streams. This is compatible
+# with the Livox driver's default reliable publishers and the pipeline's
+# SensorDataQoS publisher; health is reliable.
+/livox/lidar:
+  reliability: best_effort
+  durability: volatile
+  history: keep_last
+  depth: 10
+/livox/lidar/pointcloud:
+  reliability: best_effort
+  durability: volatile
+  history: keep_last
+  depth: 10
+/livox/imu:
+  reliability: best_effort
+  durability: volatile
+  history: keep_last
+  depth: 50
+/sensor/mid360/imu:
+  reliability: best_effort
+  durability: volatile
+  history: keep_last
+  depth: 50
+/sensor/mid360/health:
+  reliability: reliable
+  durability: volatile
+  history: keep_last
+  depth: 10
+/tf_static:
+  reliability: reliable
+  durability: transient_local
+  history: keep_last
+  depth: 1

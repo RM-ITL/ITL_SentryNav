@@ -16,6 +16,7 @@
 #ifndef PB_NAV2_PLUGINS__BEHAVIORS__BACK_UP_FREE_SPACE_HPP_
 #define PB_NAV2_PLUGINS__BEHAVIORS__BACK_UP_FREE_SPACE_HPP_
 
+#include <atomic>
 #include <memory>
 #include <string>
 #include <vector>
@@ -30,6 +31,13 @@ using BackUpAction = nav2_msgs::action::BackUp;
 
 namespace pb_nav2_behaviors
 {
+
+// 方向在代价地图坐标系中给出；Twist 必须在锁定航向的 robot_base_frame 中表达。
+geometry_msgs::msg::Twist velocityForWorldDirection(double direction, double yaw, double speed);
+
+// 全向平移预测，包含横移；本行为不改变锁定航向。
+geometry_msgs::msg::Pose2D projectHolonomicMotion(
+  const geometry_msgs::msg::Pose2D & pose, const geometry_msgs::msg::Twist & velocity, double time);
 
 /**
  * @class pb_nav2_behaviors::BackUpFreeSpace
@@ -83,6 +91,12 @@ protected:
     const nav2_msgs::msg::Costmap & costmap, geometry_msgs::msg::Pose2D pose, float start_angle,
     float end_angle, float radius, float angle_increment);
 
+  bool isCollisionFree(
+    const double & distance, geometry_msgs::msg::Twist * cmd_vel,
+    geometry_msgs::msg::Pose2D & pose);
+
+  bool costmapIsFresh() const;
+
   void visualize(
     geometry_msgs::msg::Pose2D pose, float radius, float first_safe_angle, float last_unsafe_angle);
 
@@ -95,6 +109,11 @@ protected:
   std::string service_name_;
   double max_radius_;
   bool visualize_;
+  double costmap_timeout_s_{1.0};
+  rclcpp::Subscription<nav2_msgs::msg::Costmap>::SharedPtr costmap_watch_sub_;
+  std::atomic<int64_t> last_costmap_stamp_ns_{0};
+  std::atomic<int64_t> last_costmap_received_ns_{0};
+  std::atomic<bool> costmap_valid_{false};
 };
 
 }  // namespace pb_nav2_behaviors

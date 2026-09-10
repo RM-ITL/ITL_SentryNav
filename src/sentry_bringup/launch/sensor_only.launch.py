@@ -21,7 +21,11 @@ def generate_launch_description() -> LaunchDescription:
                 "robot_state_publisher.launch.py",
             ])
         ),
-        launch_arguments={"use_sim_time": use_sim_time}.items(),
+        launch_arguments={
+            "use_sim_time": use_sim_time,
+            # 雷达安装 preset（几何契约）；默认 legacy 与历史行为一致。
+            "lidar_mount": LaunchConfiguration("lidar_mount"),
+        }.items(),
     )
 
     return LaunchDescription([
@@ -29,6 +33,12 @@ def generate_launch_description() -> LaunchDescription:
             "use_sim_time",
             default_value="false",
             description="Use simulation clock for sensor-side bringup.",
+        ),
+        DeclareLaunchArgument(
+            "lidar_mount",
+            default_value="legacy",
+            choices=["legacy", "inverted_520"],
+            description="Mid360 安装 preset（legacy/inverted_520），透传给 RSP。",
         ),
         DeclareLaunchArgument(
             "use_serial",

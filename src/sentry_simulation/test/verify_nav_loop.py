@@ -45,7 +45,7 @@ from rclpy.qos import qos_profile_sensor_data
 from action_msgs.msg import GoalStatus
 from sentry_simulation.ground_truth_guard import GroundTruthGuard
 
-# 目标取 +x 正前方 3 m。V1 不允许 Nav2 控制底盘 yaw，但 2026-08-05 换成
+# 目标取 map +x 方向 3 m；倒置安装时不能把 map +x 直接解释为车头前方。V1 不允许 Nav2 控制底盘 yaw，但 2026-08-05 换成
 # VelocityControl 后已经支持 chassis 局部系的 vx/vy，旧版“仿真不能横移”的限制已失效。
 # obstacle_low 位于 (2.0, 1.6)，+x 直线路径无障碍。
 # 避障能力由 verify_height_gate（障碍是否进 costmap）与本脚本的 clearance 判据覆盖。
@@ -239,11 +239,11 @@ class NavLoopVerifier:
             )
 
     def min_obstacle_clearance(self) -> tuple:
-        """全程距各障碍的最近距离。"""
+        """世界坐标障碍与 Gazebo 真值比较；不能混入可能旋转 90° 的 map/odom 轨迹。"""
         worst = (None, float("inf"))
         for name, ox, oy, _ in OBSTACLES:
             closest = min(
-                (math.hypot(x - ox, y - oy) for x, y in self._poses),
+                (math.hypot(x - ox, y - oy) for x, y in self._ground_truth_poses),
                 default=float("inf"),
             )
             if closest < worst[1]:

@@ -111,26 +111,33 @@ def test_launch_does_not_start_localization_or_navigation(launch_source):
         assert forbidden not in launch_source, forbidden
 
 
-def test_sensors_override_ignition_frame_ids_to_the_real_frame_names():
-    # Ignition 默认给 frame_id 填内部名（"sentry/mid360/mid360_lidar"），TF 树里不存在，
-    # 下游查变换会全部失败，现象是"点云有但 costmap 空"。ignition_frame_id 覆盖成 URDF
-    # 里的真实 frame。IMU 刻意用驱动侧的 livox_frame，让 sentry_sensor_pipeline 的
-    # 规范化层在仿真里也走同一条代码路径。
-    sdf = (_pkg_dir() / "models" / "sentry" / "model.sdf").read_text(encoding="utf-8")
+MODEL_DIRS = ("sentry", "sentry_inverted")
+
+
+def _model_sdf(model_dir: str) -> str:
+    return (_pkg_dir() / "models" / model_dir / "model.sdf").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("model_dir", MODEL_DIRS)
+def test_sensors_override_ignition_frame_ids_to_the_real_frame_names(model_dir):
+    # 两个 preset 都必须保持同一传感器 frame/topic 契约；不能只锁 legacy 副本。
+    sdf = _model_sdf(model_dir)
     assert "<ignition_frame_id>mid360_frame</ignition_frame_id>" in sdf
     assert "<ignition_frame_id>livox_frame</ignition_frame_id>" in sdf
 
 
-def test_sensors_do_not_pin_explicit_gz_topics():
+@pytest.mark.parametrize("model_dir", MODEL_DIRS)
+def test_sensors_do_not_pin_explicit_gz_topics(model_dir):
     # 显式 <topic> 会覆盖 Ignition 默认的世界作用域路径，而 ros_gz_bridge.yaml 正是按
     # 那个路径拼的。实测踩过：写了 <topic> 后传感器发到 /mid360/points，桥接静默不工作。
-    sdf = (_pkg_dir() / "models" / "sentry" / "model.sdf").read_text(encoding="utf-8")
+    sdf = _model_sdf(model_dir)
     assert "<topic>mid360/points</topic>" not in sdf
     assert "<topic>mid360/imu</topic>" not in sdf
 
 
-def test_imu_truth_uses_the_sensor_link_and_matches_its_rate():
-    sdf = (_pkg_dir() / "models" / "sentry" / "model.sdf").read_text(encoding="utf-8")
+@pytest.mark.parametrize("model_dir", MODEL_DIRS)
+def test_imu_truth_uses_the_sensor_link_and_matches_its_rate(model_dir):
+    sdf = _model_sdf(model_dir)
     assert "sentry_simulation::LinkKinematicsPublisher" in sdf
     assert "<link_name>mid360_imu</link_name>" in sdf
     assert "<topic>/sim/imu_link_gt</topic>" in sdf
@@ -147,8 +154,9 @@ def _plugin_names(sdf: str) -> list[str]:
     return [plugin.attrib["name"] for plugin in root.findall(".//plugin")]
 
 
-def test_drive_profile_switch_replaces_exactly_one_actuator_plugin():
-    model_path = _pkg_dir() / "models" / "sentry" / "model.sdf"
+@pytest.mark.parametrize("model_dir", MODEL_DIRS)
+def test_drive_profile_switch_replaces_exactly_one_actuator_plugin(model_dir):
+    model_path = _pkg_dir() / "models" / model_dir / "model.sdf"
     model_sdf = model_path.read_text(encoding="utf-8")
     begin_marker = "<!-- DRIVE_PLUGIN_BEGIN -->"
     end_marker = "<!-- DRIVE_PLUGIN_END -->"
@@ -177,6 +185,31 @@ def test_drive_profile_switch_replaces_exactly_one_actuator_plugin():
     assert force_sdf[force_end:] == model_sdf[model_end:]
 
 
+def test_inverted_model_keeps_all_plugins_and_sensor_contracts_identical_to_legacy():
+    """双 SDF 允许安装 pose 不同，但传感器/执行器/真值插件必须完全同源。
+
+    这是复制模型的长期漂移门：以后 legacy 增删 frame_id、IMU truth、drive/gimbal
+    插件或参数，而忘记同步 inverted 时，测试立即变红。
+    """
+    roots = {
+        model_dir: ET.fromstring(_model_sdf(model_dir)) for model_dir in MODEL_DIRS
+    }
+
+    def canonical_elements(root, xpath):
+        return sorted(ET.tostring(element, encoding="unicode") for element in root.findall(xpath))
+
+    legacy = roots["sentry"]
+    inverted = roots["sentry_inverted"]
+    assert canonical_elements(legacy, ".//sensor") == canonical_elements(inverted, ".//sensor")
+    assert canonical_elements(legacy, ".//plugin") == canonical_elements(inverted, ".//plugin")
+
+    # drive profile 文本替换依赖这两个标记；XML 解析会丢注释，单独锁数量。
+    for model_dir in MODEL_DIRS:
+        sdf = _model_sdf(model_dir)
+        assert sdf.count("<!-- DRIVE_PLUGIN_BEGIN -->") == 1, model_dir
+        assert sdf.count("<!-- DRIVE_PLUGIN_END -->") == 1, model_dir
+
+
 def test_force_profile_keeps_the_chassis_topic_and_finite_positive_limits():
     fragment = ET.fromstring(
         (_pkg_dir() / "config" / "force_control_plugin.sdf").read_text(
@@ -201,6 +234,17 @@ def test_gazebo_defaults_to_force_and_rejects_unknown_drive_profiles(launch_sour
     assert 'drive_profile not in ("velocity", "force")' in launch_source
     assert '["-file", model_path]' in launch_source
     assert '["-string", _force_profile_model_xml(model_path, pkg_share)]' in launch_source
+
+
+def test_gazebo_maps_only_current_lidar_mount_presets_to_models():
+    namespace = runpy.run_path(str(_pkg_dir() / "launch" / "gazebo.launch.py"))
+    model_dir_for = namespace["_model_dir_for_lidar_mount"]
+
+    assert model_dir_for("legacy") == "sentry"
+    assert model_dir_for("inverted_520") == "sentry_inverted"
+    for invalid in ("inverted_580", "unknown", ""):
+        with pytest.raises(RuntimeError, match="lidar_mount 只能是"):
+            model_dir_for(invalid)
 
 
 def test_synthetic_point_time_span_is_explicit_and_rejects_invalid_values(launch_source):
@@ -312,6 +356,28 @@ def test_every_gazebo_bringup_forwards_drive_profile_and_point_time_span():
             and '"sim_point_time_span_s": point_time_span_s' in source
         )
         assert forwards_point_time_inline or forwards_point_time_variable, name
+        assert '"lidar_mount"' in source, name
+        assert '"lidar_mount": LaunchConfiguration("lidar_mount")' in source or (
+            'lidar_mount = LaunchConfiguration("lidar_mount")' in source
+            and '"lidar_mount": lidar_mount' in source
+        ), name
+
+
+def test_normal_gimbal_verifier_cleanup_uses_a_slow_ramp_not_a_target_step():
+    source = (_pkg_dir() / "test" / "verify_gimbal_decoupling.py").read_text(
+        encoding="utf-8"
+    )
+    finally_block = source.split("    finally:", maxsplit=1)[1]
+    assert "verifier.stop_chassis_and_return_gimbal_slowly()" in finally_block
+    assert "yaw=0.0" not in finally_block
+
+    ramp_method = source.split(
+        "    def stop_chassis_and_return_gimbal_slowly", maxsplit=1
+    )[1].split("    def wait_ready", maxsplit=1)[0]
+    assert "GIMBAL_RETURN_RATE_RAD_S" in ramp_method
+    assert "math.ceil(abs(start_yaw) / max_step)" in ramp_method
+    assert "target = start_yaw * (1.0 - index / ramp_steps)" in ramp_method
+    assert "cmd=(0.0, 0.0)" in ramp_method
 
 
 def test_navigation_disables_the_legacy_odom_bridge():
@@ -348,7 +414,8 @@ def test_cmd_vel_adapter_starts_after_pose_adapter_publishes_tf():
     assert localization_at < adapter_at < navigation_at
 
 
-def test_gimbal_joint_is_driven_and_speed_is_reframed():
+@pytest.mark.parametrize("model_dir", MODEL_DIRS)
+def test_gimbal_joint_is_driven_and_speed_is_reframed(model_dir):
     """云台关节可转动的三个前提必须**同时**成立，缺一不可。
 
     2026-08-05 前 chassis_to_big_yaw 是 fixed，因为：revolute 而无驱动 => 云台成自由摆
@@ -357,7 +424,7 @@ def test_gimbal_joint_is_driven_and_speed_is_reframed():
 
     现在允许 revolute，前提是驱动与第二级旋转都到位。少任何一件都必须退回 fixed。
     """
-    sdf = (_pkg_dir() / "models" / "sentry" / "model.sdf").read_text(encoding="utf-8")
+    sdf = _model_sdf(model_dir)
 
     # 前提 1：关节可转
     assert '<joint name="chassis_to_big_yaw" type="revolute">' in sdf

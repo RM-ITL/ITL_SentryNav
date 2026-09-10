@@ -1,0 +1,23 @@
+# ================================================================
+#  哨兵决策参数 — 冰馆2
+# ================================================================
+sentry_decision:
+  ros__parameters:
+    # --- 回家点 ---
+    home_point:
+      x: 0.0
+      y: 0.0
+      yaw: 0.0
+
+    # --- 巡逻点 ---
+    patrol_points_x: [-0.8]
+    patrol_points_y: [-1.0]
+    patrol_points_yaw: [0.0]
+
+    # --- 行为参数 ---
+    spin_speed: 6.42
+    hold_duration: 0.3
+    auto_start_delay: 3.0
+    hold_scan_duration: 20.0
+    home_stay_duration: 10.0
+    nav_retry_count: 2

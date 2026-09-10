@@ -1,0 +1,36 @@
+# ================================================================
+#  哨兵决策参数 — 走廊测试配置
+# ================================================================
+#
+#  所有坐标都在 map 坐标系下（= 建图时的全局坐标系）。
+#  中心对称场地：哪边建图，哪边就是 map 原点。
+#  比赛时车放到建图起始侧，smallgicp 会自动配准到 map 原点附近。
+#
+sentry_decision:
+  ros__parameters:
+    # --- 回家点 ---
+    home_point:
+      x: 0.00              # map 系 x 坐标 (m)。低血量时导航回这里。
+      y: 0.00              # map 系 y 坐标 (m)。
+      yaw: 0.0             # 到达后的目标朝向 (rad)。当前 goal_checker 不强制朝向，可随意填。
+
+    # --- 巡逻点 ---
+    # 支持多个点，按顺序循环巡逻。数组长度必须一致。
+    patrol_points_x: [1.50]     # map 系 x 坐标数组。在 RViz 中用 Publish Point 确认坐标。
+    patrol_points_y: [0.18]     # map 系 y 坐标数组。
+    patrol_points_yaw: [0.0]    # 到达后的目标朝向数组 (rad)。当前不强制朝向。
+
+    # --- 行为参数 ---
+    spin_speed: 9.42            # 自旋速度 (rad/s)。必须与 nav2_params.yaml 中的 init_spin_speed 保持一致！
+                                #   不一致会导致启动阶段假底盘和真实云台不同步，定位漂移。
+                                #   9.42 ≈ 3π ≈ 1.5 圈/秒。6.25 ≈ 2π ≈ 1 圈/秒。
+    hold_duration: 0.3          # 到达巡逻点后的停留时间 (s)。
+                                #   停留期间云台扫描+自瞄开火。太短自瞄来不及锁定。
+    auto_start_delay: 3.0       # standalone 模式：节点启动后多久自动出发。
+    hold_scan_duration: 20.0    # standalone 模式：到点后 scan+spin 持续多久后自动回家。
+    home_stay_duration: 10.0    # standalone 模式：在家等待多久后重新出发。
+    nav_retry_count: 2          # 导航失败后决策层的重试次数。
+                                #   Nav2 行为树内部已有 4 次 recovery 重试。
+                                #   此参数控制的是 BT 全部失败后，决策层再重发几次导航目标。
+                                #   总尝试次数 = BT内部重试(4) × (1 + nav_retry_count)。
+                                #   超过后跳到下一个巡逻点。

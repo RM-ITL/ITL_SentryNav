@@ -99,11 +99,18 @@ install(PROGRAMS
   RENAME verify_gimbal_decoupling
 )
 
-# safety gate 判据：杀掉健康发布者，断言门拒绝且**物理车**停住（不只是话题归零）。
+# 旧双启动判据：分别验证健康放行与启动即缺源时不运动。
 install(PROGRAMS
   test/verify_safety_gate.py
   DESTINATION lib/${PROJECT_NAME}
   RENAME verify_safety_gate
+)
+
+# 同一会话的运动→故障→实际停止→恢复；输出完整时序、零速延迟与仿真停止路程。
+install(PROGRAMS
+  test/verify_safety_gate_transition.py
+  DESTINATION lib/${PROJECT_NAME}
+  RENAME verify_safety_gate_transition
 )
 
 # 绕障判据：目标正后方挡着障碍，断言车绕过去而不是撞上去。
@@ -168,9 +175,12 @@ if(BUILD_TESTING)
   ament_add_pytest_test(sim_launch_contract test/test_sim_launch_contract.py)
   ament_add_pytest_test(sim_chassis_executor test/test_sim_chassis_executor.py)
   ament_add_pytest_test(terrain_geometry_math test/test_terrain_geometry_math.py)
+  ament_add_pytest_test(nav_loop_geometry test/test_nav_loop_geometry.py)
   ament_add_pytest_test(ground_truth_guard test/test_ground_truth_guard.py)
   ament_add_pytest_test(imu_consistency_math test/test_imu_consistency_math.py)
   ament_add_pytest_test(timestamp_alignment_math test/test_timestamp_alignment.py)
+  ament_add_pytest_test(recording_script_contract test/test_recording_script_contract.py)
+  ament_add_pytest_test(safety_gate_transition test/test_safety_gate_transition.py)
 endif()
 
 ament_package()

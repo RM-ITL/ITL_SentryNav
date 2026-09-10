@@ -28,14 +28,54 @@
 
   <!-- odom 落地专用的一对 frame，只为给 loam_interface 提供纯竖直平移前缀而存在，
        不代表任何机械结构，故不给 visual/collision。
-       两者姿态都与 fake_yaw_base 相同（水平、不含雷达 58° 安装倾角）：
+       两者姿态都与 fake_yaw_base 相同（水平、不含雷达安装倾角）：
          mid360_imu_level_frame  = IMU 的位置 + 水平姿态
          mid360_imu_ground_frame = 同一水平位置竖直投影到地面
-       于是 TF(ground <- level) 是纯平移 [0, 0, 0.49690]。
-       注意不能直接用 mid360_imu_frame 当 lidar_frame：它带 roll -58.0645°，
+       于是 TF(ground <- level) 是纯竖直平移（legacy 为 [0, 0, 0.49690]，
+       inverted_520 为 [0, 0, 0.56412]，见下方 preset 表）。
+       注意不能直接用 mid360_imu_frame 当 lidar_frame：它带安装姿态
+       （legacy 为 roll -58.0645°，inverted_520 为整幅翻转），
        会把整幅点云倾斜，正是 D1 修掉的那个问题。 -->
   <link name="mid360_imu_level_frame" />
   <link name="mid360_imu_ground_frame" />
+
+  <!-- ======== 雷达安装 preset（xacro 参数 lidar_mount） ========
+       legacy       老哨兵：正装 + roll -58.0645°，IMU 离地 0.49690（历史基线，默认）
+       inverted_520 新哨兵当前倒置 preset（SW 522.1 mm、实车带载约 519 mm，采用 520 mm，仍需现场复核）：
+         - 点云原点（mid360_frame）离地 520 mm；
+         - 官方坐标系 -Y 朝车前、水平倒置 => 相对 big_yaw 的 rpy = (π, 0, -π/2)，
+           即官方 +Z 朝下、官方 +X 朝车右（右手系唯一解）；
+         - 水平偏置按当前候选取**云台 yaw 中心**（x=y=0），实际偏置与随动关系仍待现场确认；
+         - 云台/底盘结构沿用老车（big_yaw 离地 0.36），520 = 0.36 + 0.16。
+       Mid360 内置 IMU 使用官方设备内参 [0.011, 0.02329, -0.04412]；
+       由测试锁定的落地平移量为 0.56412。实车方向/随动关系仍需按现场检查确认。 -->
+  <!-- launch 入口显式默认并传入 legacy；xacro 的无参展开也保留同一 legacy 默认。
+       旧值和拼写错误仍由下方 fail-fast guard 拒绝；ROS launch 的显式空参数会在
+       launch 参数解析阶段拒绝。 -->
+  <xacro:arg name="lidar_mount" default="legacy" />
+  <xacro:property name="lidar_mount" value="$(arg lidar_mount)" />
+  <!-- 未知 preset 快速失败（xacro 的 ${} 在第一个 } 处截断、不支持嵌套字典，
+       故用三元表达式；拼写错误会静默落到 else 分支，所以必须有这个守卫）。 -->
+  <xacro:if value="${lidar_mount != 'legacy' and lidar_mount != 'inverted_520'}">
+    <xacro:unknown_lidar_mount_preset/>
+  </xacro:if>
+  <!-- 当前只保留 legacy 与 inverted_520 两个有效安装 preset；旧 inverted_580
+       仅存在于历史记录，不再作为可展开的当前几何入口。 -->
+  <xacro:property name="mid360_mount_xyz_legacy" value="0 0.18 0.18" />
+  <xacro:property name="mid360_mount_xyz_520" value="0 0 0.16" />
+  <xacro:property name="mid360_mount_xyz" value="${mid360_mount_xyz_legacy if lidar_mount == 'legacy' else mid360_mount_xyz_520}" />
+
+  <xacro:property name="mid360_mount_rpy_legacy" value="-1.013416985 0 0" />
+  <xacro:property name="mid360_mount_rpy_inverted" value="3.141592653589793 0 -1.5707963267948966" />
+  <xacro:property name="mid360_mount_rpy" value="${mid360_mount_rpy_legacy if lidar_mount == 'legacy' else mid360_mount_rpy_inverted}" />
+
+  <xacro:property name="imu_level_xyz_legacy" value="0.011 0.15488 0.33690" />
+  <xacro:property name="imu_level_xyz_520" value="-0.02329 -0.011 0.40412" />
+  <xacro:property name="imu_level_xyz" value="${imu_level_xyz_legacy if lidar_mount == 'legacy' else imu_level_xyz_520}" />
+
+  <xacro:property name="imu_ground_xyz_legacy" value="0.011 0.15488 -0.16" />
+  <xacro:property name="imu_ground_xyz_inverted" value="-0.02329 -0.011 -0.16" />
+  <xacro:property name="imu_ground_xyz" value="${imu_ground_xyz_legacy if lidar_mount == 'legacy' else imu_ground_xyz_inverted}" />
 
   <xacro:box_link name="big_yaw_link" length="0.18" width="0.18" height="0.08" r="0.75" g="0.25" b="0.25" />
   <xacro:box_link name="small_yaw_link" length="0.12" width="0.12" height="0.06" r="0.25" g="0.55" b="0.80" />
@@ -62,7 +102,7 @@
   <joint name="big_yaw_link_to_mid360_frame" type="fixed">
     <parent link="big_yaw_link" />
     <child link="mid360_frame" />
-    <origin xyz="0 0.18 0.18" rpy="-1.013416985 0 0" />
+    <origin xyz="${mid360_mount_xyz}" rpy="${mid360_mount_rpy}" />
   </joint>
 
   <joint name="mid360_frame_to_mid360_imu_frame" type="fixed">
@@ -83,20 +123,24 @@
     <origin xyz="0 0 -0.16" rpy="0 0 0" />
   </joint>
 
-  <!-- mid360_imu_frame 在 fake_yaw_base 下的位置是 [0.011, 0.15488, 0.33690]，由
-       big_yaw_joint 0.20 + mid360 安装 [0, 0.18, 0.18] roll -58.0645° + IMU 外参
-       [0.011, 0.02329, -0.04412] 累乘得出。地面在 -0.16，故 IMU 离地
-       0.33690 + 0.16 = 0.49690。下面两个 joint 只改位置不改姿态。 -->
+  <!-- mid360_imu_frame 在 fake_yaw_base 下的位置由安装链累乘得出：
+       legacy       = big_yaw 0.20 + 安装 [0, 0.18, 0.18] roll -58.0645° + IMU 外参
+                     [0.011, 0.02329, -0.04412] => [0.011, 0.15488, 0.33690]，
+                     地面在 -0.16，IMU 离地 0.49690。
+       inverted_520 = big_yaw 0.20 + 安装 [0, 0, 0.16] rpy (π, 0, -π/2) + IMU 外参
+                     => [-0.02329, -0.011, 0.40412]，IMU 离地 0.56412。
+       下面两个 joint 只改位置不改姿态（均与 fake_yaw_base 同水平姿态），
+       于是 TF(ground <- level) 是纯竖直平移（数值见上表）。 -->
   <joint name="fake_yaw_base_to_mid360_imu_level_frame" type="fixed">
     <parent link="fake_yaw_base" />
     <child link="mid360_imu_level_frame" />
-    <origin xyz="0.011 0.15488 0.33690" rpy="0 0 0" />
+    <origin xyz="${imu_level_xyz}" rpy="0 0 0" />
   </joint>
 
   <joint name="fake_yaw_base_to_mid360_imu_ground_frame" type="fixed">
     <parent link="fake_yaw_base" />
     <child link="mid360_imu_ground_frame" />
-    <origin xyz="0.011 0.15488 -0.16" rpy="0 0 0" />
+    <origin xyz="${imu_ground_xyz}" rpy="0 0 0" />
   </joint>
 
   <joint name="chassis_link_to_base_link" type="fixed">

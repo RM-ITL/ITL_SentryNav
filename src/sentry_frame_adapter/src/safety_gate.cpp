@@ -29,6 +29,13 @@ const char * verdictName(SafetySourceVerdict verdict)
 
 }  // namespace
 
+bool isFiniteTwist(const geometry_msgs::msg::Twist & twist)
+{
+  return std::isfinite(twist.linear.x) && std::isfinite(twist.linear.y) &&
+         std::isfinite(twist.linear.z) && std::isfinite(twist.angular.x) &&
+         std::isfinite(twist.angular.y) && std::isfinite(twist.angular.z);
+}
+
 SafetySourceVerdict classifySafetySource(const SafetySource & source, double timeout_s)
 {
   if (!source.required) {
@@ -53,25 +60,35 @@ SafetyGateDecision evaluateSafetyGate(
 {
   SafetyGateDecision decision;
   std::ostringstream failures;
-  bool first = true;
+  bool has_required_source = false;
+  bool has_failure = false;
 
   for (const auto & source : sources) {
-    const auto verdict = classifySafetySource(source, timeout_s);
-    if (verdict == SafetySourceVerdict::Disabled || verdict == SafetySourceVerdict::Ok) {
+    if (!source.required) {
       continue;
     }
-    if (!first) {
+    has_required_source = true;
+    const auto verdict = classifySafetySource(source, timeout_s);
+    if (verdict == SafetySourceVerdict::Ok) {
+      continue;
+    }
+    if (has_failure) {
       failures << ',';
     }
     failures << source.name << ':' << verdictName(verdict);
-    first = false;
+    has_failure = true;
   }
 
-  // 空源列表判为拒绝：把四路健康全部配成 required:=false 等于关掉了门，
-  // 那种意图必须通过显式的 enabled:=false 表达，而不是靠"恰好没有源"静默生效。
-  if (first) {
-    decision.allow = !sources.empty();
-    decision.diagnostic = sources.empty() ? "no_sources_configured" : "ok";
+  // 空源列表，或只有 optional 源，都不能意外变成放行。optional 只是表示该工况不
+  // 需要这个源；真正关闭门必须由节点的 enabled:=false 显式表达。
+  if (!has_required_source) {
+    decision.allow = false;
+    decision.diagnostic = sources.empty() ? "no_sources_configured" : "no_required_sources";
+    return decision;
+  }
+  if (!has_failure) {
+    decision.allow = true;
+    decision.diagnostic = "ok";
     return decision;
   }
 

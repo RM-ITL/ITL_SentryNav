@@ -14,6 +14,7 @@ from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import JointState
 from sentry_interfaces.msg import TfContractStatus
 from sentry_simulation.ground_truth_guard import GroundTruthGuard
+from sentry_simulation.odom_world_transform import derive_odom_from_world
 from std_msgs.msg import Float64
 from tf2_ros import Buffer, TransformListener
 
@@ -28,6 +29,8 @@ MAX_LIO_SCALE = 1.15
 COMMAND_VX = 0.4
 COMMAND_DURATION_S = 1.5
 COMMAND_RATE_HZ = 30.0
+GIMBAL_RETURN_RATE_RAD_S = math.radians(6.0)
+GIMBAL_RAMP_INTERVAL_S = 0.1
 
 
 @dataclass(frozen=True)
@@ -59,10 +62,15 @@ class GimbalVerifier:
         self.node = node
         self.joint_yaw = None
         self.gt = None
+        self.gt_yaw = None
         self.odom = None
+        self.odom_yaw = None
         self.tf_yaw = None
         self.frame_status = None
         self.capture = False
+        # cleanup 只允许保持最后一个已发布目标角；不能把正常判据的 finally 变成
+        # “30° -> 0°”阶跃压力测试（倒置 preset 下已实测会永久破坏 LIO yaw）。
+        self.last_commanded_yaw = 0.0
         self.adapter_samples: list[Twist] = []
         self.executor_samples: list[Twist] = []
         self.gt_guard = GroundTruthGuard(node)
@@ -99,9 +107,11 @@ class GimbalVerifier:
         # 分母趋零、比值失真，而且不报错。先过守卫。
         self.gt_guard.observe(msg)
         self.gt = Pose2(msg.pose.pose.position.x, msg.pose.pose.position.y)
+        self.gt_yaw = _yaw_from_quaternion(msg.pose.pose.orientation)
 
     def _on_odom(self, msg: Odometry) -> None:
         self.odom = Pose2(msg.pose.pose.position.x, msg.pose.pose.position.y)
+        self.odom_yaw = _yaw_from_quaternion(msg.pose.pose.orientation)
 
     def _on_adapter(self, msg: Twist) -> None:
         if self.capture:
@@ -121,6 +131,7 @@ class GimbalVerifier:
         self.tf_yaw = _yaw_from_quaternion(transform.transform.rotation)
 
     def _publish(self, yaw: float, cmd: tuple[float, float] | None) -> None:
+        self.last_commanded_yaw = yaw
         yaw_msg = Float64()
         yaw_msg.data = yaw
         self.gimbal_pub.publish(yaw_msg)
@@ -138,6 +149,19 @@ class GimbalVerifier:
             self._publish(yaw, cmd)
             rclpy.spin_once(self.node, timeout_sec=period)
             self._update_tf()
+
+    def stop_chassis_and_return_gimbal_slowly(self) -> None:
+        """底盘持续零速，并以不超过 6°/s 的目标斜坡把云台安全回零。"""
+        start_yaw = self.last_commanded_yaw
+        max_step = GIMBAL_RETURN_RATE_RAD_S * GIMBAL_RAMP_INTERVAL_S
+        ramp_steps = max(1, math.ceil(abs(start_yaw) / max_step))
+        for index in range(1, ramp_steps + 1):
+            target = start_yaw * (1.0 - index / ramp_steps)
+            self.spin_for(
+                GIMBAL_RAMP_INTERVAL_S,
+                yaw=target,
+                cmd=(0.0, 0.0),
+            )
 
     def wait_ready(self) -> bool:
         deadline = time.monotonic() + READY_TIMEOUT_S
@@ -221,7 +245,10 @@ def main() -> int:
                 )
 
         start_gt = verifier.gt
+        start_gt_yaw = verifier.gt_yaw
         start_odom = verifier.odom
+        start_odom_yaw = verifier.odom_yaw
+        t_odom_world = None
         verifier.adapter_samples.clear()
         verifier.executor_samples.clear()
         verifier.capture = True
@@ -279,11 +306,42 @@ def main() -> int:
                 failures.append("Gazebo 真值没有沿固定底盘的世界 +x 运动")
             # 本判据只用 /odom 交叉检查运动方向。非零云台会改变扫描图样，仿真
             # Point-LIO 的位移尺度属于定位精度问题，不应被速度坐标解耦判据掩盖。
-            lio_direction_error_deg = math.degrees(
-                math.atan2(abs(odom_delta[1]), odom_delta[0])
-            )
+            #
+            # ⚠ 不能跨系直接比向量（2026-08-28 修，倒置安装暴露）：LIO 世界系与
+            # Gazebo 世界系差一个常量旋转（倒置下约 90°：重力反平行时对齐 gauge
+            # 退化为单参数族，当前 Rx(π) 选择与安装外参组合的结果；legacy 的
+            # 对齐只是 roll-only 安装的巧合），
+            # gt_delta 在世界系而 odom_delta 在 odom 系，直接比夹角毫无意义。正确
+            # 做法：用运动起点（车静止）的同刻位姿对解 T_odom<-world（fake_yaw_base
+            # 的 yaw 被 pose_adapter 锁定、底盘不旋转，被旋转在整段运动中为常量），
+            # 把 odom 位移旋回世界系后再与真值位移比夹角。
+            odom_mag = math.hypot(*odom_delta)
+            gt_mag = math.hypot(*gt_delta)
+            if None not in (start_gt_yaw, start_odom_yaw):
+                t_odom_world = derive_odom_from_world(
+                    (start_gt.x, start_gt.y, start_gt_yaw),
+                    (start_odom.x, start_odom.y, start_odom_yaw),
+                )
+                inv_yaw = -t_odom_world[0]
+                cos_w, sin_w = math.cos(inv_yaw), math.sin(inv_yaw)
+                odom_in_world = (
+                    cos_w * odom_delta[0] - sin_w * odom_delta[1],
+                    sin_w * odom_delta[0] + cos_w * odom_delta[1],
+                )
+            else:
+                # 缺 yaw 信息时退回 legacy 的"odom ≈ world"假设（并在输出里可见）。
+                odom_in_world = odom_delta
+            if odom_mag > 1e-6 and gt_mag > 1e-6:
+                dot = odom_in_world[0] * gt_delta[0] + odom_in_world[1] * gt_delta[1]
+                cross = abs(
+                    odom_in_world[0] * gt_delta[1] - odom_in_world[1] * gt_delta[0]
+                )
+                lio_direction_error_deg = math.degrees(math.atan2(cross, dot))
+            else:
+                # 任一位移为零则方向不可判，按最坏处理（下游尺度判据也会拦）。
+                lio_direction_error_deg = 180.0
             if (
-                odom_delta[0] <= 0.0
+                odom_mag < 0.10
                 or lio_direction_error_deg > MAX_LIO_DIRECTION_ERROR_DEG
             ):
                 failures.append(
@@ -330,6 +388,11 @@ def main() -> int:
         print(f"executor median    = ({executor_xy[0]:+.3f}, {executor_xy[1]:+.3f})")
         print(f"Gazebo GT delta    = ({gt_delta[0]:+.3f}, {gt_delta[1]:+.3f}) m")
         print(f"LIO odom delta     = ({odom_delta[0]:+.3f}, {odom_delta[1]:+.3f}) m")
+        if t_odom_world is not None:
+            print(
+                f"T_odom<-world      = yaw {math.degrees(t_odom_world[0]):+.1f} deg"
+                "（odom 位移已旋回世界系再比方向）"
+            )
         print(
             f"LIO direction error= {lio_direction_error_deg:.3f} deg"
             f"  (max {MAX_LIO_DIRECTION_ERROR_DEG})"
@@ -359,8 +422,10 @@ def main() -> int:
         print("PASS: 真实云台 30° 下 TF、两级旋转、运动方向与超时停车全部成立")
         return 0
     finally:
-        # 显式零命令后再退出，避免验证器异常退出时留下 0.5 s 的旧命令窗口。
-        verifier.spin_for(0.3, yaw=0.0, cmd=(0.0, 0.0))
+        # 底盘全程显式零速；云台从最后目标按 6°/s 目标斜坡回零，绝不能在正常判据
+        # cleanup 中注入已知会损坏 LIO yaw 的目标阶跃。阶跃回零只能在独立压力实验、
+        # fresh 会话中显式执行。
+        verifier.stop_chassis_and_return_gimbal_slowly()
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()

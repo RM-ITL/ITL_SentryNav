@@ -5,7 +5,9 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import yaml
-from launch.actions import DeclareLaunchArgument
+import pytest
+from launch import LaunchContext
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch_ros.actions import Node
 
 
@@ -167,6 +169,34 @@ def test_declares_v1_owner_disable_switches():
     assert "start_map_server" in names
     assert "start_odom_bridge" in names
     assert "start_robot_state_publisher" in names
+    assert "lidar_mount" in names
+
+
+def test_lidar_mount_reaches_the_rsp_include_not_just_show_args():
+    module = _load_sisyphus_bringup_module()
+    context = LaunchContext()
+    context.launch_configurations.update(
+        {
+            "lidar_mount": "inverted_520",
+            "start_robot_state_publisher": "true",
+            "start_localization": "false",
+            "start_terrain_obstacles": "false",
+            "start_odom_bridge": "false",
+            "start_map_server": "false",
+            "use_sim_time": "true",
+        }
+    )
+    actions = module._launch_setup(context)
+    rsp_includes = []
+    for action in actions:
+        if not isinstance(action, IncludeLaunchDescription):
+            continue
+        arguments = {str(key): value for key, value in action.launch_arguments}
+        if "lidar_mount" in arguments:
+            rsp_includes.append(arguments)
+
+    assert len(rsp_includes) == 1
+    assert rsp_includes[0]["lidar_mount"] == "inverted_520"
 
 
 def test_declares_opt_in_terrain_obstacle_switches():
@@ -219,6 +249,45 @@ def test_params_file_selection_keeps_default_profile_reversible():
     assert module._select_params_file(share_dir, "", "true", "true").endswith(
         "/config/nav2_params_terrain_static.yaml"
     )
+
+
+def test_measured_radius_reaches_both_costmaps_without_rewriting_source():
+    module = _load_sisyphus_bringup_module()
+    context = LaunchContext()
+    context.launch_configurations.update(robot_radius="0.42", start_localization="false",
+        start_map_server="false", start_terrain_obstacles="true", start_robot_state_publisher="false")
+    actions = module._launch_setup(context)
+    navigation = next(action for action in actions if isinstance(action, IncludeLaunchDescription)
+        and any(str(name) == "legacy_nav_validation" for name, value in action.launch_arguments))
+    arguments = {str(name): value for name, value in navigation.launch_arguments}
+    generated = Path(arguments['params_file'].perform(context))
+    try:
+        data = yaml.safe_load(generated.read_text())
+        for name in ('local_costmap', 'global_costmap'):
+            params = data[name][name]['ros__parameters']
+            assert params['robot_radius'] == pytest.approx(.42)
+            assert params['inflation_layer']['inflation_radius'] >= .62-1e-9
+            assert params['robot_base_frame'] == 'fake_yaw_base'
+        source = Path(__file__).parents[1]/'config/nav2_params_terrain.yaml'
+        assert yaml.safe_load(source.read_text())['local_costmap']['local_costmap']['ros__parameters']['robot_radius'] == .25
+    finally:
+        generated.unlink()
+
+
+@pytest.mark.parametrize('radius', ['0', '-1', 'nan', 'inf', '错误半径'])
+def test_invalid_radius_override_is_rejected(radius):
+    with pytest.raises(RuntimeError, match='robot_radius'):
+        _load_sisyphus_bringup_module()._override_robot_radius('/not_used.yaml', radius)
+
+
+def test_radius_override_rejects_a_competing_polygon(tmp_path):
+    source = Path(__file__).parents[1]/'config/nav2_params_terrain.yaml'
+    config = yaml.safe_load(source.read_text())
+    config['local_costmap']['local_costmap']['ros__parameters']['footprint'] = '[[0,0],[1,0],[0,1]]'
+    path = tmp_path/'polygon.yaml'
+    path.write_text(yaml.safe_dump(config))
+    with pytest.raises(RuntimeError, match='footprint'):
+        _load_sisyphus_bringup_module()._override_robot_radius(str(path), '.42')
 
 
 def test_obstacle_free_profile_emits_a_runtime_warning():
@@ -563,6 +632,18 @@ def test_static_terrain_profile_combines_prior_map_and_live_obstacles():
     assert "nav2_costmap_2d::StaticLayer" in block
     assert "pb_nav2_costmap_2d::IntensityVoxelLayer" in block
     assert "rolling_window: false" in block
+    config = yaml.safe_load(text)
+    for name in ('local_costmap', 'global_costmap'):
+        params = config[name][name]['ros__parameters']
+        assert params['plugins'] == ['static_layer', 'intensity_voxel_layer', 'inflation_layer']
+        assert params['track_unknown_space'] is True
+        assert params['use_maximum'] is False
+        assert params['static_layer']['map_topic'] == '/map'
+        assert params['static_layer']['enabled'] is True
+        assert params['static_layer']['footprint_clearing_enabled'] is False
+        assert params['intensity_voxel_layer']['footprint_clearing_enabled'] is False
+        assert params['intensity_voxel_layer']['combination_method'] == 1
+        assert params['inflation_layer']['inflate_around_unknown'] is True
     _assert_yaml_has_no_duplicate_keys(text)
 
 
@@ -759,6 +840,38 @@ def test_map_server_fails_fast_on_missing_map_file():
 
     assert "os.path.isfile(map_str)" in text
     assert "start_map_server=true 但地图文件不存在" in text
+    assert "_validate_map_yaml(map_str)" in text
+
+
+def test_map_yaml_validation_resolves_relative_image_and_rejects_missing_asset(tmp_path):
+    module = _load_sisyphus_bringup_module()
+    map_file = tmp_path / "arena.yaml"
+    image_file = tmp_path / "arena.pgm"
+    map_file.write_text("image: arena.pgm\nresolution: 0.05\n", encoding="utf-8")
+    image_file.write_bytes(b"P5\\n1 1\\n255\\n\\x00")
+
+    module._validate_map_yaml(str(map_file))
+
+    image_file.unlink()
+    try:
+        module._validate_map_yaml(str(map_file))
+    except RuntimeError as exc:
+        assert "地图 YAML 引用的图像不存在" in str(exc)
+    else:
+        raise AssertionError("missing map image must fail fast")
+
+
+def test_map_yaml_validation_rejects_missing_image_field(tmp_path):
+    module = _load_sisyphus_bringup_module()
+    map_file = tmp_path / "broken.yaml"
+    map_file.write_text("resolution: 0.05\n", encoding="utf-8")
+
+    try:
+        module._validate_map_yaml(str(map_file))
+    except RuntimeError as exc:
+        assert "缺少字符串 image 字段" in str(exc)
+    else:
+        raise AssertionError("map YAML without image must fail fast")
 
 
 def _flatten(node, prefix=""):
@@ -823,9 +936,9 @@ def test_simulation_profile_is_selected_when_use_sim_time_is_set():
     assert module._select_params_file(share_dir, "", "true", "false", "true").endswith(
         "/config/nav2_params_simulation.yaml"
     )
-    # 仿真分流优先于 map_server 分支。
+    # 静态地图策略优先于时钟选择；节点时钟由 launch 单独覆盖。
     assert module._select_params_file(share_dir, "", "true", "true", "true").endswith(
-        "/config/nav2_params_simulation.yaml"
+        "/config/nav2_params_terrain_static.yaml"
     )
     # 显式 params_file 仍然最高优先。
     assert (

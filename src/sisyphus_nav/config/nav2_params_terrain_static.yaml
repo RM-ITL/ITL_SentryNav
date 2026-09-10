@@ -1,3 +1,4 @@
+# 整车工作高度不超过 0.60 m，增加 0.05 m 余量；与建图采用同一 0.05–0.65 m 离地窗口。
 # Sisyphus Nav2 Parameters
 # Differential-drive sentry robot with Mid360 LiDAR
 # MPPI controller + SmacPlanner2D + pb_nav2_behaviors recovery
@@ -196,7 +197,8 @@ planner_server:
       # 先以全分辨率规划换稳定性；terrain 链 current 后再复测是否可恢复 true。
       downsample_costmap: false
       downsampling_factor: 2
-      allow_unknown: true
+      # 舵轮首轮只在已建图的可用地面导航；未知格不是可通行证据。
+      allow_unknown: false
       max_iterations: 1000000
       max_on_approach_iterations: 500
       max_planning_time: 2.0
@@ -243,7 +245,7 @@ terrain_analysis:
     noDataObstacle: false
     noDataBlockSkipNum: 0
     minBlockPointNum: 10
-    vehicleHeight: 0.5
+    vehicleHeight: 0.65
     voxelPointUpdateThre: 100
     voxelTimeUpdateThre: 1.0
     minRelZ: -1.5
@@ -259,7 +261,7 @@ terrain_analysis_ext:
     clearingDis: 20.0
     useSorting: true
     quantileZ: 0.2
-    vehicleHeight: 1.0
+    vehicleHeight: 0.65
     voxelPointUpdateThre: 100
     voxelTimeUpdateThre: 2.0
     lowerBoundZ: -1.5
@@ -270,6 +272,7 @@ terrain_analysis_ext:
     terrainConnThre: 0.5
     ceilingFilteringThre: 2.0
     localTerrainMapRadius: 4.0
+    localTerrainMapTimeout: 0.3
 
 local_costmap:
   local_costmap:
@@ -278,6 +281,9 @@ local_costmap:
       global_frame: odom
       robot_base_frame: fake_yaw_base
       rolling_window: true
+      # MPPI 与恢复行为都使用局部图；必须与全局规划共享地图禁行和未知边界。
+      track_unknown_space: true
+      use_maximum: false
       width: 5
       height: 5
       resolution: 0.05
@@ -285,14 +291,24 @@ local_costmap:
       update_frequency: 5.0
       publish_frequency: 2.0
       transform_tolerance: 0.2
-      plugins: [intensity_voxel_layer, inflation_layer]
+      plugins: [static_layer, intensity_voxel_layer, inflation_layer]
+
+      static_layer:
+        plugin: nav2_costmap_2d::StaticLayer
+        enabled: true
+        map_topic: /map
+        map_subscribe_transient_local: true
+        subscribe_to_updates: true
+        footprint_clearing_enabled: false
 
       intensity_voxel_layer:
         plugin: pb_nav2_costmap_2d::IntensityVoxelLayer
         enabled: true
         tf_filter_tolerance: 0.1
         track_unknown_space: true
-        footprint_clearing_enabled: true
+        # Humble 的 max 合并会用轮廓内 FREE_SPACE 覆盖静态 NO_INFORMATION。
+        # 地图禁行不能被当前车体轮廓或实时地形清空，自身回波需在感知输入中排除。
+        footprint_clearing_enabled: false
         publish_voxel_map: false
         combination_method: 1
         mark_threshold: 0
@@ -313,11 +329,13 @@ local_costmap:
         z_voxels: 16
         min_obstacle_height: 0.0
         max_obstacle_height: 2.0
-        min_obstacle_intensity: 0.1
-        max_obstacle_intensity: 2.0
+        min_obstacle_intensity: 0.05
+        max_obstacle_intensity: 0.65
         observation_sources: terrain_map
         terrain_map:
           topic: /terrain_map
+          # 单位为秒；来源超过三个标称扫描周期未更新时 costmap 不再自报 current。
+          expected_update_rate: 0.3
           sensor_frame: mid360_frame
           max_obstacle_height: 2.0
           min_obstacle_height: 0.0
@@ -329,6 +347,7 @@ local_costmap:
         plugin: nav2_costmap_2d::InflationLayer
         cost_scaling_factor: 2.0
         inflation_radius: 0.45
+        inflate_around_unknown: true
       always_send_full_costmap: false
 
 global_costmap:
@@ -342,6 +361,7 @@ global_costmap:
       # 第一版比赛结构：Point-LIO 负责定位，map_server 只提供预建二维拓扑；不启动 AMCL。
       rolling_window: false
       track_unknown_space: true
+      use_maximum: false
       update_frequency: 1.0
       publish_frequency: 0.5
       transform_tolerance: 0.5
@@ -349,15 +369,19 @@ global_costmap:
 
       static_layer:
         plugin: nav2_costmap_2d::StaticLayer
+        enabled: true
+        map_topic: /map
         map_subscribe_transient_local: true
         subscribe_to_updates: true
+        footprint_clearing_enabled: false
 
       intensity_voxel_layer:
         plugin: pb_nav2_costmap_2d::IntensityVoxelLayer
         enabled: true
         tf_filter_tolerance: 0.1
         track_unknown_space: true
-        footprint_clearing_enabled: true
+        # 与局部图保持同一策略：当前轮廓不能清除地图的未知禁行格。
+        footprint_clearing_enabled: false
         publish_voxel_map: false
         combination_method: 1
         mark_threshold: 0
@@ -378,11 +402,13 @@ global_costmap:
         z_voxels: 16
         min_obstacle_height: 0.0
         max_obstacle_height: 2.0
-        min_obstacle_intensity: 0.1
-        max_obstacle_intensity: 2.0
+        min_obstacle_intensity: 0.05
+        max_obstacle_intensity: 0.65
         observation_sources: terrain_map_ext
         terrain_map_ext:
           topic: /terrain_map_ext
+          # 单位为秒；来源超过三个标称扫描周期未更新时 costmap 不再自报 current。
+          expected_update_rate: 0.3
           sensor_frame: mid360_frame
           max_obstacle_height: 2.0
           min_obstacle_height: 0.0
@@ -394,6 +420,8 @@ global_costmap:
         plugin: nav2_costmap_2d::InflationLayer
         cost_scaling_factor: 2.0
         inflation_radius: 0.45
+        # 未知区域也保留轮廓距离，不能仅限制路径中心不落入未知格。
+        inflate_around_unknown: true
       always_send_full_costmap: false
 
 behavior_server:

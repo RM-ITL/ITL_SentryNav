@@ -31,8 +31,8 @@ def generate_launch_description() -> LaunchDescription:
 
     declare_world = DeclareLaunchArgument(
         "world",
-        default_value="corridor",
-        description="Map/PCD stem name (e.g. corridor, rmul, rmuc).",
+        default_value="full_test_20260719",
+        description="Map/PCD stem name under maps/<mode>/ and pcd/<mode>/.",
     )
     declare_mode = DeclareLaunchArgument(
         "mode",
@@ -88,7 +88,7 @@ def generate_launch_description() -> LaunchDescription:
     )
     declare_localization_mode = DeclareLaunchArgument(
         "localization_mode",
-        default_value="relocalization",
+        default_value="lio_only",
         description="定位模式：relocalization 使用 small_gicp + PCD；lio_only 使用恒等 map->odom。",
     )
     # ⚠ 2026-08-05 补。此前本 launch **完全没有这个参数**，而 sentry_simulation 的
@@ -110,6 +110,14 @@ def generate_launch_description() -> LaunchDescription:
         "use_sim_time",
         default_value="false",
         description="仿真时用 true；实车保持 false。必须传到本 launch 的全部四个节点。",
+    )
+    declare_initialize_gyro_bias = DeclareLaunchArgument(
+        "initialize_gyro_bias",
+        default_value="false",
+        description=(
+            "仅供同输入 bag A/B：用静止初始化窗口 mean_gyr 初始化 Point-LIO bg；"
+            "生产默认 false。"
+        ),
     )
 
     # 发散检测阈值。2026-08-12 之前这五个参数只在节点里 declare_parameter，没有任何
@@ -157,6 +165,7 @@ def generate_launch_description() -> LaunchDescription:
     input_cloud_topic = LaunchConfiguration("input_cloud_topic")
     input_odom_topic = LaunchConfiguration("input_odom_topic")
     use_sim_time = LaunchConfiguration("use_sim_time")
+    initialize_gyro_bias = LaunchConfiguration("initialize_gyro_bias")
     divergence_max_speed_mps = LaunchConfiguration("divergence_max_speed_mps")
     divergence_speed_hits = LaunchConfiguration("divergence_speed_hits")
     divergence_max_abs_z_m = LaunchConfiguration("divergence_max_abs_z_m")
@@ -175,7 +184,15 @@ def generate_launch_description() -> LaunchDescription:
         name="point_lio",
         output="screen",
         # dict 放在 yaml 之后：同名参数后者生效，这样不必给每个 profile 都写一份。
-        parameters=[point_lio_cfg, {"use_sim_time": use_sim_time}],
+        parameters=[
+            point_lio_cfg,
+            {
+                "use_sim_time": use_sim_time,
+                "mapping.initialize_gyro_bias": ParameterValue(
+                    initialize_gyro_bias, value_type=bool
+                ),
+            },
+        ],
         remappings=remappings,
     )
 
@@ -266,6 +283,7 @@ def generate_launch_description() -> LaunchDescription:
             declare_mode,
             declare_localization_mode,
             declare_use_sim_time,
+            declare_initialize_gyro_bias,
             declare_point_lio_cfg,
             declare_map_frame,
             declare_odom_frame,

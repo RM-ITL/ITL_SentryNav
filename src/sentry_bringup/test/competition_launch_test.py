@@ -4,6 +4,7 @@ from pathlib import Path
 import yaml
 from launch import LaunchContext
 from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription
+from launch.conditions import IfCondition, UnlessCondition
 from launch.utilities import perform_substitutions
 from launch_ros.actions import Node
 
@@ -63,6 +64,41 @@ def _declare_launch_argument_names(launch_description):
     return names
 
 
+def _load_launch_module(name: str):
+    launch_file = Path(__file__).parents[1] / "launch" / name
+    spec = importlib.util.spec_from_file_location(name.replace(".", "_"), launch_file)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_lidar_mount_reaches_rsp_in_all_real_vehicle_entries():
+    context = LaunchContext()
+    context.launch_configurations["lidar_mount"] = "inverted_520"
+
+    for name in ("competition.launch.py", "sensor_only.launch.py", "sim_nav.launch.py"):
+        module = _load_launch_module(name)
+        description = module.generate_launch_description()
+        entities = _flatten_entities(description.entities)
+        names = _declare_launch_argument_names(description)
+        assert "lidar_mount" in names, name
+
+        rsp_includes = [
+            entity
+            for entity in entities
+            if isinstance(entity, IncludeLaunchDescription)
+            and "sentry_description" in _include_path(entity)
+            and "robot_state_publisher.launch.py" in _include_path(entity)
+        ]
+        assert len(rsp_includes) == 1, name
+        include_args = _include_argument_dict(rsp_includes[0])
+        assert "lidar_mount" in include_args, name
+        value = include_args["lidar_mount"]
+        resolved = value.perform(context) if hasattr(value, "perform") else str(value)
+        assert resolved == "inverted_520", name
+
+
 def test_competition_uses_cmd_vel_adapter_not_legacy_frame_nodes():
     module = _load_competition_module()
     entities = _flatten_entities(module.generate_launch_description().entities)
@@ -118,6 +154,9 @@ def test_competition_exposes_and_passes_terrain_obstacle_profile_switch():
 
     assert "params_file" in launch_args
     assert "start_terrain_obstacles" in launch_args
+    context = LaunchContext()
+    context.launch_configurations['robot_radius'] = '0.42'
+    assert launch_args['robot_radius'].perform(context) == '0.42'
 
 
 def test_competition_exposes_legacy_validation_as_explicit_opt_in():
@@ -155,6 +194,22 @@ def test_competition_exposes_legacy_validation_as_explicit_opt_in():
     assert '"cmd_vel_output_topic",\n            default_value="/cmd_vel"' in source
     assert '"legacy_nav_validation",\n            default_value="false"' in source
     assert 'condition=IfCondition(LaunchConfiguration("start_bridge"))' in source
+
+
+def test_navigation_requires_terrain_and_limits_the_final_command_in_validation():
+    """实际求值 include 参数，确保限制接在全部速度汇合之后。"""
+    entities = _flatten_entities(_load_competition_module().generate_launch_description().entities)
+    gate = next(entity for entity in entities
+                if isinstance(entity, IncludeLaunchDescription)
+                and "safety_gate.launch.py" in _include_path(entity))
+    arguments = _include_argument_dict(gate)
+    assert arguments["require_terrain"] == "true"
+    for enabled, expected in (("true", (0.35, 0.0)), ("false", (-1.0, -1.0))):
+        context = LaunchContext()
+        context.launch_configurations["legacy_nav_validation"] = enabled
+        values = tuple(float(arguments[name].perform(context)) for name in
+                       ("max_planar_speed_mps", "max_angular_speed_radps"))
+        assert values == expected
 
 
 def test_competition_passes_localization_mode_to_localization_launch():
@@ -210,15 +265,91 @@ def test_competition_defaults_to_lio_only_with_static_map_switch():
     assert '"use_static_map",\n            default_value="true"' in source
 
 
+def test_slam_branch_selects_lio_only_mapping_and_excludes_navigation_owners():
+    module = _load_competition_module()
+    launch_description = module.generate_launch_description()
+    entities = launch_description.entities
+
+    mapping_include = next(
+        entity
+        for entity in entities
+        if isinstance(entity, IncludeLaunchDescription)
+        and "mapping.launch.py" in _include_path(entity)
+    )
+    mapping_condition = mapping_include.condition
+    assert isinstance(mapping_condition, IfCondition)
+
+    navigation_groups = [
+        entity
+        for entity in entities
+        if isinstance(entity, GroupAction)
+        and isinstance(entity.condition, UnlessCondition)
+    ]
+    assert len(navigation_groups) >= 3, (
+        "slam=false 的 adapter/safety/localization/nav/bridge 组必须受 UnlessCondition 控制"
+    )
+
+    mapping_module = _load_mapping_module()
+    mapping_entities = _flatten_entities(mapping_module.generate_launch_description().entities)
+    localization_include = next(
+        entity
+        for entity in mapping_entities
+        if isinstance(entity, IncludeLaunchDescription)
+        and "sentry_localization" in _include_path(entity)
+        and "localization.launch.py" in _include_path(entity)
+    )
+    assert _include_argument_dict(localization_include)["localization_mode"] == "lio_only"
+    assert not any(
+        isinstance(entity, Node)
+        and str(entity.node_package) in {"sentry_bridge", "sisyphus_nav"}
+        for entity in mapping_entities
+    )
+
+
 def test_mapping_launch_contains_grid_mapping_chain():
     module = _load_mapping_module()
     entities = _flatten_entities(module.generate_launch_description().entities)
     executables = set(_node_executables(entities))
 
     assert "pointcloud_to_laserscan_node" in executables
+    assert "mapping_scan_gate" in executables
     assert "sync_slam_toolbox_node" in executables
     assert "terrainAnalysis" in executables
     assert "terrainAnalysisExt" in executables
+
+
+def test_mapping_to_navigation_map_transaction_contract_is_explicit():
+    competition = _load_competition_module()
+    competition_entities = competition.generate_launch_description().entities
+    mapping_include = next(
+        entity
+        for entity in competition_entities
+        if isinstance(entity, IncludeLaunchDescription)
+        and "mapping.launch.py" in _include_path(entity)
+    )
+    assert isinstance(mapping_include.condition, IfCondition)
+
+    navigation_groups = [
+        entity
+        for entity in competition_entities
+        if isinstance(entity, GroupAction)
+        and isinstance(entity.condition, UnlessCondition)
+    ]
+    assert navigation_groups
+
+    mapping = _load_mapping_module()
+    mapping_entities = _flatten_entities(mapping.generate_launch_description().entities)
+    localization_include = next(
+        entity
+        for entity in mapping_entities
+        if isinstance(entity, IncludeLaunchDescription)
+        and "localization.launch.py" in _include_path(entity)
+    )
+    assert _include_argument_dict(localization_include)["localization_mode"] == "lio_only"
+
+    nav_source = (Path(__file__).parents[3] / "nav.sh").read_text(encoding="utf-8")
+    for command in ("cmd_export_map() (", "cmd_deploy_map() (", "cmd_activate_slam() ("):
+        assert command in nav_source
 
 
 def test_mapping_slam_toolbox_does_not_own_localization_tf():
@@ -248,8 +379,11 @@ def test_mapping_projection_profile_is_lab_tunable_and_finite_range():
     )["mapping_pointcloud_to_laserscan"]["ros__parameters"]
 
     assert config["target_frame"] == "fake_yaw_base"
-    assert config["min_height"] == 0.05
-    assert config["max_height"] == 1.5
+    # terrain intensity 表示离地高度；转换后的绝对 z 只作宽范围异常限制。
+    assert config["min_intensity"] == 0.05
+    assert config["max_intensity"] == 0.65
+    assert config["min_height"] < 0.0
+    assert config["max_height"] > 1.5
     assert abs(config["angle_increment"] - 0.0174533) < 1e-9
     assert config["range_min"] == 0.4
     assert config["range_max"] == 6.0
@@ -387,9 +521,9 @@ def test_real_vehicle_safety_gate_requires_the_bridge_by_default():
     仿真链没有 sentry_bridge，要求它会让门永久拒绝，所以仿真默认 false。
     实车有 bridge，它的状态是"速度到底有没有下发到底盘"的唯一信号，必须参与。
 
-    后果要清楚：sentry_bridge 当前无真串口、自报 online=false/degraded=true，
-    **所以默认配置下门会拒绝放行**。这是有意的 fail-closed，不是缺陷 —— 宁可不动，
-    也不在下发链路根本没接通时假装能动。
+    后果要清楚：默认 mock 模式下 sentry_bridge 不访问设备，BridgeStatus 会保持 degraded；
+    **所以默认配置下门会拒绝放行**。真实串口模式的软件行为已覆盖，但 CDC/电控互操作仍待硬件
+    联调。这是有意的 fail-closed，不是缺陷 —— 宁可不动，也不在真实下发链路未确认时假装能动。
     """
     module = _load_competition_module()
     launch_description = module.generate_launch_description()
@@ -430,23 +564,117 @@ def test_real_vehicle_entries_leave_localization_on_wall_clock():
         )
 
 
-def test_bridge_loudly_reports_missing_serial_io():
-    # sentry_bridge 仍无真串口 I/O：请求真串口时它会收下 cmd_vel 但全部丢弃，
-    # 不向底盘发送任何字节。此前只在启动时打一条 WARN，会被 Nav2/Point-LIO 的启动
-    # 日志淹没，现场容易误判"真串口已在工作"。
-    #
-    # safety_gate_node 已是四路 health/status 的消费者（2026-08-08），且 dc696ad
-    # (2026-08-09) 起实车入口默认接入：bridge 自报 degraded 时门会拒绝放行，
-    # 见上方 test_safety_gate_sits_between_the_adapter_and_the_bridge 两条测试。
-    # 但“为什么门不放行”只有日志能直接解释，现场容易把串口未接通误判成导航故障。
-    # 日志必须是 ERROR + 周期重复。
+def test_competition_passes_complete_wire_v3_bridge_contract():
+    module = _load_competition_module()
+    entities = _flatten_entities(module.generate_launch_description().entities)
+
+    bridge_includes = [
+        entity
+        for entity in entities
+        if isinstance(entity, IncludeLaunchDescription)
+        and "sentry_bridge" in _include_path(entity)
+        and "sentry_bridge.launch.py" in _include_path(entity)
+    ]
+    assert len(bridge_includes) == 1
+    bridge_args = _include_argument_dict(bridge_includes[0])
+    expected = {
+        "use_serial",
+        "mock_serial",
+        "device_name",
+        "baudrate",
+        "status_rate_hz",
+        "gimbal_rate_hz",
+        "chassis_tx_rate_hz",
+        "gimbal_tx_rate_hz",
+        "decision_tx_rate_hz",
+        "cmd_vel_timeout_s",
+        "gimbal_cmd_timeout_s",
+        "decision_timeout_s",
+        "uplink_timeout_s",
+        "shoot_state_timeout_s",
+        "decision_default_permit",
+        "publish_gimbal_frame_feedback",
+    }
+    assert expected.issubset(bridge_args)
+
+
+def test_bridge_reports_link_health_from_real_serial():
+    """sentry_bridge 已实现真串口 I/O（协议包内 PROTOCOL.md wire v3）。
+
+    此前本测试断言的是"无串口时必须大声报错"（`NO serial I/O implemented` + 周期 ERROR）。
+    真串口落地后那条自白日志不再存在，改为断言**降级状态的来源是真实链路事实**：
+    端口是否打开、上行帧是否新鲜、协议版本是否匹配。
+
+    这条仍然重要的理由不变：`gate_require_bridge` 实车默认 true，bridge 自报 degraded
+    时 safety_gate 会拒绝放行，而"为什么门不放行"必须能从 BridgeStatus.diagnostic 直接
+    读出来，否则现场会把串口未接通误判成导航故障。
+    """
     source = (
         Path(__file__).parents[2] / "sentry_bridge" / "src" / "sentry_bridge_node.cpp"
     ).read_text(encoding="utf-8")
 
-    assert "RCLCPP_ERROR" in source
-    assert "NO serial I/O implemented" in source
-    assert "serial_unimplemented_timer_" in source
-    # 状态位也必须同步反映降级，不能只靠日志。
-    assert "status.online = !real_serial_requested" in source
-    assert "status.degraded = real_serial_requested" in source
+    # degraded 必须由真实链路事实决定，而不是"是否请求了真串口"这种静态判断
+    assert "status.online = port_.isOpen() && link_status_fresh && proto_version_mismatch_ == 0" in source
+    assert "status.degraded = !status.online || timeout_flags_ != 0U || invalid_timeout_flags_ != 0U" in source
+    assert "last_link_status_time_ = stamp" in source
+    assert "last_uplink_time_ = stamp" not in source
+    assert 'create_service<std_srvs::srv::Trigger>' in source
+    assert '"~/reset_link_status"' in source
+    assert "finiteChassisCommand" in source
+    assert "finiteGimbalCommand" in source
+    assert "shoot_state_timeout_s" in source
+    assert "shootStateFresh" in source
+    assert "b2_stale" in source
+    assert "invalid timeout_flags" in source
+    assert "reserved bits" in source
+
+    # 打不开端口 / 版本不符 / 无有效 B3，三种降级原因都必须能从 diagnostic 区分出来
+    for reason in ('"port closed (" + device_name_ + ")"', '"proto_version mismatch"',
+                   '"no valid B3 link status"'):
+        assert reason in source, f"diagnostic 必须能表达降级原因 {reason}"
+
+    # 协议 §9 诊断计数器必须进 diagnostic，否则"串口稳不稳"只能靠体感
+    for counter in ("parser_slides", "crc_failures", "length_mismatches",
+                    "unknown_headers", "parser_overflows"):
+        assert counter in source, f"缺少 §9 计数器 {counter}"
+
+    # 打不开端口时不得 throw：进程活着才能在设备恢复后自愈，而 fail-closed 由门保证
+    assert "reopen_timer_" in source
+
+
+def test_chassis_feedback_never_reaches_the_realtime_control_chain():
+    """协议 §6.6.1 ③ 的红线保护。
+
+    `0xB4 ChassisState` 的云台系反变换结果（`chassis/feedback_gimbal_frame`）只允许进
+    诊断与决策消费者。一旦它进了 cmd_vel_adapter / safety_gate / Nav2，就把编码器角引入了
+    实时控制链，破坏 fake_yaw 架构刻意维持的"导航链对底盘朝向无感知"——那是 pose_adapter
+    把 `fake_yaw_base` 锁在启动常量 `yaw_init` 上专门要达到的效果。
+
+    这条用静态检查而非运行时断言，因为它要防的是"以后有人顺手订阅一下"。
+    """
+    forbidden_topic = "chassis/feedback_gimbal_frame"
+    consumers = (
+        Path(__file__).parents[2] / "sentry_frame_adapter",
+        Path(__file__).parents[2] / "sisyphus_nav",
+    )
+    offenders = []
+    for root in consumers:
+        if not root.exists():
+            continue
+        for path in root.rglob("*"):
+            if path.suffix not in {".cpp", ".hpp", ".py", ".yaml", ".xml"}:
+                continue
+            if "build" in path.parts or "install" in path.parts:
+                continue
+            if forbidden_topic in path.read_text(encoding="utf-8", errors="ignore"):
+                offenders.append(str(path))
+    assert not offenders, (
+        f"实时控制链不得引用 {forbidden_topic}（协议 §6.6.1 ③）；违规文件：{offenders}"
+    )
+
+    # 反向确认：bridge 侧确实用的是独立话题名，没有复用现役话题
+    bridge_source = (
+        Path(__file__).parents[2] / "sentry_bridge" / "src" / "sentry_bridge_node.cpp"
+    ).read_text(encoding="utf-8")
+    assert f'"{forbidden_topic}"' in bridge_source
+    assert '"chassis/state"' in bridge_source, "底盘系原始值必须发在独立话题上"

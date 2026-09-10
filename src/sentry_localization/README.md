@@ -37,15 +37,24 @@ Point-LIO 原生 TF 已关闭。`camera_init/body` 是消息边界标签，不�
 `docs/guide/02-真车建图.md` 与 `docs/guide/03-真车导航.md`；launch 参数见
 `src/sentry_bringup/LAUNCH_ARGS.md`。这里只记本包的约定：
 
-- `slam:=true` 时 `world` **不生效**——该分支只 include `mapping.launch.py`，不启动
-  `sisyphus_bringup` 也不启动本包的 `localization.launch.py`，没有任何环节读地图 stem。
-  产物命名由 `map_saver_cli -f` 决定。
+- `slam:=true` 时 `world` **不生效**——该分支 include `mapping.launch.py`，启动
+  lio-only `localization.launch.py` 提供 Point-LIO/pose_adapter TF，但不启动
+  `sisyphus_bringup`、Nav2 或 bridge，没有任何环节读地图 stem。产物命名由
+  `map_saver_cli -f` 决定。
 - 导航时 `world` 必须是 `maps/<mode>/` 下**真实存在**的 stem，否则 `sisyphus_bringup`
   在 `start_map_server` 分支会 `RuntimeError` fail-fast 并提示 `./nav.sh deploy-map`。
   这是 2026-07-26 有意加的门禁——在此之前缺图会让 map_server 无法 activate、整个 Nav2
   lifecycle 静默卡住。仓内目前只有 `full_test_20260719`。
 
 LaserScan 二维切片参数位于 `config/mapping_projection.yaml`。实验室默认值为高度
-`0.05–1.5m`、角分辨率 `1°`、距离 `0.4–6.0m`。本机和 NUC 都用 `--symlink-install`，
+`0.05–0.65m`（使用 terrain 的 intensity 离地高度）、角分辨率 `1°`、距离 `0.4–6.0m`。
+整车高度接近且不超过 0.60 m，0.65 m 包含 0.05 m 保守余量。`config/mapping_terrain.yaml`
+独立于导航 terrain 参数，近远场都保留高度 <0.65 m；不能只调整末级窗口。
+SLAM 允许静止扫描按最高 5 Hz 入图，不再要求平移后才增加覆盖。
+转换到 `fake_yaw_base` 后的 z 原点不等于地面，不能把它直接用于地面切片。
+本机和 NUC 都用 `--symlink-install`，
 修改该 YAML 后**无需重新编译**，但必须停止并重新启动建图才能生效。调参对照表见
-`docs/guide/02-真车建图.md` 第 8 节。
+`docs/guide/02-真车建图.md` 第 9 节。
+
+倒置静止初始化已采用稳定的半周旋转参考，避免微小横向 IMU 噪声使重启后的初始 yaw
+改变约 180°；重力仍不提供绝对航向。现场仍须复现起点和朝向，并使用修复后重建的地图。

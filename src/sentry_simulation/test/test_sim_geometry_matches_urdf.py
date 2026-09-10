@@ -1,11 +1,19 @@
-"""仿真 SDF 与实车 URDF 的几何一致性。
+"""仿真 SDF 与实车 URDF 的几何一致性（逐雷达安装 preset）。
 
 为什么必须锁死：仿真存在的唯一目的是回答"实车上会发生什么"。costmap 高度门是否
-错位，完全取决于 odom 原点离地多高（本仓 0.49690 m），而那个高度由雷达安装几何
-决定。若仿真模型的安装高度与 URDF 不同（上游 pb2025 就是 0.3806 m），仿真里
-"高度门正常"的结论无法迁移到实车——这正是那个 bug 逃过历次验证的同类盲区。
+错位，完全取决于 odom 原点离地多高（legacy 0.49690 m / inverted_520 0.56412 m），
+而那个高度由雷达安装几何决定。若仿真模型的安装几何与 URDF 不同（上游 pb2025 就是
+0.3806 m），仿真里"高度门正常"的结论无法迁移到实车——这正是那个 bug 逃过历次
+验证的同类盲区。
 
-本测试直接读两个文件的数值并逐项比对，不依赖 ROS 运行时。
+本测试直接读两个文件的数值并逐项比对，不依赖 ROS 运行时。每个可仿真 preset 一对文件：
+
+  legacy        models/sentry/model.sdf          vs xacro（默认 legacy）
+  inverted_520  models/sentry_inverted/model.sdf vs xacro lidar_mount:=inverted_520
+
+`inverted_520` 的点云原点高度以 SW 522.1 mm 与带载尺量约 519 mm 取 520 mm 工作标称；
+方向与水平偏置仍是待现场复核的候选。旧 `inverted_580` 只保留在历史记录中，不再是
+可展开或可启动的当前 preset。
 """
 
 import math
@@ -24,22 +32,36 @@ FRAME_MAP = {
     "mid360_imu_frame": "mid360_imu",
 }
 
-EXPECTED_IMU_HEIGHT_ABOVE_GROUND = 0.49690
+# 各 preset 的 SDF 模型目录、xacro 展开参数与期望 IMU 离地高度
+# （= loam_interface 落地平移量，由 URDF 的 level/ground frame 派生）。
+VARIANTS = {
+    "legacy": {
+        "model_dir": "sentry",
+        "xacro_args": [],
+        "imu_height": 0.49690,
+    },
+    "inverted_520": {
+        "model_dir": "sentry_inverted",
+        "xacro_args": ["lidar_mount:=inverted_520"],
+        # 倒置设备里 IMU 在点云原点上方 44.12 mm：0.52 + 0.04412
+        "imu_height": 0.56412,
+    },
+}
 
 
 def _repo_src() -> Path:
     return Path(__file__).parents[2]
 
 
-def _sdf_root() -> ElementTree.Element:
-    path = _repo_src() / "sentry_simulation" / "models" / "sentry" / "model.sdf"
+def _sdf_root(model_dir: str) -> ElementTree.Element:
+    path = _repo_src() / "sentry_simulation" / "models" / model_dir / "model.sdf"
     return ElementTree.parse(path).getroot()
 
 
-def _urdf_root() -> ElementTree.Element:
+def _urdf_root(xacro_args: list) -> ElementTree.Element:
     xacro_path = _repo_src() / "sentry_description" / "urdf" / "sentry.urdf.xacro"
     expanded = subprocess.run(
-        ["xacro", str(xacro_path)], check=True, capture_output=True, text=True
+        ["xacro", str(xacro_path), *xacro_args], check=True, capture_output=True, text=True
     ).stdout
     return ElementTree.fromstring(expanded)
 
@@ -48,10 +70,30 @@ def _parse_triplet(text: str) -> tuple:
     return tuple(float(v) for v in text.split())
 
 
+def _rpy_matrix(rpy: tuple) -> list:
+    """URDF/SDF 的固定轴约定 R = Rz(yaw) @ Ry(pitch) @ Rx(roll)。"""
+    roll, pitch, yaw = rpy
+    cr, sr = math.cos(roll), math.sin(roll)
+    cp, sp = math.cos(pitch), math.sin(pitch)
+    cy, sy = math.cos(yaw), math.sin(yaw)
+    return [
+        [cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr],
+        [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr],
+        [-sp, cp * sr, cp * cr],
+    ]
+
+
+@pytest.fixture(scope="module", params=sorted(VARIANTS), ids=sorted(VARIANTS))
+def variant(request) -> dict:
+    data = dict(VARIANTS[request.param])
+    data["name"] = request.param
+    return data
+
+
 @pytest.fixture(scope="module")
-def sdf_poses() -> dict:
+def sdf_poses(variant) -> dict:
     """按 link 名索引 SDF 的 pose，返回 (relative_to, xyz, rpy)。"""
-    model = _sdf_root().find("model")
+    model = _sdf_root(variant["model_dir"]).find("model")
     assert model is not None
     poses = {}
     for link in model.findall("link"):
@@ -68,10 +110,10 @@ def sdf_poses() -> dict:
 
 
 @pytest.fixture(scope="module")
-def urdf_joints() -> dict:
+def urdf_joints(variant) -> dict:
     """按 child link 名索引 URDF 的 joint origin。"""
     joints = {}
-    for joint in _urdf_root().findall("joint"):
+    for joint in _urdf_root(variant["xacro_args"]).findall("joint"):
         child = joint.find("child")
         parent = joint.find("parent")
         origin = joint.find("origin")
@@ -132,7 +174,7 @@ def test_imu_extrinsic_matches_the_urdf(sdf_poses, urdf_joints):
             sdf["xyz"],
             urdf["xyz"],
         )
-    # IMU 与点云坐标系同向，两边都必须是零旋转。
+    # IMU 与点云坐标系同向（设备内置外参，与安装姿态无关），两边都必须是零旋转。
     assert all(abs(v) < TOLERANCE for v in sdf["rpy"]), sdf["rpy"]
     assert all(abs(v) < TOLERANCE for v in urdf["rpy"]), urdf["rpy"]
 
@@ -150,27 +192,29 @@ def test_big_yaw_height_above_ground_matches_the_urdf(sdf_poses, urdf_joints):
     assert abs(sdf["xyz"][2] - urdf_height) < 1e-9, (sdf["xyz"][2], urdf_height)
 
 
-def test_simulated_imu_sits_at_the_real_height_above_ground(sdf_poses):
-    # 端到端结论：把 SDF 的链乘起来，IMU 离地必须正好等于 loam_interface 落地平移量。
-    # 上游 pb2025 的同一模型是 0.3806 m，直接沿用会让仿真验不出真实几何。
-    big_yaw_z = sdf_poses["big_yaw"]["xyz"][2]
-    mount_xyz = sdf_poses["mid360"]["xyz"]
-    mount_roll = sdf_poses["mid360"]["rpy"][0]
-    imu_xyz = sdf_poses["mid360_imu"]["xyz"]
+def test_simulated_imu_sits_at_the_real_height_above_ground(sdf_poses, variant):
+    # 端到端结论：把 SDF 的安装链乘起来（含完整 rpy，不只 roll——inverted_520 的
+    # pitch/yaw 非零），IMU 离地必须正好等于 loam_interface 落地平移量。
+    # 上游 pb2025 的 legacy 同款模型是 0.3806 m，直接沿用会让仿真验不出真实几何。
+    big_yaw = sdf_poses["big_yaw"]
+    assert big_yaw["relative_to"] == "base_footprint"
 
-    # 只有 roll，Rx 的 z 行是 [0, sin(roll), cos(roll)]，
-    # 故 z 分量 = mount_z + imu_y * sin(roll) + imu_z * cos(roll)
-    imu_z_in_big_yaw = mount_xyz[2] + (
-        imu_xyz[1] * math.sin(mount_roll) + imu_xyz[2] * math.cos(mount_roll)
-    )
-    height = big_yaw_z + imu_z_in_big_yaw
+    mount = sdf_poses["mid360"]
+    assert mount["relative_to"] == "big_yaw"
+    rot = _rpy_matrix(mount["rpy"])
+    imu_local = sdf_poses["mid360_imu"]["xyz"]
+    imu_in_big_yaw = [
+        mount["xyz"][i] + sum(rot[i][k] * imu_local[k] for k in range(3))
+        for i in range(3)
+    ]
 
-    assert abs(height - EXPECTED_IMU_HEIGHT_ABOVE_GROUND) < 1e-4, height
+    height = big_yaw["xyz"][2] + imu_in_big_yaw[2]
+    assert abs(height - variant["imu_height"]) < 1e-4, (variant["name"], height)
 
 
-def test_lidar_and_imu_sensors_are_attached_to_the_right_links():
+def test_lidar_and_imu_sensors_are_attached_to_the_right_links(variant):
     # 桥接配置按 link 名拼 Ignition 话题路径，链错了话题就不存在。
-    model = _sdf_root().find("model")
+    model = _sdf_root(variant["model_dir"]).find("model")
     sensors = {}
     for link in model.findall("link"):
         for sensor in link.findall("sensor"):
@@ -178,3 +222,9 @@ def test_lidar_and_imu_sensors_are_attached_to_the_right_links():
 
     assert sensors.get("mid360_lidar") == ("mid360", "gpu_lidar"), sensors
     assert sensors.get("mid360_imu") == ("mid360_imu", "imu"), sensors
+
+
+def test_sdf_model_name_stays_sentry_for_the_bridge_paths(variant):
+    # ros_gz_bridge 的话题路径按 /world/<w>/model/sentry/... 拼，改模型名会断桥。
+    model = _sdf_root(variant["model_dir"]).find("model")
+    assert model.get("name") == "sentry", model.get("name")

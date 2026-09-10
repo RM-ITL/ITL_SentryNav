@@ -55,6 +55,24 @@ TEST(SaturationPolicy, RejectsMalformedFixedSizeFiniteVectorParameter)
     std::invalid_argument);
 }
 
+TEST(SaturationPolicy, RejectsZeroAndOverflowedVectorNorms)
+{
+  EXPECT_THROW(
+    point_lio::validateNonZeroVectorParameter(
+      std::vector<double>{0.0, 0.0, 0.0}, "mapping.gravity"),
+    std::invalid_argument);
+
+  // 每个分量都 finite，但 sqrt(DBL_MAX^2 + DBL_MAX^2) 已超出 double；
+  // 参数校验必须拒绝它，而不能让下游先溢出成 Inf 再进入动力学。
+  const double max_value = std::numeric_limits<double>::max();
+  EXPECT_THROW(
+    point_lio::validateNonZeroVectorParameter(
+      std::vector<double>{max_value, max_value, 0.0}, "mapping.gravity"),
+    std::invalid_argument);
+  EXPECT_NO_THROW(point_lio::validateNonZeroVectorParameter(
+    std::vector<double>{max_value, 0.0, 0.0}, "mapping.gravity"));
+}
+
 TEST(SaturationPolicy, RejectsNonFiniteRawImuVectors)
 {
   const std::array<double, 3> finite_angular_velocity{0.1, 0.2, 0.3};

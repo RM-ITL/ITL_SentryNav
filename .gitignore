@@ -22,3 +22,6 @@ outputs/
 # 机器生成的临时产物（nav.sh 的部署来源快照等），每次部署重新生成，不进版本库
 tmp/
 .pytest_cache/
+
+# Point-LIO 运行时状态日志（dump_lio_state_to_log / mat_out），可随时删除
+src/point_lio/Log/

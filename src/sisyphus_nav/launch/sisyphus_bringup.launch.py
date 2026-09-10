@@ -9,8 +9,10 @@ sentinel robot:
     ros2 launch sisyphus_nav sisyphus_bringup.launch.py map:=/path/to/map.yaml
 """
 
+import math
 import os
 
+import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (
@@ -24,10 +26,34 @@ from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
 from launch_ros.descriptions import ParameterFile
 from launch_ros.substitutions import FindPackageShare
+from nav2_common.launch import RewrittenYaml
 
 
 def _is_enabled(value: str) -> bool:
     return value.lower() not in ("false", "0", "no", "off", "")
+
+
+def _validate_map_yaml(map_str: str) -> None:
+    """Fail fast when the YAML exists but its referenced raster does not."""
+    try:
+        with open(map_str, encoding="utf-8") as map_file:
+            config = yaml.safe_load(map_file)
+    except (OSError, yaml.YAMLError) as exc:
+        raise RuntimeError(f"地图 YAML 无法读取或解析: {map_str}: {exc}") from exc
+
+    if not isinstance(config, dict) or not isinstance(config.get("image"), str):
+        raise RuntimeError(f"地图 YAML 缺少字符串 image 字段: {map_str}")
+    image_name = config["image"].strip()
+    if not image_name:
+        raise RuntimeError(f"地图 YAML 的 image 字段为空: {map_str}")
+    image_path = image_name if os.path.isabs(image_name) else os.path.join(
+        os.path.dirname(map_str), image_name
+    )
+    if not os.path.isfile(image_path):
+        raise RuntimeError(
+            f"地图 YAML 引用的图像不存在: {image_path}（来自 {map_str}）。"
+            " 请确认 YAML 与 PGM 使用同一 stem，或先执行 ./nav.sh deploy-map <world>。"
+        )
 
 
 def _resolve_rviz_config(rviz_config_raw: str) -> str:
@@ -49,18 +75,47 @@ def _select_params_file(
 ) -> str:
     if params_file_raw:
         return params_file_raw
-    # 仿真优先于其它分支：仿真 profile 由 terrain profile 派生（同一套障碍链与高度门），
-    # 只额外把 use_sim_time 打开。若不在这里分流，仿真会拿到 use_sim_time: false 的
-    # 实车 profile，所有节点用墙钟而 /clock 是仿真时钟，TF 立刻全部超出容差。
-    if _is_enabled(use_sim_time_raw):
-        profile = "nav2_params_simulation.yaml"
-    elif _is_enabled(start_map_server_raw):
+    # 请求静态地图时，仿真时钟也不能把它退化成无地图的滚动 profile。
+    # 所有节点的 use_sim_time 由 launch 单独覆盖，地图策略与时钟选择相互独立。
+    if _is_enabled(start_map_server_raw):
         profile = "nav2_params_terrain_static.yaml"
+    elif _is_enabled(use_sim_time_raw):
+        profile = "nav2_params_simulation.yaml"
     elif _is_enabled(start_terrain_obstacles_raw):
         profile = "nav2_params_terrain.yaml"
     else:
         profile = "nav2_params.yaml"
     return os.path.join(sisyphus_nav_dir, "config", profile)
+
+
+def _override_robot_radius(params_file, raw_radius):
+    if not raw_radius:
+        return params_file
+    try:
+        radius = float(raw_radius)
+        if not math.isfinite(radius) or radius <= 0.0:
+            raise ValueError()
+    except (TypeError, ValueError) as error:
+        raise RuntimeError("robot_radius 必须为空或有限正数，单位为米") from error
+    with open(params_file, encoding="utf-8") as stream:
+        config = yaml.safe_load(stream)
+    rewrites = {}
+    for costmap in ("local_costmap", "global_costmap"):
+        try:
+            parameters = config[costmap][costmap]["ros__parameters"]
+            footprint = parameters.get("footprint", "")
+            if footprint not in ("", "[]", []):
+                raise ValueError("存在多边形 footprint，robot_radius 不会决定实际轮廓")
+            inflation = float(parameters["inflation_layer"]["inflation_radius"])
+            if not math.isfinite(inflation) or inflation < 0.0:
+                raise ValueError("inflation_radius 非法")
+        except (KeyError, TypeError, ValueError) as error:
+            raise RuntimeError(f"{costmap} 无法应用圆形包络覆盖：{error}") from error
+        prefix = f"{costmap}.{costmap}.ros__parameters."
+        rewrites[prefix + "robot_radius"] = str(radius)
+        # 原配置的 0.25/0.45 m 相差 0.20 m；扩大包络时保留这段软代价区，不缩小更大配置。
+        rewrites[prefix + "inflation_layer.inflation_radius"] = str(max(inflation, radius + 0.20))
+    return RewrittenYaml(source_file=params_file, root_key="", param_rewrites=rewrites, convert_types=True)
 
 
 def _launch_setup(context, *args, **kwargs):
@@ -79,6 +134,7 @@ def _launch_setup(context, *args, **kwargs):
     start_robot_state_publisher_str = context.launch_configurations.get(
         "start_robot_state_publisher", "true"
     )
+    lidar_mount_str = context.launch_configurations.get("lidar_mount", "legacy")
     legacy_nav_validation_str = context.launch_configurations.get(
         "legacy_nav_validation", "false"
     )
@@ -91,6 +147,8 @@ def _launch_setup(context, *args, **kwargs):
         start_map_server_str,
         use_sim_time_str,
     )
+    selected_params_file = params_file
+    params_file = _override_robot_radius(params_file, context.launch_configurations.get("robot_radius", ""))
     terrain_params = ParameterFile(params_file, allow_substs=True)
 
     # 落到 nav2_params.yaml 意味着这一趟没有任何障碍输入：该 profile 的 obstacle_layer
@@ -98,12 +156,12 @@ def _launch_setup(context, *args, **kwargs):
     # 输出控制量，等于无感知行驶。文件顶部有注释警告，但注释在运行时不可见——现场只会
     # 看到"节点都起来了、路径也有"，因此这里必须打一条运行时可见的告警。
     profile_warnings = []
-    if os.path.basename(params_file) == "nav2_params.yaml":
+    if os.path.basename(selected_params_file) == "nav2_params.yaml":
         profile_warnings.append(
             LogInfo(
                 msg=(
                     "[sisyphus_bringup] 警告：正在使用无障碍输入的 profile "
-                    f"{params_file}。该 profile 的 costmap 订阅 `scan`，本仓导航分支没有 "
+                    f"{selected_params_file}。该 profile 的 costmap 订阅 `scan`，本仓导航分支没有 "
                     "/scan 发布者，costmap 将恒为空——Nav2 会照常规划和输出速度，但完全"
                     "不感知障碍（fail-open）。正式障碍链请设置 start_terrain_obstacles:=true。"
                 )
@@ -123,6 +181,7 @@ def _launch_setup(context, *args, **kwargs):
                 " 请确认 world:= 与 sentry_localization/maps/<mode>/ 下的实际 stem 一致，"
                 " 或先执行 ./nav.sh deploy-map <world> 部署地图。"
             )
+        _validate_map_yaml(map_str)
         map_server_actions = [
             Node(
                 package="nav2_map_server",
@@ -227,6 +286,7 @@ def _launch_setup(context, *args, **kwargs):
         ),
         launch_arguments={
             "use_sim_time": use_sim_time_str,
+            "lidar_mount": lidar_mount_str,
         }.items(),
     )
 
@@ -314,9 +374,23 @@ def generate_launch_description() -> LaunchDescription:
             description="Start sentry_description RSP from sisyphus_nav. Set false when bringup already starts RSP.",
         ),
         DeclareLaunchArgument(
+            "lidar_mount",
+            default_value="legacy",
+            choices=["legacy", "inverted_520"],
+            description=(
+                "Mid360 安装 preset，透传给 sentry_description RSP（legacy/inverted_520）。"
+                "inverted_520 的高度已有 SW/带载尺量依据，方向、水平偏置与随动关系"
+                "仍待现场确认。"
+            ),
+        ),
+        DeclareLaunchArgument(
             "legacy_nav_validation",
             default_value="false",
             description="启用临时低速、仅检查 XY 的 Nav2 控制器配置。",
+        ),
+        DeclareLaunchArgument(
+            "robot_radius", default_value="",
+            description="整车旋转包络加余量后的圆半径（米）；非空时同时覆盖两个 costmap 并保留膨胀宽度。",
         ),
         OpaqueFunction(function=_launch_setup),
     ])

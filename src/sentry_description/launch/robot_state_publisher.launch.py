@@ -10,6 +10,7 @@ from launch_ros.substitutions import FindPackageShare
 
 def generate_launch_description() -> LaunchDescription:
     use_sim_time = LaunchConfiguration("use_sim_time")
+    lidar_mount = LaunchConfiguration("lidar_mount")
 
     robot_description = ParameterValue(
         Command([
@@ -20,6 +21,7 @@ def generate_launch_description() -> LaunchDescription:
                 "urdf",
                 "sentry.urdf.xacro",
             ]),
+            " lidar_mount:=", lidar_mount,
         ]),
         value_type=str,
     )
@@ -29,6 +31,16 @@ def generate_launch_description() -> LaunchDescription:
             "use_sim_time",
             default_value="false",
             description="Use simulation clock",
+        ),
+        DeclareLaunchArgument(
+            "lidar_mount",
+            default_value="legacy",
+            choices=["legacy", "inverted_520"],
+            description=(
+                "雷达安装 preset：legacy=老哨兵（roll -58.0645°，IMU 离地 0.49690）；"
+                "inverted_520=新哨兵当前倒置标称（点云原点离地 520 mm、IMU 离地"
+                " 0.56412；方向、水平偏置与随动关系仍待现场确认）。"
+            ),
         ),
         Node(
             package="robot_state_publisher",

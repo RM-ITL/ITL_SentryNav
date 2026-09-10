@@ -51,6 +51,20 @@ expect_point_lio_startup_rejected(
 )
 
 expect_point_lio_startup_rejected(
+  "mapping.gravity 为零向量"
+  "mapping.gravity 模长必须非零"
+  --ros-args -p "mapping.gravity:=[0.0,0.0,0.0]"
+)
+
+expect_point_lio_startup_rejected(
+  "mapping.gravity_init 为零向量"
+  "mapping.gravity_init 模长必须非零"
+  --ros-args
+  -p "mapping.gravity:=[0.0,0.0,-9.81]"
+  -p "mapping.gravity_init:=[0.0,0.0,0.0]"
+)
+
+expect_point_lio_startup_rejected(
   "mapping.gravity_init 长度错误"
   "mapping.gravity_init 必须恰好包含 3 个有限数"
   --ros-args

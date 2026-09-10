@@ -1,0 +1,20 @@
+# ================================================================
+#  哨兵决策参数 — RMUC 红方
+# ================================================================
+#  坐标在建图时的 map 坐标系下。比赛前需根据实际场地在 RViz 中确认。
+#
+sentry_decision:
+  ros__parameters:
+    home_point:
+      x: 0.0
+      y: 0.0
+      yaw: 0.0
+    patrol_points_x: [4.2]
+    patrol_points_y: [-3.5]
+    patrol_points_yaw: [0.0]
+    spin_speed: 9.42            # 必须与 nav2_params.yaml 的 init_spin_speed 保持一致！
+    hold_duration: 0.3
+    auto_start_delay: 3.0
+    hold_scan_duration: 20.0
+    home_stay_duration: 10.0
+    nav_retry_count: 2

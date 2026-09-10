@@ -14,6 +14,14 @@
   <depend>rclcpp</depend>
   <depend>sensor_msgs</depend>
   <depend>sentry_interfaces</depend>
+  <depend>std_msgs</depend>
+  <depend>std_srvs</depend>
+
+  <test_depend>ament_cmake_gtest</test_depend>
+  <test_depend>ament_cmake_pytest</test_depend>
+  <test_depend>rclpy</test_depend>
+  <!-- pty 回环判据的对端链路；缺失时该判据自行 skip -->
+  <test_depend>socat</test_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

@@ -8,6 +8,9 @@
   <license>Apache License 2.0</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
+  <build_depend>nlohmann-json-dev</build_depend>
+  <depend>rclcpp</depend>
+  <depend>tf2_msgs</depend>
 
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
@@ -22,6 +25,31 @@
   <exec_depend>slam_toolbox</exec_depend>
   <exec_depend>pointcloud_to_laserscan</exec_depend>
   <exec_depend>nav2_map_server</exec_depend>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>rcl_interfaces</exec_depend>
+  <exec_depend>lifecycle_msgs</exec_depend>
+  <exec_depend>nav_msgs</exec_depend>
+  <exec_depend>nav2_msgs</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <test_depend>python3-yaml</test_depend>
+  <test_depend>rclpy</test_depend>
+  <test_depend>sensor_msgs</test_depend>
+  <test_depend>sensor_msgs_py</test_depend>
+  <test_depend>geometry_msgs</test_depend>
+  <test_depend>nav_msgs</test_depend>
+  <test_depend>nav2_msgs</test_depend>
+  <test_depend>nav2_behaviors</test_depend>
+  <test_depend>nav2_controller</test_depend>
+  <test_depend>nav2_planner</test_depend>
+  <test_depend>pb_nav2_plugins</test_depend>
+  <test_depend>lifecycle_msgs</test_depend>
+  <test_depend>std_msgs</test_depend>
+  <test_depend>tf2_ros</test_depend>
+  <test_depend>loam_interface</test_depend>
+  <test_depend>terrain_analysis</test_depend>
+  <test_depend>terrain_analysis_ext</test_depend>
+  <test_depend>point_lio</test_depend>
+  <test_depend>livox_ros_driver2</test_depend>
 
   <test_depend>ament_cmake_pytest</test_depend>
 

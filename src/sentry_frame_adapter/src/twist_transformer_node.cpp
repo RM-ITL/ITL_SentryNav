@@ -1,7 +1,9 @@
 #include "sentry_frame_adapter/twist_transformer_node.hpp"
 
 #include <chrono>
+#include <cmath>
 #include <cstddef>
+#include <stdexcept>
 
 #include "sentry_frame_adapter/twist_transform.hpp"
 
@@ -11,7 +13,7 @@ namespace
 {
 bool isFresh(const rclcpp::Time & stamp, const rclcpp::Time & now, double timeout_s)
 {
-  return stamp.nanoseconds() > 0 && (now - stamp).seconds() <= timeout_s;
+  return stamp.nanoseconds() > 0 && isFreshAge((now - stamp).seconds(), timeout_s);
 }
 }  // namespace
 
@@ -26,6 +28,17 @@ TwistTransformerNode::TwistTransformerNode(const rclcpp::NodeOptions & options)
   cmd_vel_timeout_s_ = declare_parameter<double>("cmd_vel_timeout_s", 0.2);
   spin_timeout_s_ = declare_parameter<double>("spin_timeout_s", 0.2);
   const double publish_rate_hz = declare_parameter<double>("publish_rate_hz", 50.0);
+  if (
+    !std::isfinite(joint_state_timeout_s_) || joint_state_timeout_s_ < 0.0 ||
+    !std::isfinite(controller_timeout_s_) || controller_timeout_s_ < 0.0 ||
+    !std::isfinite(cmd_vel_timeout_s_) || cmd_vel_timeout_s_ < 0.0 ||
+    !std::isfinite(spin_timeout_s_) || spin_timeout_s_ < 0.0)
+  {
+    throw std::invalid_argument("twist_transformer timeout 必须是有限且 >= 0 的数");
+  }
+  if (!std::isfinite(publish_rate_hz) || publish_rate_hz <= 0.0) {
+    throw std::invalid_argument("publish_rate_hz 必须是有限且 > 0 的数");
+  }
 
   cmd_vel_pub_ = create_publisher<geometry_msgs::msg::Twist>("cmd_vel", 10);
   status_pub_ = create_publisher<sentry_interfaces::msg::TfContractStatus>("sentry_frame_adapter/status", 10);

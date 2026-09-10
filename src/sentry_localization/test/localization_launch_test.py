@@ -58,6 +58,47 @@ def _nodes_by_executable(entities, executable):
     ]
 
 
+def test_point_lio_exposes_gyro_bias_ab_switch_without_changing_default():
+    module = _load_localization_module()
+    launch_description = module.generate_launch_description()
+    entities = launch_description.entities
+    context = LaunchContext()
+
+    # 1) launch 参数声明存在且默认 false；生产入口不改变上游 bg=0 行为。
+    arg = next(
+        entity
+        for entity in entities
+        if isinstance(entity, DeclareLaunchArgument)
+        and getattr(entity, "name", getattr(entity, "_name", None)) == "initialize_gyro_bias"
+    )
+    assert perform_substitutions(context, arg.default_value) == "false"
+
+    # 2) point_lio 节点的参数表确实携带该键，且通过 bool 类型化 ParameterValue 透传。
+    point_lio_nodes = _nodes_by_executable(entities, "pointlio_mapping")
+    assert len(point_lio_nodes) == 1
+    parameter_keys = set()
+    for param_map in getattr(point_lio_nodes[0], "_Node__parameters"):
+        if hasattr(param_map, "items"):
+            parameter_keys.update(
+                key if isinstance(key, str) else _as_string(key, context)
+                for key in param_map
+            )
+    assert "mapping.initialize_gyro_bias" in parameter_keys
+    launch_source = (
+        Path(__file__).parents[1] / "launch" / "localization.launch.py"
+    ).read_text(encoding="utf-8")
+    assert '"mapping.initialize_gyro_bias": ParameterValue(' in launch_source
+    assert "value_type=bool" in launch_source
+
+    # 3) 生产 yaml 默认关闭。
+    config = yaml.safe_load(
+        (Path(__file__).parents[1] / "config" / "point_lio_mid360.yaml").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert config["/**"]["ros__parameters"]["mapping"]["initialize_gyro_bias"] is False
+
+
 def test_pose_adapter_publishes_nav2_odom_topic():
     module = _load_localization_module()
     entities = module.generate_launch_description().entities
@@ -160,6 +201,22 @@ def test_point_lio_production_config_disables_unbounded_pcd_accumulation():
     pcd_save = config["/**"]["ros__parameters"]["pcd_save"]
 
     assert pcd_save["pcd_save_en"] is False
+
+
+def test_localization_defaults_to_lio_only_and_wall_clock():
+    module = _load_localization_module()
+    launch_description = module.generate_launch_description()
+    context = LaunchContext()
+    defaults = {
+        getattr(entity, "name", getattr(entity, "_name", None)): perform_substitutions(
+            context, entity.default_value
+        )
+        for entity in launch_description.entities
+        if isinstance(entity, DeclareLaunchArgument)
+    }
+
+    assert defaults["localization_mode"] == "lio_only"
+    assert defaults["use_sim_time"] == "false"
 
 
 def test_localization_mode_switches_map_to_odom_owner():

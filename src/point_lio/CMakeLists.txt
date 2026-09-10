@@ -115,12 +115,35 @@ if(BUILD_TESTING)
   ament_add_gtest(saturation_policy_test test/saturation_policy_test.cpp)
   target_include_directories(saturation_policy_test PRIVATE include)
 
+  # Set_init 姿态初始化回归：锁定反平行分支（倒置雷达）返回合法旋转矩阵。
+  ament_add_gtest(set_init_test test/set_init_test.cpp src/IMU_Processing.cpp)
+  target_include_directories(set_init_test PRIVATE include src)
+  ament_target_dependencies(set_init_test
+    rclcpp
+    geometry_msgs
+    nav_msgs
+    sensor_msgs
+    visualization_msgs
+    pcl_ros
+    pcl_conversions
+    tf2_ros
+    livox_ros_driver2
+  )
+  target_link_libraries(set_init_test ${PCL_LIBRARIES})
+
   add_test(
     NAME rejects_invalid_imu_parameters
     COMMAND
       ${CMAKE_COMMAND}
       -DPOINT_LIO_EXECUTABLE=$<TARGET_FILE:pointlio_mapping>
       -P ${CMAKE_CURRENT_SOURCE_DIR}/test/rejects_invalid_imu_parameters.cmake
+  )
+  add_test(
+    NAME initialization_fail_closed_contract
+    COMMAND
+      ${CMAKE_COMMAND}
+      -DPOINT_LIO_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/test/initialization_fail_closed_contract.cmake
   )
 endif()
 

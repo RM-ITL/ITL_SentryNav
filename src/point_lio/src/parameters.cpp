@@ -15,7 +15,7 @@ state_input state_in;
 state_output state_out;
 std::string lid_topic, imu_topic;
 bool prop_at_freq_of_imu = true, check_satu = true, con_frame = false, cut_frame = false;
-bool use_imu_as_input = false, space_down_sample = true,
+bool use_imu_as_input = false, space_down_sample = true, initialize_gyro_bias = false,
      publish_odometry_without_downsample = false;
 int init_map_size = 10, con_frame_num = 1;
 double match_s = 81, satu_acc = 3.0, satu_gyro = 35.0, cut_frame_time_interval = 0.1;
@@ -176,6 +176,14 @@ void readParameters(std::shared_ptr<rclcpp::Node> & nh)
     nh->declare_parameter<bool>("mapping.imu_en", true);
     nh->get_parameter("mapping.imu_en", imu_en);
 
+    nh->declare_parameter<bool>("mapping.initialize_gyro_bias", false);
+    nh->get_parameter("mapping.initialize_gyro_bias", initialize_gyro_bias);
+    if (initialize_gyro_bias) {
+      RCLCPP_WARN(
+        nh->get_logger(),
+        "A/B 诊断启用：将静止初始化窗口的 mean_gyr 写入 ESKF bg 初值；默认生产配置应保持 false");
+    }
+
     nh->declare_parameter<bool>("mapping.extrinsic_est_en", true);
     nh->get_parameter("mapping.extrinsic_est_en", extrinsic_est_en);
 
@@ -271,8 +279,10 @@ void readParameters(std::shared_ptr<rclcpp::Node> & nh)
     nh->get_parameter("mapping.extrinsic_R", extrinR);
 
     point_lio::validateFixedSizeFiniteVectorParameter(gravity, 3U, "mapping.gravity");
+    point_lio::validateNonZeroVectorParameter(gravity, "mapping.gravity");
     point_lio::validateFixedSizeFiniteVectorParameter(
       gravity_init, 3U, "mapping.gravity_init");
+    point_lio::validateNonZeroVectorParameter(gravity_init, "mapping.gravity_init");
     point_lio::validateFixedSizeFiniteVectorParameter(extrinT, 3U, "mapping.extrinsic_T");
     point_lio::validateFixedSizeFiniteVectorParameter(extrinR, 9U, "mapping.extrinsic_R");
     if (enable_prior_pcd) {

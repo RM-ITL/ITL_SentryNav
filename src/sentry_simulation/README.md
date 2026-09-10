@@ -18,20 +18,23 @@ IMU 处（离地 0.49690 m）。如果 `loam_interface` 的坐标前缀是单位
 
 ## 几何契约（重要）
 
-`models/sentry/model.sdf` 的雷达安装位姿必须与 `sentry_description/urdf/sentry.urdf.xacro`
-逐字一致，由 `test/test_sim_geometry_matches_urdf.py` 强制：
+`lidar_mount` 选择一对同名几何 preset：Gazebo 选对应 SDF，RSP 同时展开 URDF 的同名
+preset。默认 `legacy` 保持老车历史行为；新哨兵必须显式选择 `inverted_520`。旧
+`inverted_580` 仅是 2026-08-28 的历史粗估，不再是可展开或可启动的 preset。
 
-| 量 | 值 | 来源 |
-|---|---|---|
-| `big_yaw` 离地 | 0.36 m | URDF `big_yaw_joint` 0.20 + `fake_yaw_base` 离地 0.16 |
-| mid360 安装偏移 | `xyz="0 0.18 0.18"` | URDF `big_yaw_link_to_mid360_frame` |
-| mid360 安装倾角 | `rpy="-1.013416985 0 0"`（−58.0645°） | 同上 |
-| IMU 外参 | `xyz="0.011 0.02329 -0.04412"` | Livox 官方 IMU-点云外参 |
-| **IMU 离地** | **0.49690 m** | 以上累乘，等于 `loam_interface` 的落地平移量 |
+| preset | SDF | mid360 相对 big_yaw | IMU 离地 | 证据边界 |
+|---|---|---|---|---|
+| `legacy`（默认） | `models/sentry/model.sdf` | `xyz="0 0.18 0.18" rpy="-1.013416985 0 0"` | 0.49690 m | 老车 URDF 推算，仍待机械实测 |
+| `inverted_520` | `models/sentry_inverted/model.sdf` | `xyz="0 0 0.16" rpy="pi 0 -pi/2"` | 0.56412 m | 点云原点 O：SW 522.1 mm、带载尺量约 519 mm，取工作标称 520 mm；方向、水平偏置及随动关系仍待现场确认 |
 
-上游 pb2025 的同名模型把 mid360 挂在 `gimbal_yaw` 上、IMU 离地 0.3806 m。直接沿用会让
-仿真的 odom 原点高度与本仓配置里的 +0.4969 不匹配，仿真结论无法迁移到实车 —— 那正是
-原始 bug 逃过历次验证的同类盲区。
+两对安装链由 `test_sim_geometry_matches_urdf.py` 逐 preset 对照。因为 inverted 当前仍是完整
+SDF 副本，`test_sim_launch_contract.py` 还会同时读取两个模型并锁住传感器 frame/topic、
+IMU truth、drive profile 替换、云台控制器和全部插件签名一致；以后只改 legacy 插件而漏改
+inverted 会直接红测。
+
+上游 pb2025 的同名模型把 mid360 挂在 `gimbal_yaw` 上、legacy IMU 离地 0.3806 m。直接
+沿用会让仿真的 odom 原点高度与本仓配置不匹配，仿真结论无法迁移到实车 —— 那正是原始
+高度门 bug 逃过历次验证的同类盲区。
 
 与上游的其他有意差异：基础物理使用 Ignition 自带的 `VelocityControl` /
 `JointPositionController` / `OdometryPublisher` / `JointStatePublisher`；本包另自带
@@ -93,57 +96,22 @@ Mid360 扫描。历史默认的 `0.1 s` 会把 LIO 输出人为推到快照之�
 
 ## 运行
 
-> 操作步骤、启动时序解释和判据失败时的排查见 `docs/guide/01-仿真验证.md`。
-> 本文只说这个包**是什么、为什么这么建**。
+完整启动、分终端调试、录制会话、零残留门禁和所有判据命令只维护在
+`docs/guide/01-仿真验证.md`；本文只记录包的设计与证据，避免命令副本漂移。
 
-一条命令起全链（仿真 + 传感器契约层 + Point-LIO + terrain + Nav2）：
+全链入口是 `simulation_bringup.launch.py`。它把 `lidar_mount` 同时传给 Gazebo SDF 与
+RSP URDF；独立 `sisyphus_bringup.launch.py` 也支持该参数，但只在其内部 RSP 开启时生效。
+默认 `drive_profile=force`；`velocity` 只用于历史兼容/非物理负例。调试 `inverted_520` 时，
+分开的 Gazebo 与 RSP 入口必须选择同一 preset，否则运行时会破坏 SDF/URDF 几何契约。
 
-```bash
-ros2 launch sentry_simulation simulation_bringup.launch.py
-```
-
-默认 `drive_profile:=force` 使用限幅力控，使 IMU 输入符合后求解刚体运动。要复现历史
-运动学赋速路径或运行非物理输入负例，必须显式选择：
-
-```bash
-ros2 launch sentry_simulation simulation_bringup.launch.py drive_profile:=velocity
-```
-
-每次运行前后先过零残留门禁，避免旧 `/clock`、TF owner 或控制节点污染结论：
-
-```bash
-./scripts/clean_sim_runtime.sh --clean
-```
-
-该脚本按明确 PID 做 `TERM -> KILL -> ros2 daemon stop`，最终同时要求目标进程数和当前
-`ROS_DOMAIN_ID` 的节点数为 0；不使用本项目已证实不可靠的 `pkill -f`。
-
-分开起（调试单环节时用）：
-
-```bash
-# 终端 1：仅仿真（无头；带 GUI 加 headless:=false）
-ros2 launch sentry_simulation gazebo.launch.py
-
-# 终端 2：传感器契约层（IMU frame 规范化）
-ros2 launch sentry_sensor_pipeline mid360_pipeline.launch.py use_sim_time:=true
-
-# 终端 3：定位（仿真专用 Point-LIO 配置）
-ros2 launch sentry_localization localization.launch.py \
-  use_sim_time:=true localization_mode:=lio_only \
-  point_lio_cfg:=$(ros2 pkg prefix sentry_localization)/share/sentry_localization/config/point_lio_mid360_simulation.yaml
-
-# 终端 4：terrain 障碍链 + Nav2（use_sim_time 会自动选 nav2_params_simulation.yaml）
-ros2 launch sisyphus_nav sisyphus_bringup.launch.py \
-  use_sim_time:=true start_terrain_obstacles:=true start_localization:=false use_rviz:=false
-```
+通用清场会精确识别本仓会话 rosbag，先 SIGINT flush，再清仿真进程；正式录制会话仍应由
+`run_with_recording.sh stop` 收尾，因为只有它会做必要话题后置检查、摘要和状态清理。
+完整步骤见上述 guide。
 
 ## 高度门判据
 
-```bash
-ros2 run sentry_simulation verify_height_gate
-```
-
-退出码 0 = 障碍点穿过了高度门与 intensity 门。实测的 A/B 结果（Ignition Fortress
+运行入口为 `verify_height_gate`（完整命令见 guide）。退出码 0 = 障碍点穿过了高度门与
+intensity 门。实测的 A/B 结果（Ignition Fortress
 6.16，`height_gate_test` 世界）：
 
 | `loam_interface` 前缀 | terrain 点数 | z 范围 | 地面 z | 窗 `[0, 2]` 内 |
@@ -175,11 +143,7 @@ lethal(254)=15  inscribed(253)=516  inflated(1..252)=686  free(0)=8783
 
 ## 几何真值判据
 
-```bash
-ros2 run sentry_simulation verify_terrain_geometry
-```
-
-`verify_height_gate` 只验 z 方向的标量（地面高度、窗内占比、intensity 门），一个绕 x 轴
+运行入口为 `verify_terrain_geometry`（完整命令见 guide）。`verify_height_gate` 只验 z 方向的标量（地面高度、窗内占比、intensity 门），一个绕 x 轴
 的整体旋转仍可能让它通过——只要还有足够的点落进 `[0, 2]` 这个很宽的窗。这条补上缺的
 自由度，期望值全部由 `worlds/height_gate_test.sdf` 与 URDF 推导，**不含任何人工标定值**：
 
@@ -335,18 +299,9 @@ PASS: 车被指令驱动、走到了目标、且全程避开障碍
 y 轴 P 增益为 3000；这不是实车 PID 标定值。最终参数下 `verify_motion_chain` 也通过：
 `vx/vy/斜向` 真值位移分别为 `0.599/0.521/0.547 m`，斜向横偏 `0.046 m`，LIO/TF 与真值一致。
 
-运行判据（两个终端必须使用相同 `ROS_DOMAIN_ID` 和 `IGN_PARTITION`）：
-
-```bash
-# 终端 1：drive_profile 改为 velocity 即得预期 FAIL 的对照组
-ros2 launch sentry_simulation imu_consistency_bringup.launch.py drive_profile:=force
-
-# 终端 2
-ros2 run sentry_simulation verify_imu_consistency --ros-args \
-  -p use_sim_time:=true -p profile_name:=force
-```
-
-自 `9174289` 起 `force` 是 `simulation_bringup.launch.py` 和本 launch 的默认值：它已通过
+运行判据时两个终端必须使用相同 `ROS_DOMAIN_ID` 和 `IGN_PARTITION`；force/velocity
+对照的完整命令见 guide。自 `9174289` 起 `force` 是 `simulation_bringup.launch.py` 和
+IMU consistency bringup 的默认值：它已通过
 IMU 五工况、三方向运动链、30° 非零云台解耦、完整 Nav2 闭环和 4 圈长时程 Point-LIO
 回归。后者完成 8/8 个航点、持续 62.8 s，
 最大真值误差 0.127 m、误差斜率 −0.0072 m/min、LIO/真值路程尺度 1.004。`velocity`
@@ -400,21 +355,17 @@ MPPI 的 `wz_max/wz_min` 都是 0 —— V1 里底盘转向不归 Nav2、由 `/c
 - **小陀螺已可验**：`verify_spin_nav` 以 20 Hz 发布 `/cmd_spin`（判据代发刺激源，
   与云台判据代发 `/sim/gimbal_yaw_cmd` 同模式），底盘自旋 + 导航复合工况已有基线
   （见下方小陀螺判据一节）。更高速率/更长时间工况用 `spin_rate` 参数扩展。
-- **常驻 `/cmd_spin` 发布者仍缺**：手动实验可用
-  `ros2 topic pub -r 20 /cmd_spin std_msgs/msg/Float64 "{data: 2.0}"`，
-  但仿真里没有常驻发布节点。
+- **常驻 `/cmd_spin` 发布者仍缺**：手动注入命令与前提条件（Nav2 输入必须新鲜，
+  否则 adapter 全零连 angular.z 也不转发）见 `docs/guide/01-仿真验证.md`
+  "手动注入小陀螺 / 云台"一节。
 - **云台指令常驻发布者仍未实现**：`/sim/gimbal_yaw_cmd` 仍由判据代发，无连续扫掠工况。
 
 所以车默认朝向固定，但可以向任意方向平移（斜向目标实测可达）；自旋态由判据按需注入。
 
 ### 小陀螺判据（2026-08-28 新增）
 
-```bash
-# 需要 simulation_bringup 已在运行且 Nav2 lifecycle active
-ros2 run sentry_simulation verify_spin_nav --ros-args -p use_sim_time:=true
-```
-
-底盘按 2.0 rad/s 持续自旋的同时号 3 m 导航目标，四组断言：真值平均角速度 ≈ 命令值
+运行入口为 `verify_spin_nav`，前提和完整命令见 guide。底盘按 2.0 rad/s 持续自旋的同时发
+3 m 导航目标，四组断言：真值平均角速度 ≈ 命令值
 （排除 `/cmd_spin` 没到底盘）、executor angular.z ≈ 命令值（排除链路中段丢失）、
 到达目标（自旋下两级旋转恒等式 v_C = R(−ψ)·v_F 的端到端断言，符号错会原地画圈）、
 LIO 位移与真值偏差 ≤ 0.50 m（Point-LIO 在持续旋转下的核心压力项）。
@@ -434,10 +385,16 @@ wall 预算会假超时，脚本内部已用仿真时钟）。
 
 ### 其余健壮性/一致性判据
 
-`verify_safety_gate`（门拦物理运动而非话题；bridge 无数据自报 degraded 时真值位移
-归零）、`verify_long_run_drift`（4 圈 8 航点 62.8 s，最大误差 0.127 m、斜率
+`verify_safety_gate`（两个独立启动，分别验证健康放行与启动即缺 bridge 时不运动）、
+`verify_safety_gate_transition`（同一会话先运动、再桥健康故障、实际停止并恢复）、
+`verify_long_run_drift`（4 圈 8 航点 62.8 s，最大误差 0.127 m、斜率
 −0.0072 m/min）、`verify_timestamp_alignment`（云头戳/末端戳闭合与真值残差）。
 用法与基线见 `docs/guide/01-仿真验证.md` "安全与一致性判据"一节。
+
+仿真入口显式透传 `robot_radius` 和 `legacy_nav_validation`。后者同时限制 MPPI 和末级门，
+末级平移模长为 0.35 m/s，自旋为 0。过程判据需要此配置及 `gate_require_bridge=true`，
+在独立本机仿真域提供合成桥健康源，分别支持断流与不健康注入；保存原始时序、归零延迟和真值停止路程。
+合成桥状态不构成串口验证，Gazebo 的停止路程也不是实车舵轮标定。
 
 ## 已知限制
 
@@ -448,5 +405,5 @@ wall 预算会假超时，脚本内部已用仿真时钟）。
 - 因此仿真**不能**用于验证与逐点去畸变、扫描图样相关的行为（高速运动下的畸变补偿、
   稀疏扫描下的特征提取稳定性）。它验的是几何与接线，不是 LIO 精度。
 - IMU 无随机噪声/偏置模型。`force` 通过的是“理想 IMU 与理想刚体运动一致”，
-  不是实车噪声、振动或标定误差验证；不能据此判断实车定位精度。默认
-  `velocity` 在自转/持续接触时另有已证的伪加速度，更不能用于 IMU/LIO 数值保真结论。
+  不是实车噪声、振动或标定误差验证；不能据此判断实车定位精度。`velocity` profile
+  在自转/持续接触时另有已证的伪加速度，更不能用于 IMU/LIO 数值保真结论。

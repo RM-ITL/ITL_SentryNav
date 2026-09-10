@@ -1,0 +1,43 @@
+odin1_sensor_adapter:
+  ros__parameters:
+    use_sim_time: false
+    health_topic: /sensor/odin/health
+    window_s: 1.0
+    stream_timeout_s: 0.5
+    measurement_timeout_s: 1.0
+    future_stamp_tolerance_s: 0.25
+    health_publish_hz: 10.0
+
+    odom_frame: odin1_odom
+    imu_frame: odin1_imu
+    lidar_frame: odin1_lidar
+
+    input_odom_topic: /odin1/odometry
+    input_odom_highfreq_topic: /odin1/odometry_highfreq
+    input_imu_topic: /odin1/imu
+    input_cloud_topic: /odin1/cloud_raw
+    input_cloud_slam_topic: /odin1/cloud_slam
+
+    output_odom_topic: /sensor/odin/odometry
+    output_odom_highfreq_topic: /sensor/odin/odometry_highfreq
+    output_imu_topic: /sensor/odin/imu
+    output_cloud_topic: /sensor/odin/cloud
+    output_cloud_slam_topic: /sensor/odin/cloud_slam
+
+    publish_odom: true
+    publish_odom_highfreq: true
+    publish_imu: true
+    publish_cloud: true
+    publish_cloud_slam: true
+
+    require_odom: true
+    require_odom_highfreq: true
+    require_imu: true
+    require_cloud: true
+    require_cloud_slam: false
+
+    min_odom_hz: 5.0
+    min_odom_highfreq_hz: 100.0
+    min_imu_hz: 100.0
+    min_cloud_hz: 5.0
+    min_cloud_slam_hz: 5.0

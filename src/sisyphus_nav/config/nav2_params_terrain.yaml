@@ -1,3 +1,4 @@
+# 整车工作高度不超过 0.60 m，增加 0.05 m 余量；与建图采用同一 0.05–0.65 m 离地窗口。
 # Sisyphus Nav2 Parameters
 # Differential-drive sentry robot with Mid360 LiDAR
 # MPPI controller + SmacPlanner2D + pb_nav2_behaviors recovery
@@ -256,7 +257,7 @@ terrain_analysis:
     noDataObstacle: false
     noDataBlockSkipNum: 0
     minBlockPointNum: 10
-    vehicleHeight: 0.5
+    vehicleHeight: 0.65
     voxelPointUpdateThre: 100
     voxelTimeUpdateThre: 1.0
     minRelZ: -1.5
@@ -272,7 +273,7 @@ terrain_analysis_ext:
     clearingDis: 20.0
     useSorting: true
     quantileZ: 0.2
-    vehicleHeight: 1.0
+    vehicleHeight: 0.65
     voxelPointUpdateThre: 100
     voxelTimeUpdateThre: 2.0
     lowerBoundZ: -1.5
@@ -283,6 +284,7 @@ terrain_analysis_ext:
     terrainConnThre: 0.5
     ceilingFilteringThre: 2.0
     localTerrainMapRadius: 4.0
+    localTerrainMapTimeout: 0.3
 
 local_costmap:
   local_costmap:
@@ -326,11 +328,13 @@ local_costmap:
         z_voxels: 16
         min_obstacle_height: 0.0
         max_obstacle_height: 2.0
-        min_obstacle_intensity: 0.1
-        max_obstacle_intensity: 2.0
+        min_obstacle_intensity: 0.05
+        max_obstacle_intensity: 0.65
         observation_sources: terrain_map
         terrain_map:
           topic: /terrain_map
+          # 单位为秒；来源超过三个标称扫描周期未更新时 costmap 不再自报 current。
+          expected_update_rate: 0.3
           sensor_frame: mid360_frame
           max_obstacle_height: 2.0
           min_obstacle_height: 0.0
@@ -392,11 +396,13 @@ global_costmap:
         z_voxels: 16
         min_obstacle_height: 0.0
         max_obstacle_height: 2.0
-        min_obstacle_intensity: 0.1
-        max_obstacle_intensity: 2.0
+        min_obstacle_intensity: 0.05
+        max_obstacle_intensity: 0.65
         observation_sources: terrain_map_ext
         terrain_map_ext:
           topic: /terrain_map_ext
+          # 单位为秒；来源超过三个标称扫描周期未更新时 costmap 不再自报 current。
+          expected_update_rate: 0.3
           sensor_frame: mid360_frame
           max_obstacle_height: 2.0
           min_obstacle_height: 0.0

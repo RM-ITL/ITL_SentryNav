@@ -1,0 +1,33 @@
+# ================================================================
+#  哨兵决策参数 — RMUL 2026
+# ================================================================
+#  场地中心对称，无红蓝之分，只需一套坐标。
+#  坐标在建图时的 map 坐标系下。
+#
+#  查看 map 坐标方法：
+#    1. 启动导航（不带决策），打开 RViz
+#    2. 工具栏选 "Publish Point"，在地图上点击目标位置
+#    3. 终端运行: ros2 topic echo /clicked_point
+#    4. 将 x, y 坐标填入下方对应字段
+#
+sentry_decision:
+  ros__parameters:
+    # --- 回家点 ---
+    home_point:
+      x: -0.5
+      y: -0.3
+      yaw: 0.0
+
+    # --- 巡逻点 ---
+    # 支持多个点，按顺序循环巡逻。数组长度必须一致。
+    patrol_points_x: [2.15, 2.17]
+    patrol_points_y: [5.35, 3.88]
+    patrol_points_yaw: [0.0, 0.0]
+                    
+    # --- 行为参数 ---
+    spin_speed: 6.42            # 自旋速度 (rad/s)，必须与 nav2_params.yaml 的 init_spin_speed 一致
+    hold_duration: 0.3          # 到达巡逻点后停留时间 (s)
+    auto_start_delay: 120.0         # standalone 模式：节点启动后多久自动出发
+    hold_scan_duration: 60.0    # standalone 模式：到点后 scan+spin 持续多久后自动回家
+    home_stay_duration: 6.0    # standalone 模式：在家等待多久后重新出发
+    nav_retry_count: 2          # 导航失败后重试次数

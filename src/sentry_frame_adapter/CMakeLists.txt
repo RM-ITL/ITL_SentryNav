@@ -129,6 +129,10 @@ if(BUILD_TESTING)
   ament_add_gtest(cmd_vel_adapter_node_tf test/cmd_vel_adapter_node_tf_test.cpp)
   target_link_libraries(cmd_vel_adapter_node_tf ${PROJECT_NAME}_nodes)
   ament_target_dependencies(cmd_vel_adapter_node_tf ${dependencies})
+
+  ament_add_gtest(safety_gate_node_readiness test/safety_gate_node_readiness_test.cpp)
+  target_link_libraries(safety_gate_node_readiness ${PROJECT_NAME}_nodes)
+  ament_target_dependencies(safety_gate_node_readiness ${dependencies})
 endif()
 
 ament_export_include_directories(include)

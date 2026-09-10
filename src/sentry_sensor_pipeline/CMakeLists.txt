@@ -55,6 +55,17 @@ install(TARGETS mid360_pipeline_node
   RUNTIME DESTINATION lib/${PROJECT_NAME}
 )
 
+install(PROGRAMS
+  scripts/verify_real_sensor_bag.py
+  DESTINATION lib/${PROJECT_NAME}
+  RENAME verify_real_sensor_bag
+)
+
+install(PROGRAMS scripts/mapping_scan_gate.py
+  DESTINATION lib/${PROJECT_NAME}
+  RENAME mapping_scan_gate
+)
+
 install(DIRECTORY include/ DESTINATION include)
 install(DIRECTORY launch DESTINATION share/${PROJECT_NAME})
 install(DIRECTORY config DESTINATION share/${PROJECT_NAME})
@@ -62,10 +73,17 @@ install(FILES README.md DESTINATION share/${PROJECT_NAME})
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
+  find_package(ament_cmake_pytest REQUIRED)
 
   ament_add_gtest(mid360_mock_pipeline test/mid360_mock_pipeline_test.cpp)
   target_link_libraries(mid360_mock_pipeline ${PROJECT_NAME}_core)
   ament_target_dependencies(mid360_mock_pipeline ${dependencies})
+
+  ament_add_pytest_test(
+    real_sensor_bag_verifier
+    test/test_real_sensor_bag_verifier.py
+  )
+  ament_add_pytest_test(pipeline_launch_clock test/test_pipeline_launch_clock.py TIMEOUT 30)
 endif()
 
 ament_export_include_directories(include)

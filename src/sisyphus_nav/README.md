@@ -41,19 +41,25 @@ source install/setup.zsh
 
 ## 参数 profile 的选择规则
 
-`sisyphus_bringup._select_params_file` 三级优先级，**不是**总是用 `nav2_params.yaml`：
+`sisyphus_bringup._select_params_file` 按下列优先级选择配置：
 
 | 条件 | 选中的 profile | 障碍源 |
 |---|---|---|
 | 显式传 `params_file` | 该文件 | — |
 | 否则 `start_map_server:=true` | `nav2_params_terrain_static.yaml` | terrain + static layer |
+| 否则 `use_sim_time:=true` | `nav2_params_simulation.yaml` | terrain，rolling global |
 | 否则 `start_terrain_obstacles:=true` | `nav2_params_terrain.yaml` | terrain，rolling global |
 | 否则 | `nav2_params.yaml` | **`/scan`——本车不存在该话题** |
 
 `competition.launch.py` 默认传 `start_map_server:=use_static_map`（默认 true），因此
 **默认运行时 profile 是 `nav2_params_terrain_static.yaml`**。`nav2_params.yaml` 是极少
 运行的回退分支，文件头带安全警告：选中它时 Nav2 会在没有任何真实障碍输入的情况下照常
-输出控制量。`use_sim_time:=true` 时改选 `nav2_params_simulation.yaml`。
+输出控制量。节点时钟由 launch 单独覆盖；使用仿真时钟不会撤掉已请求的静态地图约束。
+
+静态 profile 的局部与全局图都按 `static_layer → intensity_voxel_layer → inflation_layer`
+加载同一 `/map`，保留未知并膨胀其边界。MPPI 与 BackUpFreeSpace 都读取包含禁行策略的局部图。
+Humble 的 max 合并允许 FREE_SPACE 覆盖 NO_INFORMATION，因此该 profile 同时关闭静态层和
+地形层的轮廓清空；新鲜地形不能因车体轮廓覆盖而擦掉禁行格。自身回波需在感知输入中处理。
 
 ## 操作手电脑远程 RViz
 

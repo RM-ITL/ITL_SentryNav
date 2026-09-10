@@ -8,77 +8,43 @@
 
 `competition.launch.py slam:=true` 已接入真实建图链：Point-LIO/pose_adapter 提供纯里程计，terrain 点云转换为 LaserScan，slam_toolbox 生成 `/map`。该分支不启动 Nav2 控制链和 bridge，使用人工遥控完成采集。
 
-`slam:=true` 时 `world` 不生效（该分支不启动 `sisyphus_bringup` 和 `localization`）；
-产物命名由 `map_saver_cli -f` 决定，之后用 `./nav.sh export-map/deploy-map` 部署。
+terrain 离地切片使用 intensity；投影先输出 `/mapping/scan_raw`，再由
+`sentry_sensor_pipeline/mapping_scan_gate` 去除无有效测距的扫描，送入 `/mapping/scan`。
+建图使用独立 `mapping_terrain.yaml`，按不超过 0.60 m 的整车高度加 0.05 m 余量，
+统一近远场窗口。近场来源失效时暂停整帧，SLAM 按最高 5 Hz 接收静止扫描。
+地图保存需要显式设置 `--free 0.196`，防止当前 Humble 将 PGM 未知色重载为空闲；完整
+命令见建图指南第 7 节。
+`nav.sh` 会在地图配对检查后解码 P2/P5 像素并校验元数据，损坏文件不会作为有效新图提交。
+
+`slam:=true` 时 `world` 不生效。该分支启动 lio-only `localization` 提供
+Point-LIO/pose_adapter TF，但不启动 `sisyphus_bringup`、Nav2 或 bridge；产物命名由
+`map_saver_cli -f` 决定，之后用 `./nav.sh export-map/deploy-map` 部署。
 
 完整现场流程（含健康门、闭合误差判据、投影调参）见 `docs/guide/02-真车建图.md`。
 
 第一版导航默认 `localization_mode:=lio_only`、`use_static_map:=true`：map_server 提供静态拓扑，Point-LIO 提供定位，不启动 AMCL/GICP。
 
-`sentry_bringup` is the launch composition package for the current `ITL_SentryNav` phase-1 navigation stack. It exposes the supported entrypoints and keeps runtime orchestration separate from package business logic.
+本包只负责入口和节点编排，不实现坐标转换、速度计算、定位或串口协议。
+唯一维护的实车总入口是 `competition.launch.py`；`mapping.launch.py` 是其中的建图分支。
+`sim_nav.launch.py` 与 `sensor_only.launch.py` 保留历史小型入口，不代表当前完整主链。
 
-## Boundary
+正式导航固定检查两路地形点云的新鲜度。首轮 `legacy_nav_validation=true` 既限制 MPPI，
+也在最终许可门将平移模长限制为 0.35 m/s，并禁止独立自旋。关闭地形启动不会自动解除地形许可要求。
+所有参数、默认值与限制见 [LAUNCH_ARGS.md](LAUNCH_ARGS.md)；现场操作命令统一见项目 `docs/guide/`。
 
-- Owns: launch entrypoints, launch arguments, and simple node/package composition.
-- Current default dependencies (`package.xml`): `sentry_interfaces`, `sentry_description`,
-  `sentry_frame_adapter`, `sentry_localization`, `sisyphus_nav`, `sentry_bridge`,
-  `sentry_sensor_pipeline`, plus exec-only `slam_toolbox` / `pointcloud_to_laserscan` /
-  `nav2_map_server`.
-- Does not own: transforms, speed math, sensor processing, localization, Nav2 behavior, serial protocol logic, Odin integration, or decision business logic.
-- `start_legacy_decision` is a phase-1 transition switch for the old symlinked `sentry_decision` binary only.
-- Phase 1 does not fix legacy decision bugs; stage 2 owns the rewrite.
+`robot_radius` 可一次覆盖两个 costmap 的圆形包络，并保持至少 0.20 m 的软膨胀区。
+半径需由整车最大旋转包络加余量确定；默认配置里的 0.25 m 不是新车标定结果。
+静态导航的 local/global costmap 都先加载同一 `/map`，叠加实时障碍后膨胀未知边界，
+让 MPPI 和退让也受地图禁行约束。两层均不清空当前轮廓覆盖的地图格；自身回波需在感知输入中排除。
+隧道、台阶等已观测的禁行区域仍须标成占用，地图对齐与车体包络仍需现场核对。
 
-## Entrypoints
+已安装的 `check_runtime_readiness` 只读检查数据、TF 来源、生命周期和有效参数。
+它核对两套地图策略与 adapter 的结构化状态。门必须健康，或在 TF 正常且 adapter 明确
+报告 `cmd_vel_stale`、门仅报告 `frame:unhealthy` 时等待新命令；上述可用状态须连续至少 2 秒。
+门自身的 `cmd_vel_stale` 表示接收不到 adapter 的定频输出，按故障处理；缺源、非法速度、
+地形故障、混合诊断、恢复保持和旁通也不能豁免。
+TF 来源由辅助可执行文件 `tf_ownership_probe` 读取真实 GID，兼容 Humble 的 Python 接口限制。
+该工具不发送速度、Goal、复位或生命周期切换请求；通过不代表实车运动学和地图对齐已验收。
 
-- **`competition.launch.py`: the only maintained entrypoint.** V1 main chain, 16 launch
-  arguments. `slam:=false` (default) is the navigation chain: RSP → `cmd_vel_adapter` →
-  livox driver → sensor pipeline → localization (Point-LIO + `pose_adapter`) →
-  `sisyphus_bringup` (terrain obstacles + Nav2) → `sentry_bridge`. `slam:=true` switches to
-  the 2D-grid mapping chain and starts neither Nav2 control nor the bridge.
-- `mapping.launch.py`: the `slam:=true` branch, normally reached through
-  `competition.launch.py` rather than directly.
-- `sim_nav.launch.py`: **legacy** small mock entry. Starts only RSP +
-  `frame_publisher_node` + `twist_transformer_node` + `sentry_bridge_node`. It does **not**
-  start the livox driver, `mid360_pipeline`, localization or Nav2, and its two frame-adapter
-  nodes are the pre-S2.5 path that the V1 main chain no longer uses. Not a dry-run entry for
-  the current stack.
-- `sensor_only.launch.py`: **legacy** frame/bridge-feedback entry (RSP +
-  `frame_publisher_node` + `sentry_bridge_node`). Same caveat as above.
-
-## Launch arguments (`competition.launch.py`)
-
-Defaults are already on the safe side — the entrypoint runs with no arguments at all.
-
-| Argument | Default | Note |
-|---|---|---|
-| `world` | `full_test_20260719` | Map stem under `sentry_localization/maps/<mode>/`. Must exist, or `sisyphus_bringup` fail-fasts. **No effect when `slam:=true`.** |
-| `mode` | `reality` | Map subdirectory. |
-| `slam` | `false` | `true` = 2D mapping chain, no Nav2/bridge. |
-| `use_static_map` | `true` | Start a standalone `map_server`; AMCL is never started. |
-| `localization_mode` | `lio_only` | Identity static `map->odom`. `relocalization` = small_gicp + PCD. |
-| `start_terrain_obstacles` | `true` | Real obstacle chain. `false` falls back to the `/scan` profile, which has **no obstacle input on this robot**. |
-| `use_serial` / `mock_serial` | `false` / `true` | Bridge stays mock; real serial I/O is not implemented yet. |
-| `start_bridge` | `true` | Set `false` only when an isolated legacy bridge owns the serial port. |
-| `cmd_vel_output_topic` | `/cmd_vel` | Remapped to `/validation/...` for legacy-board testing. |
-| `legacy_nav_validation` | `false` | XY-only goal checker + low-speed MPPI overrides. |
-| `nav2_params_file` | `""` | Empty lets `sisyphus_bringup` pick its profile. |
-| `use_rviz` | `true` | Set `false` on the NUC; use `./nav.sh local-rviz true` on the operator laptop. |
-| `start_legacy_decision` | `false` | Also starts `cmd_spin_bridge` for the type/rate conversion. |
-| `livox_topic` | `/livox/lidar/pointcloud` | PointCloud2 side output used for health/normalisation. |
-| `use_odin` | `false` | **Declared but never read** — it is a written-down contract that Odin is not in the default graph (`sentry_odin_overlay` is `COLCON_IGNORE`d), not a runtime switch. Passing `true` does nothing. |
-
-## Verifying a launch without hardware
-
-```bash
-ros2 launch sentry_bringup competition.launch.py --show-args
-```
-
-This proves the launch file parses and the arguments exist. It proves **nothing** about
-nodes activating, plugins loading, or TF closing.
-
-For a real end-to-end run without a vehicle, use the Ignition simulation — it drives the
-same localization and Nav2 launches. See `docs/guide/01-仿真验证.md`.
-
-## No Odin default
-
-This package has no dependency on Odin SDKs, Odin devices, `sentry_odin_overlay`, or optional diagnostics overlays. `use_odin` is an explicit launch contract switch only until a separate Odin overlay is intentionally enabled outside the default build.
+`use_odin` 是保留参数，当前没有实现启用路径。Odin 与可选诊断包默认不进入构建图。
+配置能够解析不代表节点激活、障碍输入、串口或实车闭环已通过。

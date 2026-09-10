@@ -9,6 +9,7 @@ from launch_ros.actions import Node
 
 def generate_launch_description() -> LaunchDescription:
     args = [
+        DeclareLaunchArgument("use_sim_time", default_value="false"),
         DeclareLaunchArgument("input_cloud_topic", default_value="/livox/lidar/pointcloud"),
         DeclareLaunchArgument("input_imu_topic", default_value="/livox/imu"),
         DeclareLaunchArgument("output_cloud_topic", default_value="/sensor/mid360/cloud"),
@@ -30,6 +31,7 @@ def generate_launch_description() -> LaunchDescription:
         output="screen",
         parameters=[
             {
+                "use_sim_time": LaunchConfiguration("use_sim_time"),
                 "input_cloud_topic": LaunchConfiguration("input_cloud_topic"),
                 "input_imu_topic": LaunchConfiguration("input_imu_topic"),
                 "output_cloud_topic": LaunchConfiguration("output_cloud_topic"),

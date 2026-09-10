@@ -40,6 +40,23 @@ inline void validateFixedSizeFiniteVectorParameter(
   }
 }
 
+// 模长必须有限且非零：零向量在下游会变成除零；逐元素 finite 又拦不住
+// DBL_MAX 一类输入在 value*value 求和时溢出。std::hypot 用缩放算法避免中间
+// 平方溢出，若数学模长本身超出 double 则返回 inf 并在这里 fail-fast。
+inline void validateNonZeroVectorParameter(
+  const std::vector<double> & values,
+  const char * const parameter_name)
+{
+  double norm = 0.0;
+  for (const double value : values) {
+    norm = std::hypot(norm, value);
+  }
+  if (!(norm > 0.0) || !std::isfinite(norm)) {
+    throw std::invalid_argument(
+      std::string(parameter_name) + " 模长必须非零且有限（否则下游归一化无定义）");
+  }
+}
+
 inline bool areImuMeasurementsFinite(
   const std::array<double, 3> & angular_velocity,
   const std::array<double, 3> & linear_acceleration)

@@ -25,3 +25,8 @@ ros2 launch sentry_description robot_state_publisher.launch.py
 ```
 
 `robot_state_publisher` 会发布 `base_link`，因为它是 `chassis_link` 的固定子帧。需要它的通常是 RViz、旧版第三方插件或硬编码 `base_link` 的包。
+
+`robot_state_publisher.launch.py` 的 `lidar_mount` 默认为老哨兵 `legacy`。新哨兵必须显式选
+`inverted_520`：点云原点高度按 SW 522.1 mm 与带载尺量约 519 mm 取工作标称 520 mm，并与
+`sentry_simulation/models/sentry_inverted` 配对。方向、水平偏置及随动关系仍待现场确认，
+因此这不是完整机械外参标定，也不能据此宣称实车定位或导航已经验证。

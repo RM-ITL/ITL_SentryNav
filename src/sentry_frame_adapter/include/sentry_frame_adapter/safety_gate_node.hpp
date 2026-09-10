@@ -7,6 +7,7 @@
 
 #include "geometry_msgs/msg/twist.hpp"
 #include "rclcpp/rclcpp.hpp"
+#include "sensor_msgs/msg/point_cloud2.hpp"
 #include "sentry_frame_adapter/safety_gate.hpp"
 #include "sentry_interfaces/msg/bridge_status.hpp"
 #include "sentry_interfaces/msg/sensor_health.hpp"
@@ -19,7 +20,7 @@ namespace sentry_frame_adapter
 ///
 /// 位置：**cmd_vel_adapter 之后**、下游执行器之前。放在之前的话 /cmd_spin 注入的
 /// angular.z 会绕过本门 —— cmd_vel_adapter 是 cmd_spin 的汇入点，门必须在它下游才能
-/// 覆盖全部速度分量。红线 4 不受影响：本节点只做零/透传，不做任何坐标旋转。
+/// 覆盖全部速度分量。本节点检查健康、障碍来源并限制速度，不做坐标旋转。
 class SafetyGateNode final : public rclcpp::Node
 {
 public:
@@ -40,15 +41,30 @@ private:
     rclcpp::Time last_stamp;
   };
 
+  struct TerrainState
+  {
+    SourceState source;
+    rclcpp::Time measurement_stamp;
+  };
+  void observeTerrain(TerrainState & state, const sensor_msgs::msg::PointCloud2 & msg);
+
   SourceState sensor_;
   SourceState localization_;
   SourceState frame_;
   SourceState bridge_;
+  TerrainState terrain_local_;
+  TerrainState terrain_extended_;
 
   double health_timeout_s_{1.0};
   double cmd_vel_timeout_s_{0.5};
   double recovery_hold_s_{0.5};
   bool enabled_{true};
+  bool require_terrain_{false};
+  double terrain_timeout_s_{0.3};
+  std::string terrain_frame_{"odom"};
+  // -1 表示不附加速度上限；0 表示该类速度必须归零。
+  double max_planar_speed_mps_{-1.0};
+  double max_angular_speed_radps_{-1.0};
 
   geometry_msgs::msg::Twist latest_cmd_vel_;
   rclcpp::Time last_cmd_vel_time_;
@@ -63,6 +79,8 @@ private:
   rclcpp::Subscription<sentry_interfaces::msg::SensorHealth>::SharedPtr localization_sub_;
   rclcpp::Subscription<sentry_interfaces::msg::TfContractStatus>::SharedPtr frame_sub_;
   rclcpp::Subscription<sentry_interfaces::msg::BridgeStatus>::SharedPtr bridge_sub_;
+  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr terrain_local_sub_;
+  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr terrain_extended_sub_;
   rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr cmd_vel_pub_;
   rclcpp::Publisher<sentry_interfaces::msg::SensorHealth>::SharedPtr status_pub_;
   rclcpp::TimerBase::SharedPtr timer_;

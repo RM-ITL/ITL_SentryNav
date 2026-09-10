@@ -1,5 +1,6 @@
 #include "sentry_frame_adapter/safety_gate_node.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <stdexcept>
@@ -17,6 +18,11 @@ SafetyGateNode::SafetyGateNode(const rclcpp::NodeOptions & options)
   cmd_vel_timeout_s_ = declare_parameter<double>("cmd_vel_timeout_s", 0.5);
   recovery_hold_s_ = declare_parameter<double>("recovery_hold_s", 0.5);
   enabled_ = declare_parameter<bool>("enabled", true);
+  require_terrain_ = declare_parameter<bool>("require_terrain", false);
+  terrain_timeout_s_ = declare_parameter<double>("terrain_timeout_s", 0.3);
+  terrain_frame_ = declare_parameter<std::string>("terrain_frame", "odom");
+  max_planar_speed_mps_ = declare_parameter<double>("max_planar_speed_mps", -1.0);
+  max_angular_speed_radps_ = declare_parameter<double>("max_angular_speed_radps", -1.0);
   const double publish_rate_hz = declare_parameter<double>("publish_rate_hz", 50.0);
 
   sensor_.required = declare_parameter<bool>("require_sensor_health", true);
@@ -36,12 +42,24 @@ SafetyGateNode::SafetyGateNode(const rclcpp::NodeOptions & options)
   if (!std::isfinite(publish_rate_hz) || publish_rate_hz <= 0.0) {
     throw std::invalid_argument("publish_rate_hz 必须是有限且 > 0 的数");
   }
+  if (!std::isfinite(terrain_timeout_s_) || terrain_timeout_s_ <= 0.0 || terrain_frame_.empty()) {
+    throw std::invalid_argument("terrain_timeout_s 必须是有限正数，terrain_frame 不能为空");
+  }
+  for (const double limit : {max_planar_speed_mps_, max_angular_speed_radps_}) {
+    if (!std::isfinite(limit) || (limit < 0.0 && limit != -1.0)) {
+      throw std::invalid_argument("速度上限必须有限且 >= 0；仅 -1 表示不附加上限");
+    }
+  }
 
   const auto zero = rclcpp::Time(0, 0, get_clock()->get_clock_type());
   sensor_.last_stamp = zero;
   localization_.last_stamp = zero;
   frame_.last_stamp = zero;
   bridge_.last_stamp = zero;
+  for (TerrainState * terrain : {&terrain_local_, &terrain_extended_}) {
+    terrain->source.last_stamp = zero;
+    terrain->measurement_stamp = zero;
+  }
   last_cmd_vel_time_ = zero;
 
   cmd_vel_sub_ = create_subscription<geometry_msgs::msg::Twist>(
@@ -52,26 +70,43 @@ SafetyGateNode::SafetyGateNode(const rclcpp::NodeOptions & options)
   sensor_sub_ = create_subscription<sentry_interfaces::msg::SensorHealth>(
     "sensor_health", 10,
     [this](sentry_interfaces::msg::SensorHealth::ConstSharedPtr msg) {
-      observe("sensor", msg->healthy);
+      observe("sensor", msg->healthy && !msg->degraded);
     });
   localization_sub_ = create_subscription<sentry_interfaces::msg::SensorHealth>(
     "localization_status", 10,
     [this](sentry_interfaces::msg::SensorHealth::ConstSharedPtr msg) {
-      observe("localization", msg->healthy);
+      observe("localization", msg->healthy && !msg->degraded);
     });
   frame_sub_ = create_subscription<sentry_interfaces::msg::TfContractStatus>(
     "frame_status", 10,
     [this](sentry_interfaces::msg::TfContractStatus::ConstSharedPtr msg) {
-      // cmd_vel_stale 不算故障：未导航时 Nav2 本就不发速度，adapter 如实报 stale。
-      // 若把它算故障，门会在"一切正常但还没下发目标"时拒绝，而恢复保持时间又会让
-      // 第一段速度被吞掉。真正要拦的是 TF 缺失/过期。
-      const bool tf_ok = !msg->missing && msg->diagnostic != "tf_stale";
+      // adapter 的输出没有命令时本来就必须是零速，因此 cmd_vel_stale 也按结构化
+      // stale 位拒绝健康许可；收到新命令后会重新进入恢复保持。不能只靠 diagnostic
+      // 文本绕过 missing/duplicate/stale/healthy 这些结构化故障位。
+      const bool tf_ok = msg->healthy && !msg->missing && !msg->duplicate && !msg->stale;
       observe("frame", tf_ok);
     });
   bridge_sub_ = create_subscription<sentry_interfaces::msg::BridgeStatus>(
     "bridge_status", 10,
     [this](sentry_interfaces::msg::BridgeStatus::ConstSharedPtr msg) {
-      observe("bridge", msg->online && !msg->degraded);
+      // MODE_MOCK 只代表节点可运行，不代表物理串口存在；真实执行门不得放行它。
+      const bool serial_link_healthy =
+        msg->mode == sentry_interfaces::msg::BridgeStatus::MODE_SERIAL &&
+        msg->online && !msg->degraded;
+      observe("bridge", serial_link_healthy);
+    });
+
+  // 原始传感器与定位仍正常，不代表 loam/terrain 处理链还在工作。
+  // 导航入口要求这两路真实派生数据；仅靠健康心跳会在地形节点退出后继续行驶。
+  terrain_local_sub_ = create_subscription<sensor_msgs::msg::PointCloud2>(
+    "terrain_map", rclcpp::SensorDataQoS(),
+    [this](sensor_msgs::msg::PointCloud2::ConstSharedPtr msg) {
+      observeTerrain(terrain_local_, *msg);
+    });
+  terrain_extended_sub_ = create_subscription<sensor_msgs::msg::PointCloud2>(
+    "terrain_map_ext", rclcpp::SensorDataQoS(),
+    [this](sensor_msgs::msg::PointCloud2::ConstSharedPtr msg) {
+      observeTerrain(terrain_extended_, *msg);
     });
 
   cmd_vel_pub_ = create_publisher<geometry_msgs::msg::Twist>("cmd_vel_out", 10);
@@ -85,8 +120,20 @@ SafetyGateNode::SafetyGateNode(const rclcpp::NodeOptions & options)
   if (!enabled_) {
     RCLCPP_WARN(
       get_logger(),
-      "safety_gate 以 enabled:=false 启动：速度将无条件透传，四路健康不参与许可");
+      "safety_gate 以 enabled:=false 启动：健康源不参与许可，命令有效性和速度上限仍生效");
   }
+}
+
+void SafetyGateNode::observeTerrain(TerrainState & state, const sensor_msgs::msg::PointCloud2 & msg)
+{
+  state.source.last_stamp = now();
+  state.source.received_any = true;
+  const bool valid_stamp = msg.header.stamp.sec >= 0 && msg.header.stamp.nanosec < 1000000000U &&
+    (msg.header.stamp.sec != 0 || msg.header.stamp.nanosec != 0U);
+  state.source.reported_healthy = valid_stamp && msg.header.frame_id == terrain_frame_;
+  state.measurement_stamp = valid_stamp ?
+    rclcpp::Time(msg.header.stamp, get_clock()->get_clock_type()) :
+    rclcpp::Time(0, 0, get_clock()->get_clock_type());
 }
 
 void SafetyGateNode::observe(const std::string & name, bool healthy)
@@ -142,22 +189,55 @@ void SafetyGateNode::onTick()
   };
 
   auto decision = evaluateSafetyGate(sources, health_timeout_s_);
-  const bool held = stepRecoveryHold(recovery_, decision.allow, dt_s, recovery_hold_s_);
-  const bool healthy_now = decision.allow;
+  if (require_terrain_) {
+    const auto terrain_source = [&stamp_now](const char * name, const TerrainState & terrain) {
+      const double received_age = (stamp_now - terrain.source.last_stamp).seconds();
+      const double measured_age = (stamp_now - terrain.measurement_stamp).seconds();
+      // 两种年龄都必须有效，不能让 max() 把未来戳的负年龄隐藏掉。
+      const double age_s = received_age < 0.0 ? received_age :
+        (measured_age < 0.0 ? measured_age : std::max(received_age, measured_age));
+      return SafetySource{name, true, terrain.source.received_any, age_s,
+        terrain.source.reported_healthy};
+    };
+    const auto terrain_decision = evaluateSafetyGate(
+      {terrain_source("terrain_map", terrain_local_),
+        terrain_source("terrain_map_ext", terrain_extended_)}, terrain_timeout_s_);
+    if (!terrain_decision.allow) {
+      decision.diagnostic = decision.allow ? terrain_decision.diagnostic :
+        decision.diagnostic + ',' + terrain_decision.diagnostic;
+      decision.allow = false;
+    }
+  }
+  const bool cmd_vel_received = last_cmd_vel_time_.nanoseconds() > 0;
+  const bool cmd_vel_fresh = cmd_vel_received &&
+    isFreshAge((stamp_now - last_cmd_vel_time_).seconds(), cmd_vel_timeout_s_);
+  const bool cmd_vel_finite = isFiniteTwist(latest_cmd_vel_);
+  const bool command_safe = cmd_vel_fresh && cmd_vel_finite;
+  const bool held = stepRecoveryHold(recovery_, decision.allow && command_safe, dt_s, recovery_hold_s_);
+  const bool healthy_now = decision.allow && command_safe;
   bool allow = held;
 
   if (!enabled_) {
-    // 显式旁通。仍然照常发布状态，这样"门被关掉了"本身是可观测的。
+    // 显式旁通仍不能把 NaN/Inf 送给下游。旁通只跳过健康源许可，不跳过数据合法性。
     allow = true;
   }
 
   geometry_msgs::msg::Twist out = zeroTwist();
-  if (allow) {
-    // 上游速度自身也要新鲜：门放行不代表可以复读一条过期命令。
-    if (isFreshAge((stamp_now - last_cmd_vel_time_).seconds(), cmd_vel_timeout_s_) &&
-      last_cmd_vel_time_.nanoseconds() > 0)
-    {
-      out = latest_cmd_vel_;
+  bool limited = false;
+  if (allow && command_safe) {
+    out = latest_cmd_vel_;
+    // 按平面模长限幅，保持经 adapter 旋转后的方向，避免逐轴限幅使方向改变。
+    // 限制位于所有 Nav2 行为和 /cmd_spin 汇合之后，健康旁通也不绕过速度上限。
+    const double speed = std::hypot(out.linear.x, out.linear.y);
+    if (max_planar_speed_mps_ >= 0.0 && speed > max_planar_speed_mps_) {
+      const double scale = max_planar_speed_mps_ / speed;
+      out.linear.x *= scale;
+      out.linear.y *= scale;
+      limited = true;
+    }
+    if (max_angular_speed_radps_ >= 0.0 && std::abs(out.angular.z) > max_angular_speed_radps_) {
+      out.angular.z = std::copysign(max_angular_speed_radps_, out.angular.z);
+      limited = true;
     }
   }
   cmd_vel_pub_->publish(out);
@@ -165,14 +245,18 @@ void SafetyGateNode::onTick()
   sentry_interfaces::msg::SensorHealth status;
   status.header.stamp = stamp_now;
   status.sensor_name = "safety_gate";
-  status.healthy = allow;
-  status.degraded = !allow;
-  if (!enabled_) {
+  status.healthy = allow && command_safe;
+  status.degraded = !status.healthy;
+  if (!cmd_vel_finite) {
+    status.diagnostic = "cmd_vel_nonfinite";
+  } else if (!enabled_) {
     status.diagnostic = "disabled_bypass:" + decision.diagnostic;
+  } else if (!cmd_vel_fresh) {
+    status.diagnostic = "cmd_vel_stale";
   } else if (healthy_now && !held) {
     status.diagnostic = "recovery_hold";
   } else {
-    status.diagnostic = decision.diagnostic;
+    status.diagnostic = limited ? "speed_limited:" + decision.diagnostic : decision.diagnostic;
   }
   status_pub_->publish(status);
 
@@ -191,6 +275,12 @@ void SafetyGateNode::resetAfterClockRewind()
     state->received_any = false;
     state->reported_healthy = false;
     state->last_stamp = zero;
+  }
+  for (TerrainState * terrain : {&terrain_local_, &terrain_extended_}) {
+    terrain->source.received_any = false;
+    terrain->source.reported_healthy = false;
+    terrain->source.last_stamp = zero;
+    terrain->measurement_stamp = zero;
   }
   latest_cmd_vel_ = zeroTwist();
   last_cmd_vel_time_ = zero;

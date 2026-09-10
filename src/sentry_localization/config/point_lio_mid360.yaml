@@ -33,6 +33,9 @@
 
         mapping:
             imu_en: True
+            # A/B 诊断开关：false 保持上游 bg=0；true 将静止初始化窗口 mean_gyr
+            # 写入两套 ESKF 的 bg 初值。尚未用移动故障 bag 证明收益，生产默认不得打开。
+            initialize_gyro_bias: False
             extrinsic_est_en: False                         # for aggressive motion, set this variable False
             imu_time_inte: 0.005                            # = 1 / frequency of IMU
             lidar_time_inte: 0.1

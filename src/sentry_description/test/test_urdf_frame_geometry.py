@@ -13,11 +13,17 @@ from xml.etree import ElementTree
 
 import pytest
 
-# mid360 安装 roll，与 URDF 中 big_yaw_link_to_mid360_frame 的 rpy 一致。
+# 雷达安装 preset 及其派生量（与 sentry.urdf.xacro 的 preset 表同源）：
+#   legacy       老哨兵：正装 + roll -58.0645°，IMU 离地 0.49690（历史基线）
+#   inverted_520 新哨兵高度实测标称（SW 522.1 mm、带载约 519 mm）：点云原点离地
+#                520 mm；当前方向候选为官方 -Y 朝车前、水平倒置。IMU 离地 0.56412
+#                （倒置设备里 IMU 在点云原点上方 44.12 mm）；方向仍待现场确认。
 MID360_MOUNT_ROLL = -1.013416985
 
-# IMU 离地高度。loam_interface 的坐标前缀必须恰好等于这个纯竖直平移。
-EXPECTED_IMU_HEIGHT_ABOVE_GROUND = 0.49690
+PRESETS = {
+    "legacy": {"imu_height": 0.49690},
+    "inverted_520": {"imu_height": 0.56412},
+}
 
 TOLERANCE = 1e-6
 
@@ -26,10 +32,15 @@ def _urdf_path() -> Path:
     return Path(__file__).parents[1] / "urdf" / "sentry.urdf.xacro"
 
 
-def _load_joints() -> dict:
-    """展开 xacro 并按 child link 名索引所有 joint 的 origin。"""
+def _load_joints(lidar_mount: str = "legacy") -> dict:
+    """展开 xacro（可选 preset）并按 child link 名索引所有 joint 的 origin。"""
+    command = [
+        "xacro",
+        str(_urdf_path()),
+        f"lidar_mount:={lidar_mount}",
+    ]
     expanded = subprocess.run(
-        ["xacro", str(_urdf_path())],
+        command,
         check=True,
         capture_output=True,
         text=True,
@@ -109,9 +120,26 @@ def _invert(t: list) -> list:
     ]
 
 
+@pytest.mark.parametrize("preset", ["inverted_580", "unknown"])
+def test_xacro_rejects_retired_or_unknown_mount_presets(preset):
+    result = subprocess.run(
+        ["xacro", str(_urdf_path()), f"lidar_mount:={preset}"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0, preset
+    assert "unknown_lidar_mount_preset" in result.stderr, result.stderr
+
+
+@pytest.fixture(scope="module", params=sorted(PRESETS), ids=sorted(PRESETS))
+def preset_name(request) -> str:
+    """当前雷达安装 preset 名。joints 与各断言均经由它配对，避免笛卡尔积。"""
+    return request.param
+
+
 @pytest.fixture(scope="module")
-def joints() -> dict:
-    return _load_joints()
+def joints(preset_name) -> dict:
+    return _load_joints(preset_name)
 
 
 def test_xacro_expands_and_declares_the_odom_landing_frames(joints):
@@ -119,11 +147,11 @@ def test_xacro_expands_and_declares_the_odom_landing_frames(joints):
         assert link in joints, link
 
 
-def test_loam_interface_prefix_is_a_pure_vertical_translation(joints):
+def test_loam_interface_prefix_is_a_pure_vertical_translation(joints, preset_name):
     # loam_interface 左乘 TF(base_frame <- lidar_frame)。本仓配成
     # base_frame=mid360_imu_ground_frame, lidar_frame=mid360_imu_level_frame，
     # 该变换必须是纯竖直平移：任何残余旋转都会整幅倾斜障碍点云（D1 的老故障），
-    # 任何水平平移都会让障碍在 XY 上偏移。
+    # 任何水平平移都会让障碍在 XY 上偏移。平移量 = IMU 离地高度，逐 preset 锁定。
     ground = _transform_from_root(joints, "mid360_imu_ground_frame")
     level = _transform_from_root(joints, "mid360_imu_level_frame")
     prefix = _matmul(_invert(ground), level)
@@ -135,7 +163,8 @@ def test_loam_interface_prefix_is_a_pure_vertical_translation(joints):
 
     assert abs(prefix[0][3]) < TOLERANCE, prefix[0][3]
     assert abs(prefix[1][3]) < TOLERANCE, prefix[1][3]
-    assert abs(prefix[2][3] - EXPECTED_IMU_HEIGHT_ABOVE_GROUND) < 1e-4, prefix[2][3]
+    expected_height = PRESETS[preset_name]["imu_height"]
+    assert abs(prefix[2][3] - expected_height) < 1e-4, (preset_name, prefix[2][3])
 
 
 def test_level_frame_sits_exactly_above_the_real_imu(joints):
@@ -147,11 +176,16 @@ def test_level_frame_sits_exactly_above_the_real_imu(joints):
         assert abs(imu[axis][3] - level[axis][3]) < 1e-4, (axis, imu[axis][3], level[axis][3])
 
 
-def test_real_imu_frame_carries_the_mount_tilt(joints):
-    # 反向保护：mid360_imu_frame 必须仍带 58° 安装倾角。若哪天有人"顺手把它摆平"，
-    # Point-LIO 的 body 语义就与 TF 树脱节，而上面两条测试不会失败。
+def test_real_imu_frame_carries_the_mount_orientation(joints, preset_name):
+    # 反向保护：mid360_imu_frame 必须仍带安装姿态（与 Point-LIO 的 body 语义一致）。
+    # 若哪天有人"顺手把它摆平"，Point-LIO 的 body 语义就与 TF 树脱节。
+    #   legacy       ：雷达 z 轴相对竖直倾斜 roll -58.0645°，imu[2][2] = cos(roll)。
+    #   inverted_520 ：水平倒置，雷达 z 轴朝下，imu[2][2] = -1。
     imu = _transform_from_root(joints, "mid360_imu_frame")
-    assert abs(imu[2][2] - math.cos(MID360_MOUNT_ROLL)) < 1e-4, imu[2][2]
+    if preset_name == "legacy":
+        assert abs(imu[2][2] - math.cos(MID360_MOUNT_ROLL)) < 1e-4, imu[2][2]
+    else:
+        assert abs(imu[2][2] - (-1.0)) < 1e-4, imu[2][2]
 
 
 def test_ground_frame_is_at_chassis_bottom(joints):
@@ -160,3 +194,31 @@ def test_ground_frame_is_at_chassis_bottom(joints):
     footprint = _transform_from_root(joints, "base_footprint")
     assert abs(ground[2][3] - footprint[2][3]) < TOLERANCE
     assert abs(footprint[2][3] - (-0.16)) < TOLERANCE, footprint[2][3]
+
+
+@pytest.mark.parametrize("preset", sorted(PRESETS))
+def test_inverted_preset_points_lidar_minus_y_forward_and_z_down(preset):
+    # inverted_520 的当前安装语义断言（方向候选，仍待新车现场复核）：
+    #   雷达官方 -Y 朝车前（fake_yaw_base +X）；
+    #   雷达官方 +Z 朝下（倒置）；
+    #   官方 +X 由右手系唯一确定为朝车右（fake_yaw_base -Y）。
+    # 若有人改错了 rpy 的 yaw 或 roll 分量，这里会定向报红。
+    joints = _load_joints(preset)
+    lidar = _transform_from_root(joints, "mid360_frame")
+
+    if preset == "legacy":
+        # 对照组：legacy 雷达 +X 与车前同向（仅 roll，无 yaw/翻转）。
+        for axis in range(3):
+            expected = 1.0 if axis == 0 else 0.0
+            assert abs(lidar[0][axis] - expected) < TOLERANCE, (axis, lidar[0])
+        return
+
+    # 列向量 = 雷达各轴在 fake_yaw_base 下的方向
+    lidar_x = [lidar[0][0], lidar[1][0], lidar[2][0]]
+    lidar_y = [lidar[0][1], lidar[1][1], lidar[2][1]]
+    lidar_z = [lidar[0][2], lidar[1][2], lidar[2][2]]
+
+    # 雷达 +Y 朝车后 => -Y 朝车前
+    assert [-v for v in lidar_y] == pytest.approx([1.0, 0.0, 0.0], abs=1e-9), lidar_y
+    assert lidar_z == pytest.approx([0.0, 0.0, -1.0], abs=1e-9), lidar_z
+    assert lidar_x == pytest.approx([0.0, -1.0, 0.0], abs=1e-9), lidar_x

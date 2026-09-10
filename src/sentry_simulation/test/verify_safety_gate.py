@@ -31,6 +31,8 @@
     ros2 run sentry_simulation verify_safety_gate
 
 脚本自动识别当前处于哪个阶段（读 /safety_gate/status 的诊断），两阶段都要跑。
+这是两个独立启动的放行/阻断对照，不能证明行驶中故障后的停车过程。
+同一会话的运动→故障→停止→恢复由 verify_safety_gate_transition 单独验证。
 """
 
 import math

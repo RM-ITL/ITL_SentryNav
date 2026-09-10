@@ -22,6 +22,20 @@ from launch_ros.actions import Node
 DRIVE_PLUGIN_BEGIN = "<!-- DRIVE_PLUGIN_BEGIN -->"
 DRIVE_PLUGIN_END = "<!-- DRIVE_PLUGIN_END -->"
 DEFAULT_POINT_TIME_SPAN_S = "0.000001"
+LIDAR_MOUNT_MODEL_DIRS = {
+    "legacy": "sentry",
+    "inverted_520": "sentry_inverted",
+}
+
+
+def _model_dir_for_lidar_mount(lidar_mount: str) -> str:
+    try:
+        return LIDAR_MOUNT_MODEL_DIRS[lidar_mount]
+    except KeyError as error:
+        valid = " 或 ".join(LIDAR_MOUNT_MODEL_DIRS)
+        raise RuntimeError(
+            f"lidar_mount 只能是 {valid}，实际为: {lidar_mount}"
+        ) from error
 
 
 def _parse_point_time_span_s(raw_value: str) -> float:
@@ -66,6 +80,7 @@ def _launch_setup(context, *args, **kwargs):
     z_pose = LaunchConfiguration("z_pose").perform(context)
     yaw = LaunchConfiguration("yaw").perform(context)
     drive_profile = LaunchConfiguration("drive_profile").perform(context).lower()
+    lidar_mount = LaunchConfiguration("lidar_mount").perform(context)
     point_time_span_s = _parse_point_time_span_s(
         LaunchConfiguration("sim_point_time_span_s").perform(context)
     )
@@ -81,7 +96,8 @@ def _launch_setup(context, *args, **kwargs):
             f"仿真世界不存在: {world_path}。可用世界: {', '.join(available)}"
         )
 
-    model_path = os.path.join(pkg_share, "models", "sentry", "model.sdf")
+    model_dir = _model_dir_for_lidar_mount(lidar_mount)
+    model_path = os.path.join(pkg_share, "models", model_dir, "model.sdf")
     if not os.path.isfile(model_path):
         raise RuntimeError(f"机器人模型不存在: {model_path}")
     if drive_profile not in ("velocity", "force"):
@@ -215,6 +231,18 @@ def generate_launch_description() -> LaunchDescription:
                 description=(
                     "force=默认限幅 P 力控，保持 IMU 与后求解刚体运动一致；"
                     "velocity=既有运动学赋速，仅保留为兼容入口和非物理输入负例。"
+                ),
+            ),
+            DeclareLaunchArgument(
+                "lidar_mount",
+                default_value="legacy",
+                choices=["legacy", "inverted_520"],
+                description=(
+                    "雷达安装 preset。legacy=老哨兵（正装 + roll -58.0645°，IMU 离地"
+                    " 0.49690）；inverted_520=新哨兵当前标称（点云原点离地 520 mm，"
+                    "IMU 离地 0.56412）。520 mm 由 SW 522.1 mm 与带载尺量约 519 mm"
+                    "收敛；方向、水平偏置与随动关系仍待现场确认。选择 sentry_inverted"
+                    "模型时必须与 robot_state_publisher 的同名参数一致。"
                 ),
             ),
             OpaqueFunction(function=_launch_setup),
