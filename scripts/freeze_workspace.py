@@ -12,6 +12,7 @@ import subprocess
 import tarfile
 
 from check_source_lock import verify
+from source_file_modes import MODE_POLICY, canonical_mode
 
 REPO = Path(__file__).resolve().parents[1]
 SKIP = {'.git', 'build', 'install', 'log', '__pycache__', '.pytest_cache', 'Log', 'PCD',
@@ -42,7 +43,7 @@ def inventory(root):
         files[path.relative_to(root).as_posix()] = {
             'sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
             'size_bytes': path.stat().st_size,
-            'executable_bits': stat.S_IMODE(path.stat().st_mode) & 0o111,
+            'executable_bits': canonical_mode(path) & 0o111,
         }
     if not files or not any(name.startswith('src/') for name in files):
         raise ValueError('没有可冻结的源码')
@@ -57,9 +58,16 @@ def freeze(workspace, output):
     files = inventory(workspace)
     output.mkdir(parents=True, exist_ok=False)
     archive = output/'source.tar.gz'
+    def normalized_member(member):
+        if not member.isfile():
+            raise ValueError('冻结归档只允许实体化普通文件：'+member.name)
+        member.mode = 0o644 | files[member.name]['executable_bits']
+        member.uid = member.gid = 0
+        member.uname = member.gname = ''
+        return member
     with tarfile.open(archive, 'w:gz', compresslevel=2, dereference=True) as target:
         for name in files:
-            target.add(workspace/name, arcname=name, recursive=False)
+            target.add(workspace/name, arcname=name, recursive=False, filter=normalized_member)
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     try:
         head = subprocess.check_output(['git', '-C', str(workspace), 'rev-parse', 'HEAD'],
@@ -68,7 +76,8 @@ def freeze(workspace, output):
                                          stderr=subprocess.DEVNULL, text=True)
     except subprocess.CalledProcessError:
         head, status = None, None
-    manifest = {'schema_version': 1, 'recorded_at': datetime.now().astimezone().isoformat(),
+    manifest = {'schema_version': 2, 'file_mode_policy': MODE_POLICY,
+                'recorded_at': datetime.now().astimezone().isoformat(),
                 'git_head': head, 'git_status': status, 'archive_sha256': digest, 'files': files,
                 'external_sources': checked,
                 '边界': 'Git HEAD 为上下文；交付对象以逐文件内容为准。需另行安装 Humble 与系统依赖。'}
@@ -77,13 +86,19 @@ def freeze(workspace, output):
     return manifest
 
 
-def verify_directory(workspace, manifest):
+def verify_directory(workspace, manifest, check_file_modes=True):
     actual = inventory(workspace)
     expected = manifest.get('files')
-    if not isinstance(expected, dict) or not expected:
-        raise ValueError('快照文件清单为空或非法')
+    if (manifest.get('schema_version') != 2 or manifest.get('file_mode_policy') != MODE_POLICY or
+            not isinstance(expected, dict) or not expected):
+        raise ValueError('快照版本、文件模式规则或文件清单非法')
     differences = sorted(name for name in set(actual) | set(expected) if actual.get(name) != expected.get(name))
-    return {'通过': not differences, '文件数': len(actual), '差异': differences}
+    mode_differences = []
+    if check_file_modes:
+        mode_differences = sorted(name for name in set(actual) & set(expected)
+            if stat.S_IMODE((workspace/name).stat().st_mode) & 0o111 != expected[name]['executable_bits'])
+    return {'通过': not differences and not mode_differences, '文件数': len(actual), '差异': differences,
+            '权限已核验': check_file_modes, '执行位差异': mode_differences}
 
 
 def main():
@@ -92,6 +107,8 @@ def main():
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument('--output', type=Path, help='创建新的冻结目录，拒绝覆盖')
     action.add_argument('--verify-snapshot', type=Path, help='只读核验此快照与当前目录内容一致')
+    parser.add_argument('--ignore-filesystem-modes', action='store_true',
+                        help='仅供不支持 POSIX 权限的源码挂载盘核对内容；不能用于交付权限验收')
     args = parser.parse_args()
     try:
         workspace = args.workspace.resolve()
@@ -100,7 +117,8 @@ def main():
             print(f'已冻结 {len(manifest["files"])} 个文件：{args.output}')
             print('SHA256：'+manifest['archive_sha256'])
             return 0
-        result = verify_directory(workspace, json.loads(args.verify_snapshot.read_text()))
+        result = verify_directory(workspace, json.loads(args.verify_snapshot.read_text()),
+                                  check_file_modes=not args.ignore_filesystem_modes)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0 if result['通过'] else 1
     except (OSError, ValueError, tarfile.TarError) as error:

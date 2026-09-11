@@ -12,12 +12,14 @@ import signal
 import subprocess
 import time
 
-import yaml
+from map_validation import validate_map_pair
 
 REPO = Path(__file__).resolve().parents[1]
 
 
 def make_plan(mode, world, radius, device, root=REPO):
+    root = Path(root).resolve()
+    map_evidence = None
     if not re.fullmatch(r'trial_[A-Za-z0-9][A-Za-z0-9_-]*', world):
         raise ValueError('新车地图必须使用新的 trial_ 前缀名称，不能复用通用默认图')
     if not math.isfinite(radius) or radius < math.hypot(.260, .250):
@@ -34,9 +36,7 @@ def make_plan(mode, world, radius, device, root=REPO):
         map_file = map_dirs[1]/(world+'.yaml')
         if not map_file.is_file() or not map_file.with_suffix('.pgm').is_file():
             raise ValueError('新地图尚未部署到本仓安装目录，请先检查和部署地图')
-        metadata = yaml.safe_load(map_file.read_text())
-        if not isinstance(metadata, dict) or Path(str(metadata.get('image', ''))).name != world+'.pgm':
-            raise ValueError('地图 YAML 必须指向同名的 PGM')
+        map_evidence = validate_map_pair(map_file, world+'.pgm', source_directory=map_dirs[0])
     settings = {
         'slam': str(mode == 'mapping').lower(), 'world': world, 'mode': 'reality',
         'lidar_mount': 'inverted_520', 'robot_radius': str(radius),
@@ -55,7 +55,21 @@ def make_plan(mode, world, radius, device, root=REPO):
                  '--required-radius', str(radius), '--lidar-mount', 'inverted_520', '--duration', '8']
     if mode == 'navigation':
         readiness.append('--startup-held')
-    return {'启动': launch, '预检': readiness, '配置': settings}
+    plan = {'启动': launch, '预检': readiness, '配置': settings}
+    if map_evidence is not None:
+        plan.update({'地图': map_evidence, '地图源码目录': str(map_dirs[0])})
+    return plan
+
+
+def verify_planned_map(plan):
+    """启动前和解除保持前复核同一对文件，防止预检期间替换地图。"""
+    if '地图' not in plan:
+        return
+    checked = validate_map_pair(
+        Path(plan['地图']['yaml_path']), plan['配置']['world']+'.pgm',
+        source_directory=Path(plan['地图源码目录']))
+    if checked != plan['地图']:
+        raise ValueError('地图文件在本次预检期间发生变化，停止本次启动并重新检查地图')
 
 
 def ros_guard_and_release(release=False):
@@ -66,9 +80,10 @@ def ros_guard_and_release(release=False):
     from rcl_interfaces.srv import SetParametersAtomically
     from ament_index_python.packages import get_package_prefix
 
-    prefix = Path(get_package_prefix('sentry_bringup')).absolute()
-    if not prefix.is_relative_to(REPO/'install'):
-        raise RuntimeError('当前 ROS overlay 不是本仓 install，请先按指南重新 source')
+    for package in ('sentry_bringup', 'sentry_localization'):
+        prefix = Path(get_package_prefix(package)).absolute()
+        if prefix != REPO/'install'/package:
+            raise RuntimeError(package+' 的 ROS overlay 不是本仓安装前缀，请先按指南重新 source')
     rclpy.init(args=[], signal_handler_options=SignalHandlerOptions.NO)
     node = rclpy.create_node('new_sentry_trial_guard')
     try:
@@ -116,8 +131,11 @@ def run_plan(plan, mode, directory, timeout):
                 for sig in (signal.SIGINT, signal.SIGTERM)}
     child = checker = None
     result = {'配置': plan['配置'], '预检通过': False, '启动保持已解除': False}
+    if '地图' in plan:
+        result['地图'] = plan['地图']
     try:
         ros_guard_and_release()
+        verify_planned_map(plan)
         with (directory/'stack.log').open('w') as log:
             child = subprocess.Popen(plan['启动'], stdin=subprocess.DEVNULL,
                                      stdout=log, stderr=log, start_new_session=True)
@@ -154,6 +172,7 @@ def run_plan(plan, mode, directory, timeout):
         if mode == 'navigation':
             if stopped[0] or child.poll() is not None:
                 raise RuntimeError('解除保持前启动已中断')
+            verify_planned_map(plan)
             ros_guard_and_release(release=True)
             result['启动保持已解除'] = True
         print('预检通过。'+('安全门已解除启动保持，可按现场顺序操作。' if mode == 'navigation'
@@ -188,7 +207,7 @@ def main():
         if not math.isfinite(args.startup_timeout) or args.startup_timeout < 12:
             raise ValueError('启动预检时间必须是至少 12 秒的有限数')
         plan = make_plan(args.mode, args.world, args.robot_radius, args.device)
-    except (ValueError, OSError, yaml.YAMLError) as error:
+    except (ValueError, OSError) as error:
         parser.error(str(error))
     if args.dry_run:
         print(json.dumps(plan, ensure_ascii=False, indent=2))

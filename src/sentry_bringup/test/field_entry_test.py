@@ -11,8 +11,10 @@ import tarfile
 import xml.etree.ElementTree as ET
 
 import pytest
+import yaml
 
 REPO = Path(__file__).parents[3]
+sys.path.insert(0, str(REPO/'scripts'))
 
 
 def load(name):
@@ -25,7 +27,6 @@ def load(name):
 trial = load('new_sentry_trial')
 dds = load('fastdds_profile')
 lock = load('check_source_lock')
-sys.path.insert(0, str(REPO/'scripts'))
 freezer = load('freeze_workspace')
 
 
@@ -45,8 +46,11 @@ def test_new_vehicle_has_no_default_radius():
 def map_pair(root):
     directory = root/'install/sentry_localization/share/sentry_localization/maps/reality'
     directory.mkdir(parents=True)
-    (directory/'trial_new.yaml').write_text('image: trial_new.pgm\nresolution: 0.05\n')
+    (directory/'trial_new.yaml').write_text(yaml.safe_dump({
+        'image': 'trial_new.pgm', 'resolution': 0.05, 'origin': [0, 0, 0],
+        'negate': 0, 'free_thresh': 0.196, 'occupied_thresh': 0.65}))
     (directory/'trial_new.pgm').write_bytes(b'P5\n1 1\n255\n\xfe')
+    return directory
 
 
 def test_new_map_and_same_radius_are_enforced(tmp_path):
@@ -65,8 +69,76 @@ def test_new_map_and_same_radius_are_enforced(tmp_path):
     assert '--startup-held' in plan['预检']
 
 
-@pytest.mark.parametrize('passed', [False, True])
-def test_navigation_never_releases_hold_before_successful_readiness(tmp_path, monkeypatch, passed):
+@pytest.mark.parametrize('broken', ['metadata', 'pixels', 'resolution', 'origin'])
+def test_navigation_rejects_unusable_map_content(tmp_path, broken):
+    directory = map_pair(tmp_path)
+    config = yaml.safe_load((directory/'trial_new.yaml').read_text())
+    if broken == 'metadata':
+        del config['origin']
+    elif broken == 'pixels':
+        (directory/'trial_new.pgm').write_bytes(b'P5\n2 1\n255\n\xfe')
+    elif broken == 'resolution':
+        config['resolution'] = float('nan')
+    else:
+        config['origin'] = [0, 0]
+    (directory/'trial_new.yaml').write_text(yaml.safe_dump(config))
+    with pytest.raises(ValueError):
+        trial.make_plan('navigation', 'trial_new', .41, '/dev/gimbal', tmp_path)
+
+
+@pytest.mark.parametrize('absolute', [False, True])
+def test_navigation_rejects_external_image_with_same_filename(tmp_path, absolute):
+    directory = map_pair(tmp_path)
+    external = tmp_path/'external/trial_new.pgm'
+    external.parent.mkdir()
+    external.write_bytes(b'P5\n1 1\n255\n\x00')
+    config = yaml.safe_load((directory/'trial_new.yaml').read_text())
+    config['image'] = str(external) if absolute else os.path.relpath(external, directory)
+    (directory/'trial_new.yaml').write_text(yaml.safe_dump(config))
+    with pytest.raises(ValueError, match='未指向部署的 PGM|越界'):
+        trial.make_plan('navigation', 'trial_new', .41, '/dev/gimbal', tmp_path)
+
+
+def test_navigation_accepts_only_same_workspace_map_install_links(tmp_path):
+    directory = map_pair(tmp_path)
+    source = tmp_path/'src/sentry_localization/maps/reality'
+    source.mkdir(parents=True)
+    for path in directory.iterdir():
+        target = source/path.name
+        target.write_bytes(path.read_bytes())
+        path.unlink()
+        path.symlink_to(target)
+    plan = trial.make_plan('navigation', 'trial_new', .41, '/dev/gimbal', tmp_path)
+    assert plan['地图']['image_resolved'] == str(source/'trial_new.pgm')
+    trial.verify_planned_map(plan)
+    external = tmp_path/'outside.pgm'
+    external.write_bytes(b'P5\n1 1\n255\n\xfe')
+    (source/'trial_new.pgm').unlink()
+    (source/'trial_new.pgm').symlink_to(external)
+    with pytest.raises(ValueError, match='越界'):
+        trial.make_plan('navigation', 'trial_new', .41, '/dev/gimbal', tmp_path)
+
+
+def test_navigation_refuses_map_replacement_during_preflight(tmp_path):
+    directory = map_pair(tmp_path)
+    plan = trial.make_plan('navigation', 'trial_new', .41, '/dev/gimbal', tmp_path)
+    (directory/'trial_new.pgm').write_bytes(b'P5\n1 1\n255\n\x00')
+    with pytest.raises(ValueError, match='发生变化'):
+        trial.verify_planned_map(plan)
+
+
+def test_navigation_rejects_localization_map_from_another_overlay(tmp_path, monkeypatch):
+    import ament_index_python.packages
+    monkeypatch.setattr(ament_index_python.packages, 'get_package_prefix',
+                        lambda package: str(REPO/'install'/package) if package == 'sentry_bringup'
+                        else str(tmp_path/'other_install/sentry_localization'))
+    with pytest.raises(RuntimeError, match='sentry_localization'):
+        trial.ros_guard_and_release()
+
+
+@pytest.mark.parametrize('case', ['failed', 'passed', 'map_changed'])
+def test_navigation_never_releases_hold_before_successful_readiness(tmp_path, monkeypatch, case):
+    passed = case != 'failed'
     map_pair(tmp_path)
     binary = tmp_path/'bin'
     binary.mkdir()
@@ -78,12 +150,19 @@ def test_navigation_never_releases_hold_before_successful_readiness(tmp_path, mo
 +    while True:time.sleep(.02)
 +else:
 +    value=os.environ['TRIAL_TEST_PASS']=='1'
++    if os.environ.get('TRIAL_TEST_SWAP'):
++        Path(os.environ['TRIAL_TEST_SWAP']).write_bytes(b'P5'+bytes([10])+b'1 1'+bytes([10])+b'255'+bytes([10,0]))
 +    Path(sys.argv[sys.argv.index('--output')+1]).write_text(json.dumps({'软件预检通过':value}))
 +    sys.exit(0 if value else 1)
 +'''.replace('\n+', '\n'))
     (binary/'ros2').chmod(0o755)
     monkeypatch.setenv('PATH', str(binary)+os.pathsep+os.environ['PATH'])
     monkeypatch.setenv('TRIAL_TEST_PASS', '1' if passed else '0')
+    if case == 'map_changed':
+        monkeypatch.setenv('TRIAL_TEST_SWAP', str(
+            tmp_path/'install/sentry_localization/share/sentry_localization/maps/reality/trial_new.pgm'))
+    else:
+        monkeypatch.delenv('TRIAL_TEST_SWAP', raising=False)
     calls = []
     def guard(release=False):
         calls.append(release)
@@ -94,9 +173,13 @@ def test_navigation_never_releases_hold_before_successful_readiness(tmp_path, mo
     monkeypatch.setattr(trial, 'ros_guard_and_release', guard)
     plan = trial.make_plan('navigation', 'trial_new', .41, '/dev/gimbal', tmp_path)
     code = trial.run_plan(plan, 'navigation', tmp_path, .5)
-    assert calls == ([False, True] if passed else [False])
-    assert (code == 0) is passed
-    assert json.loads((tmp_path/'trial.json').read_text())['启动保持已解除'] is passed
+    released = case == 'passed'
+    assert calls == ([False, True] if released else [False])
+    assert (code == 0) is released
+    report = json.loads((tmp_path/'trial.json').read_text())
+    assert report['启动保持已解除'] is released
+    if case == 'map_changed':
+        assert report['预检通过'] and '地图文件' in report['错误']
 
 
 def test_dds_profile_is_persistent_and_covers_expected_ports(tmp_path, monkeypatch):
@@ -135,9 +218,10 @@ def materialized_lock(root):
         folder.mkdir(parents=True)
         (folder/'source.txt').write_text('锁定内容\n')
         entries.append({'path': path, 'source_repository': '../'+repository,
-                        'source_subdirectory': subdirectory, 'repository_head': 'test_head',
+                        'source_subdirectory': subdirectory, 'repository_head': 'a'*40,
+                        'repository_dirty': False, 'source_dirty': False,
                         **lock.content_snapshot(folder)})
-    return {'schema_version': 1, 'sources': entries}
+    return {'schema_version': 2, 'file_mode_policy': lock.MODE_POLICY, 'sources': entries}
 
 
 def test_empty_missing_duplicate_and_changed_source_locks_fail(tmp_path):

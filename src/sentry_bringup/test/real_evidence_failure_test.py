@@ -49,9 +49,22 @@ if args[:2]==['bag','record']:
             if case!='empty' and not (case=='missing' and i==4):
                 for n in range(3):
                     db.execute('INSERT INTO messages(topic_id,timestamp,data) VALUES(?,?,?)',(i,n+1,b'cdr'))
+    with sqlite3.connect(database) as db:
+        topics=[{'topic_metadata':{'name':name,'type':kind,'serialization_format':'cdr'},
+                 'message_count':count} for name,kind,count in db.execute(
+            'SELECT t.name,t.type,COUNT(m.id) FROM topics t LEFT JOIN messages m ON m.topic_id=t.id GROUP BY t.id')]
+    count=sum(topic['message_count'] for topic in topics)
+    metadata={'rosbag2_bagfile_information':{'version':5,'storage_identifier':'sqlite3',
+        'duration':{'nanoseconds':2},'starting_time':{'nanoseconds_since_epoch':1},
+        'message_count':count,'topics_with_message_count':topics,
+        'relative_file_paths':['bag_0.db3'],'files':[{'path':'bag_0.db3','message_count':count}]}}
     if case=='corrupt':database.write_bytes(b'not a database')
     if case=='exit42':sys.exit(42)
-    signal.signal(signal.SIGINT,lambda *_:sys.exit(0))
+    def finish(*_):
+        if case!='metadata_missing':
+            (bag/'metadata.yaml').write_text(json.dumps(metadata))
+        sys.exit(0)
+    signal.signal(signal.SIGINT,finish)
     while True:time.sleep(.01)
 elif args[:2] in (['bag','info'],['bag','reindex']):
     sys.exit(9 if case=='infofail' else 0)
@@ -76,7 +89,7 @@ def execute(tmp_path, monkeypatch, case='normal', probe=ReadyProbe):
     return code, json.loads(manifest.read_text()), manifest.parent
 
 
-@pytest.mark.parametrize('case', ['exit42', 'empty', 'corrupt', 'missing', 'infofail'])
+@pytest.mark.parametrize('case', ['exit42', 'empty', 'corrupt', 'missing', 'infofail', 'metadata_missing'])
 def test_recorder_and_database_failures_never_return_success(tmp_path, monkeypatch, case):
     code, report, _ = execute(tmp_path, monkeypatch, case)
     assert code != 0
@@ -132,9 +145,12 @@ def test_no_ready_data_cannot_be_overridden_by_readable_database(tmp_path, monke
 def test_missing_declared_shard_is_not_hidden_by_existing_good_shard(tmp_path, monkeypatch):
     code, _, directory = execute(tmp_path, monkeypatch)
     assert code == 0
-    (directory/'bag/metadata.yaml').write_text(
-        'rosbag2_bagfile_information:\n  storage_identifier: sqlite3\n'
-        '  relative_file_paths: [bag_0.db3, bag_1.db3]\n')
+    path = directory/'bag/metadata.yaml'
+    metadata = json.loads(path.read_text())
+    info = metadata['rosbag2_bagfile_information']
+    info['relative_file_paths'].append('bag_1.db3')
+    info['files'].append({'path': 'bag_1.db3', 'message_count': 0})
+    path.write_text(json.dumps(metadata))
     result = inspect(directory/'bag')
     assert not result['通过'] and result['分片数'] == 2
 

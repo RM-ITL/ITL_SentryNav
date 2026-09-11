@@ -12,7 +12,8 @@ NUC_HOST="${NUC_HOST:-192.168.8.117}"
 NUC_WS="${NUC_WS:-~/ros_ws/ITL_SentryNav}"
 NUC_ROS_SETUP="/opt/ros/humble/setup.bash"
 NUC_SMALL_GICP_DIR="~/small_gicp"  # NUC 离线环境：small_gicp 本地副本（CMake FetchContent 走本地）
-LAPTOP_WS="$(cd "$(dirname "$0")" && pwd)"
+NAV_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LAPTOP_WS="${NAV_SCRIPT_DIR}"
 
 # 地图组织：sentry_localization 包内
 NAV_PKG="src/sentry_localization"
@@ -312,104 +313,7 @@ fix_yaml_image_path() {
 
 # 本地和远端共用内容校验程序，通过 stdin 传递，不依赖远端脚本版本。
 map_content_validator_source() {
-    cat <<'PY_MAP_CONTENT'
-import math
-import pathlib
-import sys
-import yaml
-
-def number(value, name):
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-        raise ValueError(name + " 必须是有限数")
-    return float(value)
-
-def validate_pgm(path):
-    data = path.read_bytes()
-    pos = 0
-    whitespace = b" \t\r\n\v\f"
-    def token(optional=False):
-        nonlocal pos
-        while pos < len(data):
-            if data[pos] in whitespace:
-                pos += 1
-            elif data[pos] == 35:
-                end = data.find(b"\n", pos)
-                pos = len(data) if end < 0 else end + 1
-            else:
-                break
-        if pos == len(data):
-            if optional:
-                return None
-            raise ValueError("PGM 头部或像素内容不完整")
-        start = pos
-        while pos < len(data) and data[pos] not in whitespace and data[pos] != 35:
-            pos += 1
-        return data[start:pos]
-    magic = token()
-    if magic not in (b"P2", b"P5"):
-        raise ValueError("地图图像必须是有效 P2/P5 PGM")
-    width, height, maximum = int(token()), int(token()), int(token())
-    if width <= 0 or height <= 0 or not 1 <= maximum <= 65535:
-        raise ValueError("PGM 尺寸或灰度范围无效")
-    count = width * height
-    if magic == b"P5":
-        if pos >= len(data) or data[pos] not in whitespace:
-            raise ValueError("PGM 二进制头缺少分隔符")
-        # CRLF 是一个头部分隔符，不能继续跳过可能为白空格值的真实像素。
-        pos += 2 if data[pos:pos+2] == b"\r\n" else 1
-        pixels = memoryview(data)[pos:]
-        size = 1 if maximum < 256 else 2
-        if len(pixels) != count * size:
-            raise ValueError("PGM 像素字节数与尺寸不匹配")
-        if size == 1 and maximum < 255 and max(pixels) > maximum:
-            raise ValueError("PGM 像素超出灰度范围")
-        if size == 2 and maximum < 65535:
-            if any(int.from_bytes(pixels[i:i+2], "big") > maximum for i in range(0, len(pixels), 2)):
-                raise ValueError("PGM 像素超出灰度范围")
-    else:
-        if count > len(data):
-            raise ValueError("PGM 像素内容不足")
-        for _ in range(count):
-            value = int(token())
-            if not 0 <= value <= maximum:
-                raise ValueError("PGM 像素超出灰度范围")
-        if token(optional=True) is not None:
-            raise ValueError("PGM 包含多余像素")
-    return width, height
-
-try:
-    yaml_path = pathlib.Path(sys.argv[1])
-    config = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
-    if not isinstance(config, dict):
-        raise ValueError("地图 YAML 必须是字段映射")
-    if number(config["resolution"], "resolution") <= 0:
-        raise ValueError("resolution 必须大于零")
-    origin = config["origin"]
-    if not isinstance(origin, list) or len(origin) != 3:
-        raise ValueError("origin 必须包含三个有限数")
-    for value in origin:
-        number(value, "origin")
-    free = number(config["free_thresh"], "free_thresh")
-    occupied = number(config["occupied_thresh"], "occupied_thresh")
-    if not 0 <= free < occupied <= 1:
-        raise ValueError("阈值必须满足 0 <= free_thresh < occupied_thresh <= 1")
-    if type(config["negate"]) is not int or config["negate"] not in (0, 1):
-        raise ValueError("negate 必须是整数 0 或 1")
-    if config.get("mode", "trinary") not in ("trinary", "scale", "raw"):
-        raise ValueError("未知地图 mode")
-    image = config["image"]
-    if not isinstance(image, str) or not image.strip():
-        raise ValueError("image 必须是非空字符串")
-    path = pathlib.Path(image.strip())
-    if not path.is_absolute():
-        path = yaml_path.parent / path
-    if yaml_path.is_symlink() or path.is_symlink() or not path.is_file():
-        raise ValueError("地图 YAML/图像必须是非符号链接普通文件")
-    validate_pgm(path)
-except (OSError, ValueError, TypeError, KeyError, yaml.YAMLError) as error:
-    print("地图内容校验失败：" + str(error), file=sys.stderr)
-    raise SystemExit(1)
-PY_MAP_CONTENT
+    cat "${NAV_SCRIPT_DIR}/scripts/map_validation.py"
 }
 
 validate_map_content() {
@@ -428,57 +332,9 @@ PY_MAP_VALIDATION"
 }
 
 validate_map_pair() {
-    local yaml_file="$1" expected_image="$2"
-    [[ -f "$yaml_file" && ! -L "$yaml_file" ]] || error "地图 YAML 不存在或不是普通文件: ${yaml_file}"
-    [[ -f "${yaml_file%/*}/${expected_image}" && ! -L "${yaml_file%/*}/${expected_image}" && -s "${yaml_file%/*}/${expected_image}" ]] || \
-        error "地图图像不存在、为空或不是普通文件: ${yaml_file%/*}/${expected_image}"
-
-    if ! python3 - "$yaml_file" "$expected_image" <<'PY'
-import pathlib
-import sys
-
-try:
-    import yaml
-except ImportError:
-    print("缺少 PyYAML；请安装 python3-yaml 后再执行地图部署", file=sys.stderr)
-    raise SystemExit(2)
-
-yaml_input = pathlib.Path(sys.argv[1])
-if yaml_input.is_symlink():
-    print(f"地图 YAML 不能是符号链接: {yaml_input}", file=sys.stderr)
-    raise SystemExit(1)
-yaml_path = yaml_input.resolve()
-expected_name = sys.argv[2]
-try:
-    with yaml_path.open(encoding="utf-8") as stream:
-        config = yaml.safe_load(stream)
-except (OSError, yaml.YAMLError) as exc:
-    print(f"地图 YAML 无法读取或解析: {yaml_path}: {exc}", file=sys.stderr)
-    raise SystemExit(1)
-
-if not isinstance(config, dict) or not isinstance(config.get("image"), str):
-    print(f"地图 YAML 缺少字符串 image 字段: {yaml_path}", file=sys.stderr)
-    raise SystemExit(1)
-
-image_name = config["image"].strip()
-if not image_name:
-    print(f"地图 YAML 的 image 字段为空: {yaml_path}", file=sys.stderr)
-    raise SystemExit(1)
-image_path = pathlib.Path(image_name)
-if not image_path.is_absolute():
-    image_path = yaml_path.parent / image_path
-if not image_path.is_file() or image_path.is_symlink():
-    print(f"地图 YAML 引用的图像不存在或不是普通文件: {image_path}", file=sys.stderr)
-    raise SystemExit(1)
-expected_path = (yaml_path.parent / expected_name).resolve()
-if image_path.resolve() != expected_path:
-    print(
-        f"地图 YAML 的 image 未指向同一 stem 图像: {image_name} != {expected_name}",
-        file=sys.stderr,
-    )
-    raise SystemExit(1)
-PY
-    then
+    local yaml_file="$1" expected_image="$2" validator_source
+    validator_source="$(map_content_validator_source)" || return $?
+    if ! python3 - "$yaml_file" --expected-image "$expected_image" --identity-only <<< "$validator_source"; then
         error "地图配对校验失败: ${yaml_file}"
     fi
     validate_map_content "$yaml_file" || error "地图内容不可用: ${yaml_file}"
@@ -488,60 +344,13 @@ validate_remote_map_pair() {
     local remote_dir="$1" world="$2"
     validate_world_name "$world"
     local remote_yaml="${remote_dir}/${world}.yaml"
-    local remote_pgm="${remote_dir}/${world}.pgm"
-    local yaml_arg pgm_arg
+    local yaml_arg image_arg validator_source
     yaml_arg="$(remote_path_expr "$remote_yaml")"
-    pgm_arg="$(remote_path_expr "$remote_pgm")"
-
-    # Parse the deployed YAML on the NUC instead of matching one exact text spelling. This catches
-    # missing files, malformed YAML, empty image fields, and image paths that resolve elsewhere.
-    remote_shell "python3 - ${yaml_arg} ${pgm_arg} <<'PY'
-import pathlib
-import sys
-
-try:
-    import yaml
-except ImportError:
-    print('缺少 PyYAML；请在 NUC 安装 python3-yaml', file=sys.stderr)
-    raise SystemExit(2)
-
-yaml_input = pathlib.Path(sys.argv[1])
-pgm_input = pathlib.Path(sys.argv[2])
-if yaml_input.is_symlink() or pgm_input.is_symlink():
-    print(f'远端地图 YAML/PGM 不能是符号链接: {yaml_input} / {pgm_input}', file=sys.stderr)
-    raise SystemExit(1)
-yaml_path = yaml_input.resolve()
-pgm_path = pgm_input.resolve()
-if not yaml_path.is_file() or not pgm_path.is_file() or pgm_path.stat().st_size == 0:
-    print(f'远端地图文件不完整或 PGM 为空: {yaml_path} / {pgm_path}', file=sys.stderr)
-    raise SystemExit(1)
-try:
-    with yaml_path.open(encoding='utf-8') as stream:
-        config = yaml.safe_load(stream)
-except (OSError, yaml.YAMLError) as exc:
-    print(f'远端地图 YAML 无法读取或解析: {yaml_path}: {exc}', file=sys.stderr)
-    raise SystemExit(1)
-
-if not isinstance(config, dict) or not isinstance(config.get('image'), str):
-    print(f'远端地图 YAML 缺少字符串 image 字段: {yaml_path}', file=sys.stderr)
-    raise SystemExit(1)
-image_name = config['image'].strip()
-if not image_name:
-    print(f'远端地图 YAML 的 image 字段为空: {yaml_path}', file=sys.stderr)
-    raise SystemExit(1)
-image_path = pathlib.Path(image_name)
-if not image_path.is_absolute():
-    image_path = yaml_path.parent / image_path
-if not image_path.is_file() or image_path.is_symlink():
-    print(f'远端地图 YAML 引用的图像不存在或不是普通文件: {image_path}', file=sys.stderr)
-    raise SystemExit(1)
-if image_path.resolve() != pgm_path:
-    print(
-        f'远端地图 YAML 的 image 未指向部署的 PGM: {image_name} != {pgm_path.name}',
-        file=sys.stderr,
-    )
-    raise SystemExit(1)
-PY" || return $?
+    image_arg="$(shell_quote "${world}.pgm")"
+    validator_source="$(map_content_validator_source)" || return $?
+    remote_shell "python3 - ${yaml_arg} --expected-image ${image_arg} --identity-only <<'PY_MAP_VALIDATION'
+${validator_source}
+PY_MAP_VALIDATION" || return $?
     validate_remote_map_content "$remote_yaml"
 }
 

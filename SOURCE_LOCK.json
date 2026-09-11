@@ -1,6 +1,7 @@
 {
-  "schema_version": 1,
-  "recorded_at": "2026-09-10T19:22:37.395138+08:00",
+  "schema_version": 2,
+  "file_mode_policy": "shebang-755-otherwise-644-v1",
+  "recorded_at": "2026-09-11T14:43:36.766327+08:00",
   "sources": [
     {
       "path": "src/Messages",
@@ -10,47 +11,47 @@
       "repository_dirty": true,
       "source_dirty": false,
       "file_count": 10,
-      "content_sha256": "58d9b6b49d95372bba8e9e5af1de9ac211975d70644fef6fca09df0febb7d2ca",
+      "content_sha256": "ac1183e92689685ff9f9cb02bc001a084410c5cfbbd1edfbba7d72ffcc83bde4",
       "files": {
         "CMakeLists.txt": {
           "sha256": "ee19a5594000596a231022eef406adb3eb03f4853be2a8a517434bcb3e71d796",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "package.xml": {
           "sha256": "0ede5121a10c07d894f4a840e953846a7b0510b63d8be554cf208dfa0b5b3d39",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "msg/Basehit.msg": {
           "sha256": "84dd36de9203ee018a6a8632e3cc454e6f72b3bfac97a9f852a89dfae858fe6e",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "msg/Debug.msg": {
           "sha256": "292d52ef656b80d22e992a69d6163b722908fce19798e51b873bf847118e46cb",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "msg/GimbalCmd.msg": {
           "sha256": "2badf46afe3f147c1dd1530fe72e87b3cefbf3a0835e3e64e422569be000afb4",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "msg/GimbalState.msg": {
           "sha256": "724eabfbfe68f528fe8f6ab97e237370ed4ed30de74631e930f7c602aa1582d4",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "msg/Orienta.msg": {
           "sha256": "cb8638fa3fdb752a03a9fd60a7d6a7978b3e4daa077da9af02a0d5e9d87ed2a1",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "msg/Outpost.msg": {
           "sha256": "31b528919e4d814bb9034091430e2ef5fdee34beba9a3728ae63669dbe8b222a",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "msg/SentryCmd.msg": {
           "sha256": "7a5e90a5ba4474e468094b6318b5d8ab87b81dfdb5d2dbb835c6d2333f3100c0",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "msg/Target.msg": {
           "sha256": "6b6633ad65a5adc5f0ec76b28b80ddc9b12b23d92305b8825b0b5ce7e9a837b6",
-          "executable_bits": 73
+          "executable_bits": 0
         }
       }
     },
@@ -62,395 +63,395 @@
       "repository_dirty": true,
       "source_dirty": false,
       "file_count": 97,
-      "content_sha256": "4a1efa760359baafb64a2dc8e78139dbd39a6093303f8982072d0909036a6629",
+      "content_sha256": "1766e97bb3b8417bfb0a8fdfc537d4e0088885153be1f980e444165b87b593dd",
       "files": {
         ".clang-format": {
           "sha256": "39d316067e73187125a7f222d954478052f55cd25e2831c3a44578f5f173d5c3",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         ".clang-tidy": {
           "sha256": "dd6960f5e4722bfbe1087c0c7c8fd6f4929a2684f693e64724675686bc306f2f",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         ".gitignore": {
           "sha256": "0722becabef5c682384b5cff460a0fce3efe2363b6dfaec1d9639743c7010c87",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "CHANGELOG.md": {
           "sha256": "b5abf4f88cd797a9f1cdf22c3cc0a162f7a56d60e3493fe26b944e69bf31e98c",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "CMakeLists.txt": {
           "sha256": "b0eafd309d2bf15d9ff308f056fdd6c786d72531e99b138f6f04744937081784",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "LICENSE.txt": {
           "sha256": "5d965fd1439196751d5ccad8064a51dafdb2d88548174bb5516d393c7a4c0717",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "README.md": {
           "sha256": "913650e76be102204d1d6fe6abf5ee015d07f38c8673fb709a569b3a3d49f2d1",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "package.xml": {
           "sha256": "9476d45a6722f2e05355282d7f7843ca4cbc31948fe3216db3525d622ac4a9fa",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/allocators.h": {
           "sha256": "49b554ebfc2369438fd9365b28f0453485d936437847de31a7bb770001abca55",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/cursorstreamwrapper.h": {
           "sha256": "de1a52b674c998a7581f9cb69c9310757f825595c3fef985d5d153f7ac1b6aaf",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/document.h": {
           "sha256": "6afae6a8825b03b4c6baa42a513e5a5242ac96b4c95968c07ee8bda8163eb3ff",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/encodedstream.h": {
           "sha256": "4bb5e4853943d5ead467e46b5313d95aa23645018cda93e7907a934a06cfbb26",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/encodings.h": {
           "sha256": "0201c664e471c615b5cd27d2e981cf8b21ac9c210bdf108062fb2fd9d493a501",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/filereadstream.h": {
           "sha256": "8c7d282eb32897969430f5a94178cab238433e25fa139ee74eda87eb1d42690a",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/filewritestream.h": {
           "sha256": "1db49a4cd9038f2670667e5900f346d231a0eece06ac1817f33feb63f33545b9",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/fwd.h": {
           "sha256": "2a0e024b8b6b87d1d3f50d1d0dd4656124c161fea88406265d097d613498854e",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/istreamwrapper.h": {
           "sha256": "b3c03a5826b8d8c9dfcef64eb09d8ec4a955e0c6edd38d9c3a127dbca53ec2dc",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/license.txt": {
           "sha256": "a140e5d46fe734a1c78f1a3c3ef207871dd75648be71fdda8e309b23ab8b1f32",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/memorybuffer.h": {
           "sha256": "cf661606aa41bee3466cee20174bc7454210e8aabac929b1d8e9e189fef601ab",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/memorystream.h": {
           "sha256": "8dd07eb66381de95a69c9cadce537d76c0349f913cfe183ab6243c54863c4dcf",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/ostreamwrapper.h": {
           "sha256": "366d953184777b0de0a102ef38cf56f9fc766422246f16be9af2dad8ad787054",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/pointer.h": {
           "sha256": "d74ab63c76a99a5a92418d2420cc733c22767b6d9e9a6f989689940de4f7c478",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/prettywriter.h": {
           "sha256": "e8495e521c5d726c7e2ff59b1f7eb6f08a1e0298055d1fbbc4f29f08d736360d",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/rapidjson.h": {
           "sha256": "22ffbcb054cecc5180bdb72478ab32598c9aa40421322f17923809acdcf99629",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/reader.h": {
           "sha256": "291f6d315a3617c9bd83d8b2836f9dc1e45a2a9770dcb0745f9eaaa603b715a6",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/schema.h": {
           "sha256": "473b44fcb9f88d2fa7439e1c9f86899deae44205323a7ba7709e6b4b513f01fa",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/stream.h": {
           "sha256": "58e37336dafded31177eb2381f0d553de8a5fd33c8580873de32b0e467d85677",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/stringbuffer.h": {
           "sha256": "8434f52ca786bf876b3d3d693ce8e2d399325ddf891e0437becd41ed590806e9",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/writer.h": {
           "sha256": "b42eca28a42d7b3806aaf691ee921accabcf911be6728c35fa04e14162a72bdf",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/error/en.h": {
           "sha256": "484dcd32c0b35b7a81561740fad970402c0ffcec44311381a2fb265cfe5e273c",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/error/error.h": {
           "sha256": "aa9b40b61754b227248b4b092331dbd5721ef6565d962e4c225c6c1e7974817e",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/internal/biginteger.h": {
           "sha256": "0be8375c2d39bc1f8f57b755a26569db9ed35c86d066b294911690513786afb3",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/internal/clzll.h": {
           "sha256": "93d71c879a805a8c17cfd8913cf1add4d2f25407bbf668abe1dcca6e40ebc746",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/internal/diyfp.h": {
           "sha256": "f2c45af9e73a451e5472e5dd10a7672085e9a3504d1f3ab864a5b9cc7445c1eb",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/internal/dtoa.h": {
           "sha256": "965deca8d1382c30db9e0a1d51200a4934bfe032eda3dcde10d4bdb39817c05a",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/internal/ieee754.h": {
           "sha256": "a1b4a88d5e0f633e99c7d68a34fdebc6289e6be0f0cfba452a7793166d7ea970",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/internal/itoa.h": {
           "sha256": "45c96bab2327aee5ff999167fac8f768a3a9e1003142fa68e3aee50b54d93e12",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/internal/meta.h": {
           "sha256": "a20dad578c7d714ff04029f04719df19be5835c30bf9c7028d226e67d065bf0b",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/internal/pow10.h": {
           "sha256": "7a7693969c936ddb6d036467a0f6b53def076922bb838d250eb40f12b2e2ce0e",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/internal/regex.h": {
           "sha256": "624cf078b8179a198374eebe94331aa2d8b70b08997f4e270ccfaccc90fd09b2",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/internal/stack.h": {
           "sha256": "46c4f98ff2acce64d1280458dd1224aaee9a9035eebd3462cdf31ee25a13702e",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/internal/strfunc.h": {
           "sha256": "e083b68f7bf3570653fce1e3ea0a573a75745a096dd80194e1a2fde4d7695bb8",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/internal/strtod.h": {
           "sha256": "2134c15ad40b9584ecb8e1a7f6163277a6d783574b3fb08574f88ab769b91751",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/internal/swap.h": {
           "sha256": "48ecb57c3b2ca955ad3cccdfff03835be495a56c9c5da07ab9c02f488b7d7fe1",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/msinttypes/inttypes.h": {
           "sha256": "92f53d3ba0cdebaeb20a52893f89d0c29aae5111a3a8bb555eabdd8c96e3244f",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "3rdparty/rapidjson/msinttypes/stdint.h": {
           "sha256": "515ff5e244372892293c20bbfe6a5b3dcca7265442941df31dcebdfbe2a828fe",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "Livox-SDK2/include/livox_lidar_api.h": {
           "sha256": "c11acd639acddea99cc1b29ce748374356652ced7133f7460fd6d2ad24632e5f",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "Livox-SDK2/include/livox_lidar_cfg.h": {
           "sha256": "fbeb3b91897fad5b71b169e4e4f88bfb3b4b716cecb07e45aa08569cf159e9a5",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "Livox-SDK2/include/livox_lidar_def.h": {
           "sha256": "19f29a1bff6f7d117893645f6266bf72a9cae97d673089bb4ce7411593e81f12",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "Livox-SDK2/lib/amd64/liblivox_lidar_sdk_shared.so": {
           "sha256": "44e4a3d3e9e11c91f2f32c9e075c5743a5abaaf039a3a72b1594ef389abbdf78",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "Livox-SDK2/lib/arm64/liblivox_lidar_sdk_shared.so": {
           "sha256": "0e5771174b3723e6ff3c6e370c993ad4f228e065f2e7f5d60580eb6b1bf42b28",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "cmake/version.cmake": {
           "sha256": "698b065d680a20695f2163ca5bbe601792b24069357919bee3136768d75f8f7f",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "config/HAP_config.json": {
           "sha256": "956414d48bf17af2427e2b8f3dbbeff92345f93fe81e97422f22117ea0ef3f35",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "config/MID360_config.json": {
           "sha256": "bbdcc2be470e2b5cf94af3024ce8295a87e5a9a8d7d400434bc18ec8e69fcfb6",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "config/MID360_config_local.json": {
           "sha256": "de93de05d0a1731d0d6339020b8d7ed0d5cb68a3d1204c753e8786598666b98a",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "config/display_point_cloud.rviz": {
           "sha256": "ae7cea85c28bcb532f3504994aa287ad14100048cd53b30821b73df0a1f94e61",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "config/mixed_HAP_MID360_config.json": {
           "sha256": "99895013db7bfc1d58fef1abb2d25461624ab468bce5f5c4381172f3b7d235cf",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "launch/msg_HAP_launch.py": {
           "sha256": "bb58699d0b6d344f579f5b2991db54561621ddb395e6ade8c94425c563cd9ef6",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "launch/msg_MID360_launch.py": {
           "sha256": "92fb57bce306f9c4441e22eb8bc0d7c0952829c03b5d104db76b3fa194b9f8c9",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "launch/msg_MID360_local_launch.py": {
           "sha256": "4945818d294d3db4a8d8f581f883ccd709880dcdbade42abc9a7aa755298f62c",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "launch/rviz_HAP_launch.py": {
           "sha256": "8830a8ae44da8581a3698daf340ae69391ca611fdfc52b961b692adf1ad04cb9",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "launch/rviz_MID360_launch.py": {
           "sha256": "db9cd1f0dc0caf3099bf84c1c39761a5a24609b47ba928208ae4f8670b069b8e",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "launch/rviz_mixed.py": {
           "sha256": "e4065cc13be96921da560ecf6143fc515510a063fd85c9387ecb472942c01477",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "msg/CustomMsg.msg": {
           "sha256": "f42d6709db951b1fa307e929e742c0593cbf0d1b0ff977d2ed63ad8d7cee0a96",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "msg/CustomPoint.msg": {
           "sha256": "b64b31a8edc8c8b3765d82b5d3ccd2d2e1f217b9525ef7007ab918674c619c59",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/driver_node.cpp": {
           "sha256": "2c7f77b57326a103cbfa579d4b3f802b568bd4a72ade42113829afac14c24928",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/driver_node.h": {
           "sha256": "306838f34f7e1da2ef9505696e382b1ca887b6e6c16d41b5bf91d4ceef8f761e",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/lddc.cpp": {
           "sha256": "18766fd3b6e2007f7f7a324acff40d0044a8f5a6a827c468314027405b445b04",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/lddc.h": {
           "sha256": "c0520192263b37a306c68d83171721956911cc50d53fee9ed8a1ecadbc97e634",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/lds.cpp": {
           "sha256": "d0fcd831d7172edfbf60228db4eea8aa4c77df2afe9cbf01ed2b46f698dba4bf",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/lds.h": {
           "sha256": "0e0afe350f8fd355ced5c1475d77285acc3bf09930918e401d413582f37bee9a",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/lds_lidar.cpp": {
           "sha256": "2c9fb65e52491092220931e46103c22f5e1679db99463fcc9a7ef7be7be9e051",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/lds_lidar.h": {
           "sha256": "3e2e92ee60c52872541463c46c336e1658b784a8d71d15386ea9e813e66fa6b7",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/livox_ros_driver2.cpp": {
           "sha256": "5d5279a8c3f1400773411c18fffc65482b9462e32f454948570b0637a281fe4e",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/call_back/lidar_common_callback.cpp": {
           "sha256": "065272757d9a7fd478d39da6cbb7e1fe603cf0bbc2ae5be0fb48ef924b0eb9af",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/call_back/lidar_common_callback.h": {
           "sha256": "031c9853bdbcedb2618706d59a4e57d4e8405cd0050074f53f749592a480cd0e",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/call_back/livox_lidar_callback.cpp": {
           "sha256": "fc0d73490e83f5a16b964079a8fd839306a57baf7651651f57bf09721b5b6e71",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/call_back/livox_lidar_callback.h": {
           "sha256": "3653fd4fe992d175ac3560bf5dd80a63e9bef882a43cbc809f39c39552978423",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/comm/cache_index.cpp": {
           "sha256": "16ab51eeddd59b685b102ce27a4873307948357875f8382835f3f1d2c6fd3db4",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/comm/cache_index.h": {
           "sha256": "df507b0f35a774a39b04d6a0903994ee62b5e98e3128ced2a15af0c97f0cb165",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/comm/comm.cpp": {
           "sha256": "f26fa12d24413b3ecc073267f1e1ec2f8915c9764639d85b72c51c69046c59df",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/comm/comm.h": {
           "sha256": "41f169346098eb3b816a7afaf2784de2dfa06a1eeecb875a992225526cf8ebf2",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/comm/ldq.cpp": {
           "sha256": "f667936ff72830477a58359161f7c362e80a69e93346ad1b797b01adae34c4c0",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/comm/ldq.h": {
           "sha256": "e97c61fc8c50363a8f4eba45663226973ba75551d47dd65391777339ff29cce6",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/comm/lidar_imu_data_queue.cpp": {
           "sha256": "8f1bd56f2dcf1387929cabcfcb457feb7bef689c7b7bf1944cdb5104a36a2330",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/comm/lidar_imu_data_queue.h": {
           "sha256": "d7c7bb22361a8a879267a2b44e54af7200ef6aab4e583fa3c1fd872c777242f5",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/comm/pub_handler.cpp": {
           "sha256": "0fbc3727b83330da18b9b26d1e0b007ab064245b518ee5009780185366934a45",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/comm/pub_handler.h": {
           "sha256": "172bdd17cb443e8d1623e8c89a6014a55365e18ecf16439ee3c7fd785e5d4059",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/comm/semaphore.cpp": {
           "sha256": "cccfadcf2942ed0495c7b54ffd6b40bd4fd599e32874ec09ae36ecdf02faa97e",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/comm/semaphore.h": {
           "sha256": "c1c2d2d79d1737f48fa46916f27186031246b1b46d3589379d18a49b2d397090",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/include/livox_ros_driver2.h": {
           "sha256": "bcc74748cacc9e334757533d145d0e7671c2f1a8030b236faf1d9818c44be05f",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/include/ros2_headers.h": {
           "sha256": "1d49450ea9f4d5a284c94db86e8a76a72ce118d5e3cebcbdd30d07cad12b756e",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/include/ros_headers.h": {
           "sha256": "32bac903c4da5e620529bae8d5e536c3a1eb746ca84018abc5904b1ba860d2f5",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/parse_cfg_file/parse_cfg_file.cpp": {
           "sha256": "8b7ca99f4028486df5f1494ea96ad65bb887f6a447df469a245b6c3bccd6edce",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/parse_cfg_file/parse_cfg_file.h": {
           "sha256": "85929db878329413e859adec6bd975ea0f5c4d65e99d111a566add18af7ef715",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/parse_cfg_file/parse_livox_lidar_cfg.cpp": {
           "sha256": "7047860de017ef78e0559a0cb2171aa9665505ed9ebe7123b3eb914adf60207a",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/parse_cfg_file/parse_livox_lidar_cfg.h": {
           "sha256": "05596def5ef278090a3092ab7725355027f6fc065fd8f15d22492d625f2de268",
-          "executable_bits": 73
+          "executable_bits": 0
         }
       }
     },
@@ -462,103 +463,103 @@
       "repository_dirty": true,
       "source_dirty": true,
       "file_count": 24,
-      "content_sha256": "7c3c607b90735b0eb891a83b0ed7f1f41930efaae631c6f2d0adebb82dcfe47a",
+      "content_sha256": "e09848f69fee6d56bb9a6e6c0f9ab4623cc74488515ed9c72134adb14c86fa57",
       "files": {
         ".gitignore": {
           "sha256": "7441824b463cff1f7c1caa29b07df671df7e91797bce29b36e3036e6b3f60283",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "CMakeLists.txt": {
           "sha256": "f1e52a4eda26a44ddcdb69b24aad4218be1795447cd8599ba5cc4140f5734789",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "README.md": {
           "sha256": "d13277893a1ec093f4dd6bd097373acfd5f822629c38f6ee5150c1471027d225",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "dependencies.repos": {
           "sha256": "d6d467595619bd4f37038c052917ac7b104ee6ead2a5ebd580395bf3b7f5c31d",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "package.xml": {
           "sha256": "6c947135df8bd382f856a5f9e9540ebd0107d2d37517e93d44c9b9e0dda69ae1",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "env-hooks/gazebo.dsv.in": {
           "sha256": "72d6cb8d0c3e8d2be438e5281df87d1df48a877406355ca2fc3f39127ca1b86a",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "launch/robot_description_launch.py": {
           "sha256": "a0e86311b6ad98a08c0276ba5cfd4263aee1cd3f0a2656262244a2c06daf81ed",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "params/robot_description.yaml": {
           "sha256": "4de06adacbe2c08c093699b8c1c01d8b22ab1c9e3d0a98037acf6cb7c5b1711b",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "resource/models/industrial_camera/model.config": {
           "sha256": "15a037743d3ad9acd12de28d0758d4a080be0c7aa234ccb6c86ecb8dbe2a6fed",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "resource/models/industrial_camera/model.sdf": {
           "sha256": "3fa31150130b2a68fa72814134a0eaa6457b526c0739e7b839fd4636dbfc9e76",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "resource/models/industrial_camera/model.sdf.xmacro": {
           "sha256": "1f40461cb57345f21346fb4535b5d77826a500266c39c0c389483fb015c0bb71",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "resource/models/industrial_camera/meshes/industrial_camera.dae": {
           "sha256": "d5730e29977e447affcba79662e717f5a887edefc461b9b8b16837018164558b",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "resource/models/mid360/model.config": {
           "sha256": "59f8f8d58bd84c1ec28ea95910849023347130c906e2b3de99fa820420c8992b",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "resource/models/mid360/model.sdf": {
           "sha256": "394aa3c4a1f822a912cdd78f1fdb90b5128f6f09ea54808f1db965bdb49ff98d",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "resource/models/mid360/model.sdf.xmacro": {
           "sha256": "e4d75370281553b12cc1e71a0dbe7c7b5fc8a8a27abb6ab8695be5b534647dfe",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "resource/models/mid360/meshes/mid360.dae": {
           "sha256": "95cb64c32cca351123b6069ce45e12c6be543ac1ad6a1949037dbab41192ceac",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "resource/models/rplidar_a2/model.config": {
           "sha256": "76afb4eb5c52c4962c330509efda783505525d3e7e2905d8a4ec7b813fa19d94",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "resource/models/rplidar_a2/model.sdf": {
           "sha256": "553eb16758bd1931ce09e44c46ee736c36ba5ca8bbdf9772025624a6883b2e89",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "resource/models/rplidar_a2/model.sdf.xmacro": {
           "sha256": "717dff2b751cc337c5a56bd00134de453d8d1d80a39919beb7254d33f8a933e3",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "resource/models/rplidar_a2/meshes/rplidar_a2.dae": {
           "sha256": "bf7403c84312bb6bae61aca899d3193cdbda3991646457cd14a23b80ec96781a",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "resource/xmacro/pb2025_infantry_robot.sdf.xmacro": {
           "sha256": "0cc2e9d792600a46c7138ba9867ae2ca41631a839da7d7c4e3680c49db9698d7",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "resource/xmacro/pb2025_sentry_robot.sdf.xmacro": {
           "sha256": "5b201742706252fb31bc7d06cb11e68c7dbe4c4dc5ba85e695a371cd6f762899",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "resource/xmacro/simulation_robot.sdf.xmacro": {
           "sha256": "91cf8e2ab8ebea7ff4d73858b09e17a1fda4f5d3f9df9b8eebe6a8d581578509",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "rviz/visualize_robot.rviz": {
           "sha256": "20f897561d453125e3121327e08763ec4f8ae8f4667a11fae75b5bb00ed36eac",
-          "executable_bits": 73
+          "executable_bits": 0
         }
       }
     },
@@ -570,59 +571,59 @@
       "repository_dirty": true,
       "source_dirty": false,
       "file_count": 13,
-      "content_sha256": "cdb9e1b941b4d4bc0eaa997fa2c16c720761ada75e4dee4940a717dd990344c6",
+      "content_sha256": "8f957e11197c23e178f044994228c37d78f223ee2eecd637a86a5d0807ccc8e6",
       "files": {
         "CHANGELOG.rst": {
           "sha256": "ec7a03672e81ca302eff45eb0825da4d62fa5339779788a1e55e602fa467e2a3",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "CMakeLists.txt": {
           "sha256": "bb7563b3f0549483abec1eb7c8520cd13abd3a03d5ec0a9bca14cc3dbfb68bf6",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "LICENSE": {
           "sha256": "6273b9e0f2e944f7c3f024205dab05f907ba0489fdf42c8caa61e0ddcf63be47",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "README.md": {
           "sha256": "784a5a57681553e04dd7f12e5bc6bcfbf27454f295f3f9bdd295fbc26b76006e",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "package.xml": {
           "sha256": "e7b9c0f1a688db3b51237ee16fff9a0ecf30e3f0cf1c8e202796bcce120401c7",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "include/pointcloud_to_laserscan/laserscan_to_pointcloud_node.hpp": {
           "sha256": "bf0b05dfc80fcb67b52f46a502593c2bd5b4a9db0a4f32a964f8c696dc586924",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "include/pointcloud_to_laserscan/pointcloud_to_laserscan_node.hpp": {
           "sha256": "d4c1de17c3e917d9ccd6b85976bc593a3550371feee46935cc4c0f977a1f4937",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "include/pointcloud_to_laserscan/visibility_control.h": {
           "sha256": "feb3319264011bb6964b97ae392f837cad98dc6079d6d8d44102ae00bab39409",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "launch/sample_laserscan_to_pointcloud_launch.py": {
           "sha256": "4802e8ea5264e0b273167d9e506bb8ba336d166653903d2540a9f7e541c711db",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "launch/sample_pointcloud_to_laserscan_launch.py": {
           "sha256": "d45fe2ab2ff1dfbf6dc63131a94306770ae08bb564a2f53c2d695989f6b8546a",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/dummy_pointcloud_publisher.cpp": {
           "sha256": "eece1e62fb3d21a7e63c38897e75869ef6bfe25fba978a5fa2532845bbe94e0b",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/laserscan_to_pointcloud_node.cpp": {
           "sha256": "ec70a970d22c8058cb77015c0eed11a0156054ab232e469aea1003a104a6b6d5",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/pointcloud_to_laserscan_node.cpp": {
           "sha256": "62e21f9296f8f783ae76e8bb712e55a561ef509b91074b82a2092c7505ffbb04",
-          "executable_bits": 73
+          "executable_bits": 0
         }
       }
     },
@@ -634,47 +635,47 @@
       "repository_dirty": true,
       "source_dirty": true,
       "file_count": 10,
-      "content_sha256": "04ed74a284310eddf98df1c1b7163c9def200cab2d3a4a299bd3372cbdf3421e",
+      "content_sha256": "b7226e8646d6398fa0cd71782ee4ea1e8df38ab01c886aa4d32e925c94b7985a",
       "files": {
         "CMakeLists.txt": {
           "sha256": "3fb6b307ca3e91d6463e38f7869065eff84e511a7c3092000ed61cc0b9e87e15",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "package.xml": {
           "sha256": "3aadf430d8f904d30441f5dc4997b6145f79759d1d03a179ccbee0a730a2ea82",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "config/bingguan2/decision.yaml": {
           "sha256": "b62f7985c0a4817300d70095384c9d1ad087b91567dc04e4d9e0e7814ef303e2",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "config/corridor/decision.yaml": {
           "sha256": "efc8ffc237aecf44c4e70cdca2f94fa2380aab6a6769e1759b67c148e7b88e8a",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "config/rmuc_blue/decision.yaml": {
           "sha256": "4c90e4489591115e07c8b346b515e258c20eafd999536c5404929407a2efb6a5",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "config/rmuc_red/decision.yaml": {
           "sha256": "ad1b4515a60e7d01df35c2132617d710dd0b4f1f1b57a86805ca5d19bdddff45",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "config/rmul/decision.yaml": {
           "sha256": "9df4938b2f4e7684b82d49f4c68e930fa30fc183548896f0f13c49d60b1adc6d",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "include/sentry_decision/sentry_state_machine.hpp": {
           "sha256": "d7cbb3c07c1847b66961fe0e15dc088f11c6dae807681e082f38f76130fd467e",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "launch/sentry_decision_launch.py": {
           "sha256": "57d4b9e1bd4dfe006bfbde97b97e42126ed0130e708f8821d9588e60c99341ad",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/sentry_state_machine.cpp": {
           "sha256": "12fa2b8e7d2c216540bfdfee91183b2be0169517e77b79363b565df40d262c1e",
-          "executable_bits": 73
+          "executable_bits": 0
         }
       }
     },
@@ -686,23 +687,23 @@
       "repository_dirty": true,
       "source_dirty": true,
       "file_count": 4,
-      "content_sha256": "5195d85b260b4851e2e272d13340ae3ba473570e75c2f45ffa54c22cb67c4ee0",
+      "content_sha256": "bdefc9908c715cf03d14f07fe509b29273ff7b6e6361df58f6677b6d762372ff",
       "files": {
         "CMakeLists.txt": {
           "sha256": "e592c35288d02401579b5518c86255bb675ffd1db92c9c988f685ceffcf2f5e7",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "package.xml": {
           "sha256": "2e329e1e7f9220695eeb591ccea16b8a72e457fb0617842ce11802649db3d593",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "launch/terrain_analysis.launch": {
           "sha256": "61b36711b954bf06741dd7ad195deeb2b192a71d62bf7b816aa941ac32e3ac3a",
-          "executable_bits": 73
+          "executable_bits": 0
         },
         "src/terrainAnalysis.cpp": {
           "sha256": "5cb4b06cf2211692cc84b4610ddb504c9f14d5df56ba65070ed40b58e8347eac",
-          "executable_bits": 73
+          "executable_bits": 0
         }
       }
     }

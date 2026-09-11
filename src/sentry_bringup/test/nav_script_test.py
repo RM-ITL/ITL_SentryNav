@@ -130,7 +130,7 @@ test "$(cat "$FAKE_ROOT/src/sentry_localization/maps/reality/arena.pgm")" = old-
     result = run_bash(script, env)
 
     assert result.returncode == 0, result.stderr or result.stdout
-    assert "地图图像不存在、为空或不是普通文件" in result.stdout
+    assert "地图文件不存在、为空或不是普通文件" in result.stdout + result.stderr
 
 
 def test_export_then_deploy_map_round_trip_with_fake_remote(tmp_path):
@@ -1431,7 +1431,7 @@ def test_nav_script_keeps_remote_validation_and_staging_contracts():
     assert "--protect-args" in text
     assert "remote_path_expr" in text
     assert "remote_scp_arg" in text
-    assert "python3 - ${yaml_arg} ${pgm_arg} <<'PY'" in text
+    # 远端路径安全与地图身份由实际调用测试覆盖，不锁定内嵌 Python 的文本布局。
     assert "cmd_export_map() (" in text
     assert "staging_dir=\"$(mktemp -d" in text
     assert "validate_map_pair \"$staged_yaml\" \"${world}.pgm\"" in text
