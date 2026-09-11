@@ -127,6 +127,16 @@ def test_navigation_refuses_map_replacement_during_preflight(tmp_path):
         trial.verify_planned_map(plan)
 
 
+def test_navigation_rejects_ambiguous_duplicate_image_fields(tmp_path):
+    directory = map_pair(tmp_path)
+    external = tmp_path/'trial_new.pgm'
+    external.write_bytes(b'P5\n1 1\n255\n\x00')
+    path = directory/'trial_new.yaml'
+    path.write_text('image: '+str(external)+'\n'+path.read_text())
+    with pytest.raises(ValueError, match='YAML 字段重复'):
+        trial.make_plan('navigation', 'trial_new', .41, '/dev/gimbal', tmp_path)
+
+
 def test_navigation_rejects_localization_map_from_another_overlay(tmp_path, monkeypatch):
     import ament_index_python.packages
     monkeypatch.setattr(ament_index_python.packages, 'get_package_prefix',

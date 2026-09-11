@@ -8,6 +8,8 @@ import sqlite3
 
 import yaml
 
+from map_validation import load_yaml_document
+
 RAW_TYPES = {
     '/livox/lidar': 'livox_ros_driver2/msg/CustomMsg',
     '/livox/lidar/pointcloud': 'sensor_msgs/msg/PointCloud2',
@@ -32,7 +34,7 @@ def read_metadata(directory):
     metadata = directory/'metadata.yaml'
     if metadata.is_symlink() or not metadata.is_file():
         raise ValueError('最终化 bag 必须有普通文件 metadata.yaml')
-    data = yaml.safe_load(metadata.read_text())
+    data = load_yaml_document(metadata.read_text())
     if not isinstance(data, dict) or not isinstance(data.get('rosbag2_bagfile_information'), dict):
         raise ValueError('缺少 rosbag2_bagfile_information 字段映射')
     info = data['rosbag2_bagfile_information']

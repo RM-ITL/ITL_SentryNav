@@ -116,6 +116,17 @@ def test_metadata_counts_do_not_override_database_counts(tmp_path):
     assert sum(result['消息数'].values()) == 4
 
 
+def test_duplicate_manifest_fields_cannot_select_different_native_shards(tmp_path):
+    shard(tmp_path/'bag_0.db3', RAW_TYPES.items())
+    metadata(tmp_path)
+    path = tmp_path/'metadata.yaml'
+    path.write_text(path.read_text().replace('"relative_file_paths":',
+        '"relative_file_paths": ["stale.db3"], "relative_file_paths":', 1))
+    result = inspect(tmp_path)
+    assert not result['通过'] and not result['消息数']
+    assert any('YAML 字段重复' in error for error in result['错误'])
+
+
 def test_declared_symlink_cannot_import_external_shard(tmp_path):
     bag = tmp_path/'bag'
     bag.mkdir()

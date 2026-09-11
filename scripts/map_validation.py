@@ -10,6 +10,28 @@ import sys
 import yaml
 
 
+class _UniqueKeySafeLoader(yaml.SafeLoader):
+    """拒绝重复字段，避免 PyYAML 与 yaml-cpp 分别选末值和首值。"""
+
+    def construct_mapping(self, node, deep=False):
+        self.flatten_mapping(node)
+        result = {}
+        for key_node, value_node in node.value:
+            key = self.construct_object(key_node, deep=deep)
+            try:
+                if key in result:
+                    raise ValueError('YAML 字段重复：'+str(key))
+                result[key] = self.construct_object(value_node, deep=deep)
+            except TypeError as error:
+                raise ValueError('YAML 字段名称不能是集合类型') from error
+        return result
+
+
+def load_yaml_document(source):
+    """地图和 bag 共用无重复字段的安全 YAML 读取，保持 Python/C++ 解释一致。"""
+    return yaml.load(source, Loader=_UniqueKeySafeLoader)
+
+
 def number(value, name):
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         raise ValueError(name + ' 必须是有限数')
@@ -90,7 +112,7 @@ def map_identity(yaml_path, expected_image=None, source_directory=None):
     checked_file(yaml_path, source_directory)
     yaml_data = yaml_path.read_bytes()
     try:
-        config = yaml.safe_load(yaml_data.decode('utf-8'))
+        config = load_yaml_document(yaml_data.decode('utf-8'))
     except (UnicodeError, yaml.YAMLError) as error:
         raise ValueError('地图 YAML 无法读取或解析：'+str(error)) from error
     if not isinstance(config, dict):

@@ -74,6 +74,20 @@ def test_missing_required_metadata_is_rejected(tmp_path, missing):
     path.write_text(yaml.safe_dump(config))
     assert validate(path).returncode != 0
 
+@pytest.mark.parametrize('remote', [False, True])
+@pytest.mark.parametrize('field', ['image', 'resolution'])
+def test_duplicate_fields_cannot_change_native_map_loading(tmp_path, remote, field):
+    path = pair(tmp_path, b'P5\n1 1\n255\n\xfe')
+    outside = tmp_path/'outside/arena.pgm'
+    outside.parent.mkdir()
+    outside.write_bytes(b'P5\n1 1\n255\n\x00')
+    first_value = str(outside) if field == 'image' else '1.0'
+    # yaml-cpp 取这个首值，旧 PyYAML 校验会接受后面的另一值。
+    path.write_text(field+': '+first_value+'\n'+path.read_text())
+    result = validate(path, remote)
+    assert result.returncode != 0
+    assert 'YAML 字段重复' in result.stdout+result.stderr
+
 def test_bad_local_commit_preserves_old_real_map(tmp_path):
     target = pair(tmp_path/"target", b"P5\n1 1\n255\n\xfe")
     old_yaml, old_pgm = target.read_bytes(), target.with_suffix(".pgm").read_bytes()
