@@ -29,6 +29,7 @@ from launch.actions import (
     DeclareLaunchArgument,
     GroupAction,
     IncludeLaunchDescription,
+    LogInfo,
 )
 from launch.conditions import IfCondition, UnlessCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
@@ -112,6 +113,8 @@ def generate_launch_description() -> LaunchDescription:
             description="首轮低速验证：XY 到点，末级平移模长不超过 0.35 m/s，禁止独立自旋。",
         ),
         DeclareLaunchArgument("use_odin", default_value="false"),
+        DeclareLaunchArgument("start_livox_driver", default_value="true",
+                              description="启动实体 Livox 驱动；仅离线回放/隔离 smoke 关闭，传感器校验仍保留。"),
         DeclareLaunchArgument("use_rviz", default_value="false"),
         DeclareLaunchArgument(
             "localization_mode",
@@ -247,6 +250,7 @@ def generate_launch_description() -> LaunchDescription:
                 [FindPackageShare("sentry_sensor_pipeline"), "launch", "livox_driver.launch.py"]
             )
         ),
+        condition=IfCondition(LaunchConfiguration("start_livox_driver")),
     )
 
     localization_group = GroupAction(
@@ -370,6 +374,8 @@ def generate_launch_description() -> LaunchDescription:
     return LaunchDescription(
         [
             *args,
+            LogInfo(msg="use_odin 为兼容参数，不会启动副链；请显式使用 sentry_odin_overlay。",
+                    condition=IfCondition(LaunchConfiguration("use_odin"))),
             rsp_launch,
             cmd_vel_adapter,
             safety_gate,

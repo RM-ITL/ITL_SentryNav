@@ -24,7 +24,7 @@ ROOT_FILES = ('nav.sh', 'README.md', 'MANIFEST.md', 'SOURCE_LOCK.json', '.gitign
 def inventory(root):
     files = {}
     candidates = [root/name for name in ROOT_FILES if (root/name).is_file()]
-    for name in ('src', 'scripts', 'tools', 'assets'):
+    for name in ('src', 'scripts', 'config', 'tools', 'assets'):
         base = root/name
         if not base.is_dir():
             continue

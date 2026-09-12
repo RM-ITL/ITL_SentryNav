@@ -13,7 +13,7 @@ terrain 离地切片使用 intensity；投影先输出 `/mapping/scan_raw`，再
 建图使用独立 `mapping_terrain.yaml`，按不超过 0.60 m 的整车高度加 0.05 m 余量，
 统一近远场窗口。近场来源失效时暂停整帧，SLAM 按最高 5 Hz 接收静止扫描。
 地图保存需要显式设置 `--free 0.196`，防止当前 Humble 将 PGM 未知色重载为空闲；完整
-命令见建图指南第 7 节。
+命令见本地 `docs/guide/10-录包建图与导航.md`。
 `nav.sh` 会在地图配对检查后解码 P2/P5 像素并校验元数据，损坏文件不会作为有效新图提交。
 
 `slam:=true` 时 `world` 不生效。该分支启动 lio-only `localization` 提供
@@ -41,6 +41,10 @@ Point-LIO/pose_adapter TF，但不启动 `sisyphus_bringup`、Nav2 或 bridge；
 新车首轮使用仓库 `nav.sh first-trial` 包装入口，内部仍调用 competition。它固定 inverted_520、
 首轮低速与零自旋，强制填写半径和 trial_ 新地图名。导航先保持末级零速，实际栈的预检通过后
 才解除启动保持；超时或查询失败停止本次启动。建图阶段仍由人工遥控，本入口不限制遥控速度。
+入口直接展示预检失败项、观测值/要求值和证据位置，报告缺失/损坏或总结果与逐项结果矛盾不能放行。
+`nav.sh record` 转交现有实车录制器；`doctor` 默认只查本机环境/来源，显式 runtime 模式复用运行预检。
+`nav.sh verify` 区分静态、包级、旧 mock、主链无输入和完整仿真；quick/full 的历史映射在帮助中列明。
+主链无输入验证显式关闭 `start_livox_driver` 并保持 mock/零速，只证明加载与接线。
 持久 DDS 的模板在 `config/fastdds_unicast.xml`，由 `scripts/fastdds_profile.py` 显式生成，
 `nav.sh local-rviz` 默认组播，显式 peer/profile 时打印文件路径、哈希与 peer 并拒绝丢失文件。
 

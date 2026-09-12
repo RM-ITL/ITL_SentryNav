@@ -162,7 +162,8 @@ def test_navigation_never_releases_hold_before_successful_readiness(tmp_path, mo
 +    value=os.environ['TRIAL_TEST_PASS']=='1'
 +    if os.environ.get('TRIAL_TEST_SWAP'):
 +        Path(os.environ['TRIAL_TEST_SWAP']).write_bytes(b'P5'+bytes([10])+b'1 1'+bytes([10])+b'255'+bytes([10,0]))
-+    Path(sys.argv[sys.argv.index('--output')+1]).write_text(json.dumps({'软件预检通过':value}))
++    Path(sys.argv[sys.argv.index('--output')+1]).write_text(json.dumps({'软件预检通过':value,
++        '检查':[{'项目':'输入新鲜度','通过':value,'详情':{'实际':value,'要求':True}}]}))
 +    sys.exit(0 if value else 1)
 +'''.replace('\n+', '\n'))
     (binary/'ros2').chmod(0o755)

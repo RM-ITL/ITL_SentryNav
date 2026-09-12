@@ -14,10 +14,12 @@ HEAD/dirty 是未独立核验的来源声明，结果显式报告这一区别。
 0644；不继承挂载盘统一赋予的执行位。来源锁的 executable_bits 记录该规范值，冻结归档也实际
 写入该模式。重建目录默认另核对实际执行位；仅源盘不支持 POSIX 权限时可显式跳过，交付检查不得跳过。
 
-`small_gicp` 的 FetchContent 默认来源已固定到当前干净缓存的
-`78f2e7a221720625eb95271ad9da21a04fb77f86`。冻结与内容核验入口为
-`scripts/freeze_workspace.py`，归档实际源码、配置、地图和解引用依赖；系统 Humble、Livox SDK
-及显式 `FETCHCONTENT_SOURCE_DIR_SMALL_GICP` 的现场副本仍需在部署环境核验。
+`small_gicp` 的固定来源由 `src/small_gicp_relocalization/cmake/small_gicp_revision.cmake`
+统一声明（当前为 `78f2e7a221720625eb95271ad9da21a04fb77f86`）；远程 build 和 CMake 共用
+`check_small_gicp.py` 核验所选目录的 revision/dirty，显式 `FETCHCONTENT_SOURCE_DIR_SMALL_GICP` 也须通过。
+机器配置在 `config/machines/`，覆盖顺序为命令参数、环境变量、选定 JSON、通用默认值。
+冻结与内容核验入口为 `scripts/freeze_workspace.py`，归档实际源码、机器配置、地图和解引用依赖；
+系统 Humble 与 Livox SDK 仍需由环境提供。本地 docs/guide 不进入 Git、冻结清单或代码同步。
 
 ## 真源码
 

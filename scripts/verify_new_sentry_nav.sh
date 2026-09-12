@@ -1,192 +1,170 @@
 #!/usr/bin/env bash
 set -euo pipefail
-
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WS_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-PARENT_ROOT="$(cd "${WS_ROOT}/.." && pwd)"
-if [[ -d "${PARENT_ROOT}/.sisyphus" ]]; then
-  EVIDENCE_DIR="${PARENT_ROOT}/.sisyphus/evidence"
-else
-  EVIDENCE_DIR="${WS_ROOT}/.sisyphus/evidence"
-fi
 DIAG_DIR="${WS_ROOT}/src/sentry_diagnostics"
-DIAG_IGNORE="${DIAG_DIR}/COLCON_IGNORE"
-DIAG_IGNORE_HOLD="${DIAG_DIR}/COLCON_IGNORE.full-verify-disabled.$$"
 
 usage() {
   cat <<'USAGE'
-Usage: verify_new_sentry_nav.sh --quick|--full|--help
+用法: verify_new_sentry_nav.sh <层次> [包名...]
+  --static       来源锁、opt-in 边界、构建图、主入口与旧 mock 参数显示；不启动节点
+  --packages <包...>  运行指定已构建包的测试，逐包收集结果
+  --mock-smoke   旧 sim_nav 的进程存活、mock 状态与时间推进；不代表导航
+  --main-smoke   competition 无雷达输入、mock 串口、启动保持下的接线与零速
+  --simulation  完整仿真链的六项判据：高度、地形几何、时间戳、导航闭环、绕障、安全门
+  --diagnostics 独立 staging 中构建/测试可选诊断；保留源码 COLCON_IGNORE
+  --quick        兼容映射：--static + --mock-smoke
+  --full         兼容映射：--diagnostics + --quick（不是完整仿真）
+  -h, --help     显示帮助，不执行检查
 
-  --quick  Run default graph, launch argument, static, and safe mock checks.
-  --full   Temporarily enable sentry_diagnostics, build/test it, then run graph and mock checks.
-  --help   Show this help.
+结果写入 outputs/verification/<时间_PID>/；可用 SENTRY_VERIFY_OUTPUT_ROOT 指定父目录。
+运行检查使用独立域 SENTRY_VERIFY_DOMAIN_ID（默认 223）与 localhost，不连接硬件。
+各层独立报告覆盖范围；仿真六项不包含长时漂移、独立 IMU 或云台专项。
 USAGE
 }
 
-die() {
-  printf 'ERROR: %s\n' "$1" >&2
-  exit 1
-}
-
+die() { printf 'ERROR: %s\n' "$1" >&2; return 1; }
 setup_ros() {
-  unset COLCON_CURRENT_PREFIX
-  unset AMENT_CURRENT_PREFIX
+  unset COLCON_CURRENT_PREFIX AMENT_CURRENT_PREFIX
   set +u
-  # shellcheck source=/dev/null
   source /opt/ros/humble/setup.bash
   set -u
 }
-
 setup_workspace() {
   setup_ros
-  if [[ -f "${WS_ROOT}/install/setup.bash" ]]; then
-    set +u
-    # shellcheck source=/dev/null
-    source "${WS_ROOT}/install/setup.bash"
-    set -u
-  fi
-}
-
-require_file() {
-  [[ -f "$1" ]] || die "required file is missing: $1"
-}
-
-require_contains() {
-  local file="$1"
-  local pattern="$2"
-  if ! grep -Eq "$pattern" "$file"; then
-    die "expected pattern not observed in ${file}: ${pattern}"
-  fi
-}
-
-run_default_graph_check() {
-  local graph_file="${EVIDENCE_DIR}/task-12-colcon-graph.txt"
-  mkdir -p "${EVIDENCE_DIR}"
-  colcon graph --packages-up-to sentry_bringup > "${graph_file}"
-  if grep -q "sentry_diagnostics" "${graph_file}"; then
-    die "default bringup graph includes opt-in diagnostics"
-  fi
-  printf 'PASS: default bringup graph excludes sentry_diagnostics\n' >> "${graph_file}"
-  printf 'OVERALL: PASS\n' >> "${graph_file}"
-  printf 'PASS: default bringup graph excludes sentry_diagnostics\n'
+  [[ -f "${WS_ROOT}/install/local_setup.bash" ]] || { die '本工作区尚未安装，请先构建'; return 1; }
+  set +u
+  source "${WS_ROOT}/install/local_setup.bash"
+  set -u
 }
 
 run_static_checks() {
-  require_file "${DIAG_IGNORE}"
-  require_file "${DIAG_DIR}/package.xml"
-  require_file "${DIAG_DIR}/CMakeLists.txt"
-
-  # sentry_diagnostics 是 opt-in 验证工具包：除它自身外，任何本地包的 manifest 都不
-  # 得引用它，否则启停 COLCON_IGNORE 会改变该包的构建/运行图。这里动态扫描 src/ 下
-  # 全部 package.xml，不维护硬编码包名清单——旧清单里的 sentry_nav2 早已不存在，
-  # grep 对缺失文件返回非零导致该项被静默跳过，这条检查空转了很久才被发现。
-  local offender
-  offender="$(
-    grep -l "sentry_diagnostics" "${WS_ROOT}"/src/*/package.xml 2>/dev/null \
-      | grep -v -F "${DIAG_DIR}/package.xml" || true
-  )"
-  if [[ -n "${offender}" ]]; then
-    die "package manifest references opt-in sentry_diagnostics: ${offender}"
+  python3 "${WS_ROOT}/scripts/check_source_lock.py" --workspace "${WS_ROOT}"
+  python3 - "${WS_ROOT}" <<'PY'
+from pathlib import Path
+import sys
+import xml.etree.ElementTree as ET
+root=Path(sys.argv[1]); optional={'sentry_diagnostics','sentry_odin_overlay'}
+for name in optional:
+    assert (root/'src'/name/'COLCON_IGNORE').is_file(), name+' 必须保持 opt-in'
+for manifest in (root/'src').glob('*/package.xml'):
+    if manifest.parent.name in optional: continue
+    tree=ET.parse(manifest)
+    for element in tree.getroot():
+        assert not ('depend' in element.tag and element.text in optional), str(manifest)+' 引入 opt-in 包'
+print('PASS: opt-in 源码与依赖边界')
+PY
+  colcon graph --base-paths "${WS_ROOT}/src" --packages-up-to sentry_bringup > "${EVIDENCE_DIR}/graph.txt"
+  if grep -Eq 'sentry_diagnostics|sentry_odin_overlay' "${EVIDENCE_DIR}/graph.txt"; then
+    die '默认构建图含 opt-in 包'; return 1
   fi
-  printf 'PASS: sentry_diagnostics remains opt-in and absent from every package manifest\n'
-}
-
-run_show_args_check() {
-  local show_args_log
-  show_args_log="$(mktemp)"
-  ros2 launch sentry_bringup sim_nav.launch.py --show-args > "${show_args_log}" 2>&1
-  require_contains "${show_args_log}" "use_serial"
-  require_contains "${show_args_log}" "use_odin"
-  require_contains "${show_args_log}" "mock_serial"
-  require_contains "${show_args_log}" "false"
-  require_contains "${show_args_log}" "true"
-  rm -f "${show_args_log}"
-  printf 'PASS: sim_nav launch arguments expose safe defaults\n'
+  local launch
+  for launch in competition sim_nav; do
+    ros2 launch sentry_bringup "${launch}.launch.py" --show-args > "${EVIDENCE_DIR}/${launch}_args.txt" 2>&1
+    grep -q 'mock_serial' "${EVIDENCE_DIR}/${launch}_args.txt" || { die '参数显示缺少串口契约'; return 1; }
+  done
+  printf 'PASS: 静态来源/图/主入口参数；未启动业务节点\n'
 }
 
 run_mock_launch_check() {
-  local launch_log
-  local status_code
-  launch_log="$(mktemp)"
-  set +e
-  timeout 8s ros2 launch sentry_bringup sim_nav.launch.py use_serial:=false use_odin:=false mock_serial:=true > "${launch_log}" 2>&1
-  status_code=$?
-  set -e
-  if [[ "${status_code}" -ne 0 && "${status_code}" -ne 124 ]]; then
-    cat "${launch_log}" >&2
-    die "safe mock launch exited unexpectedly"
-  fi
-  require_contains "${launch_log}" "sentry_bridge|twist_transformer|frame_publisher"
-  rm -f "${launch_log}"
-  printf 'PASS: safe mock launch starts without hardware opt-in\n'
+  python3 "${WS_ROOT}/scripts/launch_smoke.py" --scene mock --duration 10 \
+    --output "${EVIDENCE_DIR}/mock_smoke.json"
+}
+run_main_smoke() {
+  python3 "${WS_ROOT}/scripts/launch_smoke.py" --scene main --duration 15 \
+    --output "${EVIDENCE_DIR}/main_smoke.json"
+}
+run_package_tests() {
+  local package
+  for package in "$@"; do
+    [[ -d "${WS_ROOT}/build/${package}" ]] || { die "包未构建: ${package}"; return 1; }
+  done
+  colcon test --base-paths "${WS_ROOT}/src" --packages-select "$@" --return-code-on-test-failure --event-handlers console_direct+
+  for package in "$@"; do
+    colcon test-result --verbose --test-result-base "${WS_ROOT}/build/${package}"
+    python3 - "${WS_ROOT}/build/${package}" <<'PY'
+from pathlib import Path
+import sys
+import xml.etree.ElementTree as ET
+root=Path(sys.argv[1])/'test_results'
+count=sum(len(ET.parse(path).getroot().findall('.//testcase')) for path in root.rglob('*.xml'))
+if not count:
+    raise SystemExit('未取得任何用例结果，不能将空测试集报告为通过：'+str(root))
+print('已记录的包级用例数：',count)
+PY
+  done
+}
+run_diagnostics() {
+  local staging="${EVIDENCE_DIR}/diagnostics"
+  mkdir -p "${staging}/src/sentry_diagnostics"
+  rsync -a --exclude=COLCON_IGNORE --exclude=build --exclude=install --exclude=log \
+    "${DIAG_DIR}/" "${staging}/src/sentry_diagnostics/"
+  colcon --log-base "${staging}/log" build --base-paths "${staging}/src" \
+    --build-base "${staging}/build" --install-base "${staging}/install" \
+    --packages-select sentry_diagnostics --event-handlers console_direct+
+  colcon --log-base "${staging}/log" test --base-paths "${staging}/src" \
+    --build-base "${staging}/build" --install-base "${staging}/install" \
+    --packages-select sentry_diagnostics --return-code-on-test-failure --event-handlers console_direct+
+  colcon test-result --verbose --test-result-base "${staging}/build/sentry_diagnostics"
+  printf 'PASS: 独立诊断 staging，源码 opt-in 状态未改变\n'
 }
 
-check_manifest_drift() {
-  python3 "${WS_ROOT}/scripts/check_source_lock.py" --workspace "${WS_ROOT}"
-}
-
-restore_diag_ignore() {
-  if [[ -f "${DIAG_IGNORE_HOLD}" ]]; then
-    mv "${DIAG_IGNORE_HOLD}" "${DIAG_IGNORE}"
-  elif [[ ! -f "${DIAG_IGNORE}" ]]; then
-    : > "${DIAG_IGNORE}"
-  fi
-}
-
-run_quick() {
-  mkdir -p "${EVIDENCE_DIR}"
-  setup_workspace
-  {
-    check_manifest_drift
-    run_static_checks
-    run_default_graph_check
-    run_show_args_check
-    run_mock_launch_check
-    printf 'OVERALL: PASS\n'
-  } | tee "${EVIDENCE_DIR}/task-12-quick-verify.txt"
-}
-
-run_full() {
-  mkdir -p "${EVIDENCE_DIR}"
-  trap restore_diag_ignore EXIT
-  if [[ -f "${DIAG_IGNORE}" ]]; then
-    mv "${DIAG_IGNORE}" "${DIAG_IGNORE_HOLD}"
-  fi
-
-  setup_ros
-  {
-    colcon build --packages-select sentry_diagnostics --event-handlers console_direct+
-    printf 'PASS: built sentry_diagnostics\n'
-    colcon test --packages-select sentry_diagnostics --event-handlers console_direct+
-    printf 'PASS: tested sentry_diagnostics\n'
-    colcon test-result --verbose --test-result-base "${WS_ROOT}/build/sentry_diagnostics"
-    printf 'PASS: collected sentry_diagnostics test results\n'
-    setup_workspace
-    run_default_graph_check
-    run_show_args_check
-    run_mock_launch_check
-    check_manifest_drift
-    printf 'OVERALL: PASS\n'
-  } | tee "${EVIDENCE_DIR}/task-12-full-verify.txt"
-}
-
-main() {
-  cd "${WS_ROOT}"
-  case "${1:-}" in
-    --quick)
-      run_quick
-      ;;
-    --full)
-      run_full
-      ;;
-    --help|-h)
-      usage
-      ;;
-    *)
-      usage >&2
-      exit 2
-      ;;
+run_layer() {
+  case "$1" in
+    --static) run_static_checks ;;
+    --packages) shift; run_package_tests "$@" ;;
+    --mock-smoke) run_mock_launch_check ;;
+    --main-smoke) run_main_smoke ;;
+    --simulation) python3 "${WS_ROOT}/scripts/simulation_suite.py" --output "${EVIDENCE_DIR}" ;;
+    --diagnostics) run_diagnostics ;;
+    --quick) run_static_checks; run_mock_launch_check ;;
+    --full) run_diagnostics; run_static_checks; run_mock_launch_check ;;
   esac
 }
 
-main "$@"
+main() {
+  local mode="${1:-}" argument status
+  local -a pipeline_status
+  for argument in "$@"; do
+    if [[ "$argument" == --help || "$argument" == -h ]]; then usage; return 0; fi
+  done
+  case "$mode" in
+    --packages)
+      (( $# >= 2 )) || { usage >&2; return 2; }
+      for argument in "${@:2}"; do
+        [[ "$argument" =~ ^[A-Za-z][A-Za-z0-9_]*$ ]] || { usage >&2; return 2; }
+      done ;;
+    --static|--mock-smoke|--main-smoke|--simulation|--diagnostics|--quick|--full)
+      (( $# == 1 )) || { usage >&2; return 2; } ;;
+    *) usage >&2; return 2 ;;
+  esac
+  cd "${WS_ROOT}"
+  EVIDENCE_DIR="${SENTRY_VERIFY_OUTPUT_ROOT:-${WS_ROOT}/outputs/verification}/$(date +%Y%m%d_%H%M%S)_$$"
+  mkdir -p "${EVIDENCE_DIR}"
+  printf '验证层次: %s\n证据: %s\n' "$mode" "$EVIDENCE_DIR"
+  export ROS_DOMAIN_ID="${SENTRY_VERIFY_DOMAIN_ID:-223}" ROS_LOCALHOST_ONLY=1
+  export ROS_LOG_DIR="${EVIDENCE_DIR}/ros_logs"
+  if [[ "$mode" == --diagnostics ]]; then setup_ros; else setup_workspace; fi
+  # 用子 shell 的 errexit 保留每一步的失败，不让 tee 或复合命令掩盖退出码。
+  set +e
+  (set -e; run_layer "$@") 2>&1 | tee "${EVIDENCE_DIR}/result.log"
+  pipeline_status=("${PIPESTATUS[@]}")
+  status=${pipeline_status[0]}
+  (( status != 0 || pipeline_status[1] == 0 )) || status=${pipeline_status[1]}
+  set -e
+  python3 - "${WS_ROOT}" "${EVIDENCE_DIR}" "$mode" "$status" <<'PY'
+from pathlib import Path
+from datetime import datetime
+import json,subprocess,sys
+root,output,layer,status=sys.argv[1:]
+report={'layer':layer,'status':int(status),'passed':int(status)==0,
+        'finished_at':datetime.now().astimezone().isoformat(),
+        'git_head':subprocess.check_output(['git','-C',root,'rev-parse','HEAD'],text=True).strip(),
+        'git_dirty':bool(subprocess.check_output(['git','-C',root,'status','--porcelain'],text=True).strip())}
+(Path(output)/'summary.json').write_text(json.dumps(report,ensure_ascii=False,indent=2)+'\n')
+print(('PASS' if report['passed'] else 'FAIL')+': '+layer+'；仅覆盖该层列明的检查。')
+PY
+  return "$status"
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then main "$@"; fi

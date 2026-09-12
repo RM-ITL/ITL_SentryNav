@@ -22,15 +22,37 @@ ament_auto_find_build_dependencies()
 
 # Add small_gicp dependency
 include(FetchContent)
+include(cmake/small_gicp_revision.cmake)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
 # If the source was fetched before, reuse the local cache and skip any remote git update.
 set(FETCHCONTENT_UPDATES_DISCONNECTED ON)
 FetchContent_Declare(
   small_gicp
   GIT_REPOSITORY https://github.com/koide3/small_gicp.git
   # 固定当前已构建并验证的来源，避免干净构建随 master 更新而换算法实现。
-  GIT_TAG "78f2e7a221720625eb95271ad9da21a04fb77f86"
+  GIT_TAG "${ITL_SMALL_GICP_REVISION}"
 )
+function(verify_small_gicp_source source_dir)
+  execute_process(
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_small_gicp.py"
+      --path "${source_dir}"
+    RESULT_VARIABLE small_gicp_check_result
+    OUTPUT_VARIABLE small_gicp_check_output
+    ERROR_VARIABLE small_gicp_check_error
+  )
+  if(NOT small_gicp_check_result EQUAL 0)
+    message(FATAL_ERROR "${small_gicp_check_output}\n${small_gicp_check_error}")
+  endif()
+  message(STATUS "Verified small_gicp: ${small_gicp_check_output}")
+endfunction()
+# 本地覆盖先验证，再允许依赖的 CMake 运行；在线获取仍固定到同一提交。
+if(FETCHCONTENT_SOURCE_DIR_SMALL_GICP)
+  verify_small_gicp_source("${FETCHCONTENT_SOURCE_DIR_SMALL_GICP}")
+endif()
 FetchContent_MakeAvailable(small_gicp)
+if(NOT FETCHCONTENT_SOURCE_DIR_SMALL_GICP)
+  verify_small_gicp_source("${small_gicp_SOURCE_DIR}")
+endif()
 
 ###########
 ## Build ##

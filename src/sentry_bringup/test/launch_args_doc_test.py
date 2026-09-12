@@ -11,6 +11,7 @@
 文档，测试就红。做法对标 `sentry_simulation` 的 SDF-URDF 几何一致性测试。
 """
 
+import ast
 import re
 from pathlib import Path
 
@@ -100,19 +101,18 @@ def test_doc_default_values_match_code():
     )
 
 
-def test_use_odin_is_still_a_declared_but_unread_argument():
-    """LAUNCH_ARGS.md 明确声称 use_odin 只声明不读取，把这个声称也钉住。
-
-    若将来真的给 use_odin 接了线，这条会失败，提醒同步修文档——否则文档会反过来
-    误导别人"传了没用"。
-    """
-    text = LAUNCH_FILE.read_text(encoding="utf-8")
-    reads = re.findall(r'LaunchConfiguration\(\s*"use_odin"\s*\)', text)
-
-    assert not reads, (
-        "use_odin 现在被读取了，但 LAUNCH_ARGS.md 仍写着它是「只声明不读取」的死参数。"
-        " 请更新文档的「死参数」一节，并同步 docs/guide/ 里相关描述。"
-    )
+def test_use_odin_only_controls_a_notice_not_hardware():
+    """兼容开关可以提示正确入口，但不能悄悄启用默认隔离的 Odin。"""
+    for name in ('competition.launch.py', 'sim_nav.launch.py'):
+        tree = ast.parse((LAUNCH_FILE.parent/name).read_text())
+        reads = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
+                 and isinstance(node.func, ast.Name) and node.func.id == 'LaunchConfiguration'
+                 and node.args and isinstance(node.args[0], ast.Constant) and node.args[0].value == 'use_odin']
+        notices = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
+                   and isinstance(node.func, ast.Name) and node.func.id == 'LogInfo']
+        assert len(reads) == 1
+        assert any(reads[0] in list(ast.walk(notice)) for notice in notices)
+    assert '不启动副链' in DOC_FILE.read_text()
 
 
 def test_doc_declares_its_own_verification_metadata():

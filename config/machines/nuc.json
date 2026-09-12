@@ -1,0 +1,7 @@
+{
+  "user": "shaobing",
+  "host": "192.168.8.117",
+  "workspace": "~/ros_ws/ITL_SentryNav",
+  "ros_setup": "/opt/ros/humble/setup.bash",
+  "small_gicp_dir": "~/ros_ws/_vendor/ITL_SentryNav/small_gicp_78f2e7a"
+}

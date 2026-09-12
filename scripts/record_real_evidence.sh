@@ -3,4 +3,4 @@
 # 只管理录制和只读证据，不启动或停止建图、导航或其他业务节点。
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-exec python3 "$SCRIPT_DIR/record_real_evidence.py" "$@"
+exec python3 -B "$SCRIPT_DIR/record_real_evidence.py" "$@"

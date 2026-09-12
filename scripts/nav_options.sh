@@ -1,0 +1,172 @@
+# nav.sh 的参数边界。解析和 dry-run 不调用远端，也不创建运行目录。
+
+NAV_MACHINE="${SENTRY_MACHINE:-nuc}"
+NAV_CONFIG_FLAGS=()
+NAV_BUILD_SELECTION=()
+NAV_ARGS=()
+NAV_DRY_RUN=false
+
+nav_usage_error() {
+    printf '参数错误: %s\n执行 ./nav.sh %s --help 查看用法。\n' "$1" "${NAV_COMMAND:-help}" >&2
+    return 2
+}
+
+load_machine_settings() {
+    local config
+    local -a values
+    config="$(python3 -B "${NAV_SCRIPT_DIR}/scripts/machine_config.py" --lines \
+        --machine "$NAV_MACHINE" "${NAV_CONFIG_FLAGS[@]}")" || return $?
+    mapfile -t values <<< "$config"
+    [[ ${#values[@]} == 5 ]] || { nav_usage_error '机器配置输出不完整'; return 2; }
+    NUC_USER="${values[0]}"
+    NUC_HOST="${values[1]}"
+    NUC_WS="${values[2]}"
+    NUC_ROS_SETUP="${values[3]}"
+    NUC_SMALL_GICP_DIR="${values[4]}"
+    NUC="${NUC_USER}@${NUC_HOST}"
+}
+
+parse_nav_options() {
+    local option count selection=''
+    while (( $# )); do
+        case "$1" in
+            --machine|--user|--host|--workspace|--ros-setup|--small-gicp-dir)
+                option="$1"
+                [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || {
+                    nav_usage_error "$option 缺少值"; return 2;
+                }
+                case "$NAV_COMMAND" in
+                    ssh|sync-code|build|migrate|pull-slam|export-map|deploy-map|activate-slam) ;;
+                    *) nav_usage_error "$NAV_COMMAND 不接受机器配置参数"; return 2 ;;
+                esac
+                if [[ "$option" == --machine ]]; then NAV_MACHINE="$2"
+                else NAV_CONFIG_FLAGS+=("$option" "$2"); fi
+                shift 2 ;;
+            --packages-select|--packages-up-to)
+                [[ "$NAV_COMMAND" == build || "$NAV_COMMAND" == migrate ]] || {
+                    nav_usage_error '包选择只用于 build/migrate'; return 2;
+                }
+                [[ -z "$selection" ]] || { nav_usage_error '只能指定一次包选择方式'; return 2; }
+                selection="$1"; NAV_BUILD_SELECTION+=("$1"); shift; count=0
+                while (( $# )) && [[ "$1" != -* ]]; do
+                    [[ "$1" =~ ^[A-Za-z][A-Za-z0-9_]*$ ]] || {
+                        nav_usage_error "非法包名: $1"; return 2;
+                    }
+                    NAV_BUILD_SELECTION+=("$1"); ((count+=1)); shift
+                done
+                (( count > 0 )) || { nav_usage_error "$selection 至少需要一个包名"; return 2; } ;;
+            --dry-run)
+                case "$NAV_COMMAND" in
+                    sync-code|build|migrate|pull-slam|export-map|deploy-map|activate-slam) NAV_DRY_RUN=true ;;
+                    *) nav_usage_error "$NAV_COMMAND 不支持 --dry-run"; return 2 ;;
+                esac
+                shift ;;
+            --dds-peer|--dds-profile)
+                case "$NAV_COMMAND" in
+                    local-rviz|rviz|raw-rviz|sim-rviz) ;;
+                    *) nav_usage_error "$NAV_COMMAND 不接受 DDS 参数"; return 2 ;;
+                esac
+                [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || {
+                    nav_usage_error "$1 缺少值"; return 2;
+                }
+                NAV_DDS_ARGS+=("$1" "$2"); shift 2 ;;
+            -*) nav_usage_error "未知选项: $1"; return 2 ;;
+            *) NAV_ARGS+=("$1"); shift ;;
+        esac
+    done
+    case "$NAV_COMMAND" in
+        ssh|sync-code|build|migrate)
+            (( ${#NAV_ARGS[@]} == 0 )) || { nav_usage_error '不接受位置参数'; return 2; } ;;
+        pull-slam|export-map|deploy-map|activate-slam)
+            count=2; [[ "$NAV_COMMAND" != activate-slam ]] || count=1
+            (( ${#NAV_ARGS[@]} >= 1 && ${#NAV_ARGS[@]} <= count )) || {
+                nav_usage_error '需要地图名，且不能有多余参数'; return 2;
+            }
+            [[ "${NAV_ARGS[0]}" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || {
+                nav_usage_error '地图名只能包含字母、数字、下划线和短横线'; return 2;
+            }
+            case "${NAV_ARGS[1]:-reality}" in
+                reality|simulation|real|sim) ;;
+                *) nav_usage_error '模式须为 reality/simulation'; return 2 ;;
+            esac ;;
+        local-rviz|rviz|raw-rviz|sim-rviz)
+            (( ${#NAV_ARGS[@]} <= 1 )) || { nav_usage_error 'RViz 只接受一个布尔位置参数'; return 2; }
+            option="${NAV_ARGS[0]:-true}"
+            case "${option,,}" in
+                true|false|1|0|yes|no|on|off) ;;
+                *) nav_usage_error 'RViz 开关须为 true/false'; return 2 ;;
+            esac ;;
+    esac
+}
+
+build_remote_command() {
+    local remote_ws remote_dependency argument command
+    remote_ws="$(remote_path_expr "$NUC_WS")"
+    remote_dependency="$(remote_path_expr "$NUC_SMALL_GICP_DIR")"
+    command="set -e
+unset COLCON_CURRENT_PREFIX AMENT_CURRENT_PREFIX
+source $(remote_path_expr "$NUC_ROS_SETUP")
+cd ${remote_ws}
+python3 src/small_gicp_relocalization/cmake/check_small_gicp.py --path ${remote_dependency}
+colcon build --base-paths src --symlink-install"
+    for argument in "${NAV_BUILD_SELECTION[@]}"; do command+=" $(shell_quote "$argument")"; done
+    command+=" --cmake-args -DCMAKE_BUILD_TYPE=Release -DFETCHCONTENT_SOURCE_DIR_SMALL_GICP=${remote_dependency}"
+    printf '%s\n' "$command"
+}
+
+show_nav_dry_run() {
+    printf '[DRY-RUN] 命令: %s\n目标: %s\n工作区: %s\n' "$NAV_COMMAND" "$NUC" "$NUC_WS"
+    printf 'ROS 环境: %s\nsmall_gicp: %s\n' "$NUC_ROS_SETUP" "$NUC_SMALL_GICP_DIR"
+    case "$NAV_COMMAND" in
+        build|migrate)
+            [[ "$NAV_COMMAND" != migrate ]] || printf '步骤: 检查连接 → 核验来源并同步代码 → 核验依赖并编译\n'
+            build_remote_command ;;
+        sync-code) printf '步骤: 核验来源锁 → 同步 src/scripts/config 与交付元数据；保留实车地图\n' ;;
+        *) printf '地图: %s\n模式: %s\n步骤: 检查地图 → %s（保留现有事务与回滚）\n' \
+               "${NAV_ARGS[0]}" "${NAV_ARGS[1]:-reality}" "$NAV_COMMAND" ;;
+    esac
+    printf '仅显示计划；远端文件存在性、来源和运行状态将在实际执行时核验。\n'
+}
+
+nav_main() {
+    NAV_COMMAND="${1:-help}"
+    (( $# == 0 )) || shift
+    local argument
+    local -a NAV_DDS_ARGS=()
+    case "$NAV_COMMAND" in
+        first-trial) python3 -B "${NAV_SCRIPT_DIR}/scripts/new_sentry_trial.py" "$@"; return $? ;;
+        record) bash "${NAV_SCRIPT_DIR}/scripts/record_real_evidence.sh" "$@"; return $? ;;
+        doctor) python3 -B "${NAV_SCRIPT_DIR}/scripts/nav_doctor.py" "$@"; return $? ;;
+        verify) bash "${NAV_SCRIPT_DIR}/scripts/verify_new_sentry_nav.sh" "$@"; return $? ;;
+        help|-h|--help)
+            (( $# <= 1 )) || { nav_usage_error 'help 只接受一个命令名'; return 2; }
+            case "${1:-help}" in
+                help|-h|--help) cmd_help ;;
+                *) nav_main "$1" --help ;;
+            esac
+            return $? ;;
+        ssh|sync-code|build|migrate|pull-slam|export-map|deploy-map|activate-slam|local-rviz|rviz|raw-rviz|sim-rviz) ;;
+        *) nav_usage_error "未知命令: $NAV_COMMAND"; return 2 ;;
+    esac
+    for argument in "$@"; do
+        if [[ "$argument" == -h || "$argument" == --help ]]; then cmd_help "$NAV_COMMAND"; return 0; fi
+    done
+    parse_nav_options "$@" || return $?
+    case "$NAV_COMMAND" in
+        local-rviz|rviz) cmd_local_rviz "${NAV_ARGS[0]:-true}" navigation false "${NAV_DDS_ARGS[@]}"; return $? ;;
+        raw-rviz) cmd_local_rviz "${NAV_ARGS[0]:-true}" raw false "${NAV_DDS_ARGS[@]}"; return $? ;;
+        sim-rviz) cmd_local_rviz "${NAV_ARGS[0]:-true}" navigation true "${NAV_DDS_ARGS[@]}"; return $? ;;
+    esac
+    load_machine_settings || return $?
+    if [[ "$NAV_DRY_RUN" == true ]]; then show_nav_dry_run; return 0; fi
+    case "$NAV_COMMAND" in
+        ssh) cmd_ssh ;;
+        sync-code) cmd_sync_code ;;
+        build) cmd_build ;;
+        migrate) cmd_migrate ;;
+        pull-slam) cmd_pull_slam "${NAV_ARGS[@]}" ;;
+        export-map) cmd_export_map "${NAV_ARGS[@]}" ;;
+        deploy-map) cmd_deploy_map "${NAV_ARGS[@]}" ;;
+        activate-slam) cmd_activate_slam "${NAV_ARGS[@]}" ;;
+    esac
+}

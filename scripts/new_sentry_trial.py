@@ -10,11 +10,19 @@ from pathlib import Path
 import re
 import signal
 import subprocess
+import sys
 import time
 
 from map_validation import validate_map_pair
+from readiness_summary import failures, format_failures
 
 REPO = Path(__file__).resolve().parents[1]
+
+
+def example_commands():
+    # 与真实入口共用选项，保持半径为必须替换的显式输入。
+    return [' '.join(['./nav.sh', 'first-trial', mode, '--world', 'trial_YYYYMMDD',
+                     '--robot-radius', '<包络加余量的米数>']) for mode in ('mapping', 'navigation')]
 
 
 def make_plan(mode, world, radius, device, root=REPO):
@@ -23,7 +31,7 @@ def make_plan(mode, world, radius, device, root=REPO):
     if not re.fullmatch(r'trial_[A-Za-z0-9][A-Za-z0-9_-]*', world):
         raise ValueError('新车地图必须使用新的 trial_ 前缀名称，不能复用通用默认图')
     if not math.isfinite(radius) or radius < math.hypot(.260, .250):
-        raise ValueError('半径必须显式提供，且至少覆盖当前 520×500 mm 外接矩形；仍需实测包络并加余量')
+        raise ValueError('半径必须显式提供，且至少覆盖当前 520×500 mm 外接矩形；须按已确认完整包络加余量')
     if not device.startswith('/dev/') or any(char.isspace() for char in device):
         raise ValueError('串口必须是 /dev/ 下的明确设备路径')
     map_dirs = [root/'src/sentry_localization/maps/reality',
@@ -131,6 +139,7 @@ def run_plan(plan, mode, directory, timeout):
                 for sig in (signal.SIGINT, signal.SIGTERM)}
     child = checker = None
     result = {'配置': plan['配置'], '预检通过': False, '启动保持已解除': False}
+    previous_summary = None
     if '地图' in plan:
         result['地图'] = plan['地图']
     try:
@@ -146,7 +155,9 @@ def run_plan(plan, mode, directory, timeout):
                 raise RuntimeError('业务入口提前退出，见 stack.log')
             attempts += 1
             output = directory/f'readiness_{attempts}.json'
-            with (directory/f'readiness_{attempts}.log').open('w') as log:
+            checker_log = directory/f'readiness_{attempts}.log'
+            result['最近预检'] = {'JSON': str(output), '日志': str(checker_log)}
+            with checker_log.open('w') as log:
                 checker = subprocess.Popen(plan['预检']+['--output', str(output)],
                                            stdout=log, stderr=log, start_new_session=True)
             query_deadline = min(deadline, time.monotonic()+20)
@@ -156,19 +167,32 @@ def run_plan(plan, mode, directory, timeout):
                 time.sleep(.1)
             if checker.poll() is None:
                 stop(checker)
-                continue
-            if checker.returncode == 0 and output.is_file():
-                checked = json.loads(output.read_text())
-                if checked.get('软件预检通过') is True:
+                summary = '预检采样超时或被中断，未取得通过结果。'
+            else:
+                try:
+                    checked = json.loads(output.read_text())
+                    failed = failures(checked)
+                    passed = not failed and checker.returncode == 0
+                    summary = format_failures(failed) or f'预检进程退出码异常：{checker.returncode}'
+                except (OSError, ValueError) as error:
+                    raise RuntimeError('预检报告缺失或损坏：'+str(error)+
+                                       f'；JSON：{output}；日志：{checker_log}') from error
+                if passed:
                     result['预检通过'] = True
                     result['预检证据'] = str(output)
                     break
-            print('尚未通过预检；导航启动保持仍为零速。' if mode == 'navigation' else
-                  '建图链尚未通过预检。', flush=True)
+            # 比较失败内容，不把每轮变化的日志文件名纳入去重键。
+            if summary != previous_summary:
+                print('尚未通过预检；导航启动保持仍为零速。' if mode == 'navigation' else
+                      '建图链尚未通过预检。', flush=True)
+                print(summary, flush=True)
+                print(f'证据：{output}\n采样日志：{checker_log}\n排障：docs/guide/05-排障手册.md', flush=True)
+                previous_summary = summary
         if stopped[0]:
             return 130
         if not result['预检通过']:
-            raise RuntimeError('启动预检未通过，停止本次栈；见 readiness 日志')
+            raise RuntimeError('启动预检未通过，停止本次栈；最近证据：'+
+                               json.dumps(result.get('最近预检', {}), ensure_ascii=False))
         if mode == 'navigation':
             if stopped[0] or child.poll() is not None:
                 raise RuntimeError('解除保持前启动已中断')
@@ -195,10 +219,14 @@ def run_plan(plan, mode, directory, timeout):
 
 
 def main():
+    if sys.argv[1:] == ['--examples']:
+        print('首轮入口示例（先完成本地指南要求的车辆与传感器检查）：')
+        print('\n'.join(example_commands()))
+        return 0
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode', choices=('mapping', 'navigation'))
     parser.add_argument('--world', required=True, help='本轮新地图 stem，必须以 trial_ 开头')
-    parser.add_argument('--robot-radius', required=True, type=float, help='实测旋转包络加余量，米；无默认值')
+    parser.add_argument('--robot-radius', required=True, type=float, help='已确认完整包络加余量，米；无默认值')
     parser.add_argument('--device', default='/dev/gimbal', help='导航串口设备')
     parser.add_argument('--startup-timeout', type=float, default=60, help='启动预检超时秒数')
     parser.add_argument('--dry-run', action='store_true', help='只校验和显示配置，不连接设备')
@@ -214,6 +242,9 @@ def main():
         return 0
     directory = REPO/'outputs/first_trials'/(datetime.now().strftime('%Y%m%d_%H%M%S_%f')+'_'+args.world)
     directory.mkdir(parents=True)
+    settings = plan['配置']
+    print(f'模式：{args.mode}；安装：{settings["lidar_mount"]}；地图：{args.world}；半径：{args.robot_radius} m', flush=True)
+    print(f'串口：{args.device}（mock={settings["mock_serial"]}）；时钟：实机；启动保持：{settings["startup_inhibit"]}', flush=True)
     print('本次启动记录：'+str(directory), flush=True)
     return run_plan(plan, args.mode, directory, args.startup_timeout)
 

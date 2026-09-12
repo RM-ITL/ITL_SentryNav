@@ -7,7 +7,7 @@
 > `competition.launch.py` 逐条一致，少一个、多一个、默认值不符都会让测试失败。
 > 改 launch 默认值必须同步改这张表。表格格式（`| \`名字\` | \`默认值\` | 说明 |`）不要改。
 
-最近核实：2026-09-06
+最近核实：2026-09-12
 核实方式：定向构建后运行 `python3 -m pytest` 的 launch 契约、地图校验和 bridge 静态测试
 
 ## 最短用法
@@ -50,7 +50,8 @@ NUC 默认不启动本机 RViz；操作手电脑需要显示时用 `./nav.sh loc
 | `startup_inhibit` | `false` | 新车首轮入口预检期间保持末级零速；只有预检通过后解除，原有健康、地形、限速门继续生效 |
 | `gate_require_bridge` | `true` | 是否要求 `BridgeStatus` 参与速度许可。**默认 true 会导致门拒绝放行**，见下 |
 | `legacy_nav_validation` | `false` | MPPI 的 vx/vy 各 0.35 m/s，末级平移模长 0.35 m/s、禁止自旋、XY 容差 0.10 m；不切换 wire v3 |
-| `use_odin` | `false` | **只声明不读取，无任何运行时效果**，见下方「死参数」 |
+| `use_odin` | `false` | 兼容参数；为 true 时仅提示使用 sentry_odin_overlay，不启动副链 |
+| `start_livox_driver` | `true` | 启动实体 Livox 驱动；仅离线回放/隔离 smoke 关闭，pipeline 输入校验保持启用 |
 | `use_rviz` | `false` | 是否启动本机 RViz；操作手电脑使用 `./nav.sh local-rviz true` |
 | `localization_mode` | `lio_only` | `lio_only` 发恒等静态 `map->odom`；`relocalization` 走 small_gicp + PCD |
 | `start_terrain_obstacles` | `true` | 正式障碍链；关闭且没有外部地形来源时，最终许可门拒绝输出速度 |
@@ -202,18 +203,11 @@ TF、不清除已累积的超速计数，也不更新位置/时间基线。重�
 仿真侧不需要额外调这个服务：`simulation_bringup` 每轮都会重起 `pose_adapter` 进程，
 新进程本来就没有锁存。只有"Gazebo 单独重启、定位节点不重启"才会遇到跨回拨保留。
 
-### 死参数：`use_odin`
+### 兼容参数：`use_odin`
 
-`competition.launch.py` 里没有任何 `LaunchConfiguration("use_odin")`——它只被声明，从不
-被读取。它是"Odin 不在默认依赖图里"这条契约的书面声明（`sentry_odin_overlay` 被
-`COLCON_IGNORE` 排除，SDK 依赖封闭在该包内），**不是运行时开关**，传 `true` 不会有任何效果。
-
-自己验证：
-
-```bash
-grep -c 'LaunchConfiguration("use_odin")' src/sentry_bringup/launch/competition.launch.py
-# 期望输出 0
-```
+`competition.launch.py` 与旧 `sim_nav.launch.py` 保留该参数；传 `true` 时打印明确提示，
+不会启动 Odin 节点。副链通过 `sentry_odin_overlay` 的独立 opt-in 入口启动，SDK 依赖
+仍封闭在该包内，默认 `COLCON_IGNORE` 不变。
 
 ## 相关文档
 

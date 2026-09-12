@@ -1,7 +1,8 @@
 # pyright: reportMissingImports=false, reportAttributeAccessIssue=false
 
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, LogInfo
+from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
@@ -56,6 +57,8 @@ def generate_launch_description() -> LaunchDescription:
             description="Use mock serial transport for dry-run verification.",
         ),
         robot_state_publisher,
+        LogInfo(msg="use_odin 为兼容参数，不会启动副链；请显式使用 sentry_odin_overlay。",
+                condition=IfCondition(LaunchConfiguration("use_odin"))),
         Node(
             package="sentry_frame_adapter",
             executable="frame_publisher_node",

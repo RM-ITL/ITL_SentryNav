@@ -7,11 +7,6 @@
 set -euo pipefail
 
 # ======================== 配置区 ========================
-NUC_USER="${NUC_USER:-shaobing}"
-NUC_HOST="${NUC_HOST:-192.168.8.117}"
-NUC_WS="${NUC_WS:-~/ros_ws/ITL_SentryNav}"
-NUC_ROS_SETUP="/opt/ros/humble/setup.bash"
-NUC_SMALL_GICP_DIR="~/small_gicp"  # NUC 离线环境：small_gicp 本地副本（CMake FetchContent 走本地）
 NAV_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LAPTOP_WS="${NAV_SCRIPT_DIR}"
 
@@ -23,7 +18,6 @@ SIMULATION_MAP_DIR="${NAV_PKG}/maps/simulation"
 SIMULATION_PCD_DIR="${NAV_PKG}/pcd/simulation"
 DEFAULT_MODE="reality"
 SLAM_OUTPUT_DIR="outputs/slam"
-NUC="${NUC_USER}@${NUC_HOST}"
 SSH_CONTROL_PATH="/tmp/itl_sentry_nav_mux_%r@%h:%p"
 SSH_OPTIONS=(
     -o ControlMaster=auto
@@ -1569,7 +1563,7 @@ cmd_sync_code() {
         --exclude='build/' --exclude='install/' --exclude='log/' \
         --exclude='.git/' --exclude='/outputs/' --exclude='/docs/' \
         --exclude="/${REALITY_MAP_DIR}/" --exclude="/${REALITY_PCD_DIR}/" \
-        --include='src/***' --include='scripts/***' \
+        --include='src/***' --include='scripts/***' --include='config/***' \
         --include='nav.sh' --include='README.md' --include='MANIFEST.md' \
         --include='SOURCE_LOCK.json' \
         --include='.gitignore' --exclude='*' \
@@ -1585,11 +1579,9 @@ cmd_sync_code() {
 
 cmd_build() {
     info "在 NUC 上远程编译 ITL_SentryNav..."
+    info "目标: ${NUC}:${NUC_WS}；ROS 环境: ${NUC_ROS_SETUP}"
     info "small_gicp FetchContent 走本地副本: ${NUC_SMALL_GICP_DIR}"
-    local remote_ws remote_small_gicp
-    remote_ws="$(remote_path_expr "$NUC_WS")"
-    remote_small_gicp="$(remote_path_expr "$NUC_SMALL_GICP_DIR")"
-    remote_ros_shell "cd ${remote_ws} && colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release -DFETCHCONTENT_SOURCE_DIR_SMALL_GICP=${remote_small_gicp}"
+    remote_shell "$(build_remote_command)"
 }
 
 normalize_bool() {
@@ -1639,6 +1631,11 @@ cmd_local_rviz() {
         return 0
     fi
 
+    # 输入文件错误应先报告，不能被尚未安装 RViz 的次要错误遮住。
+    if [[ -n "$dds_profile" ]]; then
+        python3 "${LAPTOP_WS}/scripts/fastdds_profile.py" --describe "$dds_profile" \
+            || error "DDS profile 不存在或无法解析"
+    fi
     [[ -n "${DISPLAY:-}" ]] || error "当前终端没有 DISPLAY，无法启动本地 RViz。"
     [[ -f "$rviz_config" ]] \
         || error "本地 sisyphus_nav 尚未构建。先执行: colcon build --symlink-install --packages-select sisyphus_nav"
@@ -1665,7 +1662,7 @@ cmd_local_rviz() {
     # 避免从其他 colcon overlay 遗留的内部变量把 /opt/ros 的 setup 错指向当前目录。
     unset COLCON_CURRENT_PREFIX
     source /opt/ros/humble/setup.bash
-    source "${LAPTOP_WS}/install/setup.bash"
+    source "${LAPTOP_WS}/install/local_setup.bash"
     set -u
 
     info "启动本地 ${rviz_name} RViz（关闭窗口不会停止 NUC 导航）"
@@ -2159,69 +2156,63 @@ cmd_migrate() {
 }
 
 cmd_help() {
-    echo -e "${CYAN}ITL_SentryNav 工作流脚本${NC}"
-    echo ""
-    echo "用法: ./nav.sh <命令> [参数]"
-    echo ""
-    echo "连接 / 部署:"
-    echo "  ssh                            SSH 到 NUC"
-    echo "  sync-code                      笔记本代码 → NUC (rsync)"
-    echo "  build                          NUC 远程编译"
-    echo "  migrate                        sync-code + build"
-    echo ""
-    echo "本地远程导航 RViz（不在 NUC 启动 GUI）:"
-    echo "  local-rviz [true|false]        本地显示运行地图/TF/代价地图/路径，并可发送 Goal"
-    echo "  rviz [true|false]              local-rviz 的短别名"
-    echo "  raw-rviz [true|false]          本地只看 /livox/lidar/pointcloud，Fixed Frame=mid360_frame"
-    echo "  sim-rviz [true|false]          同 local-rviz 但 use_sim_time:=true（仿真必须用这个）"
-    echo "  可选参数: --dds-peer <IPv4> 或 --dds-profile <持久XML路径>；默认组播"
-    echo "  环境变量: SENTRY_ROS_DOMAIN_ID（默认 0）、SENTRY_RMW_IMPLEMENTATION（默认 rmw_fastrtps_cpp）"
-    echo ""
-    echo "二维栅格地图管理（NUC 上 slam:=true 建图后用）:"
-    echo "  first-trial <mapping|navigation> --world <trial_新图名> --robot-radius <实测米>"
-    echo "                                 在本机/NUC 本仓启动新车首轮链；导航预检期间强制零速"
-    echo "  pull-slam <场地名> [模式]      建图结果 → outputs/slam/<场地名_时间戳>/（先检查）"
-    echo "  export-map <场地名> [模式]     建图结果 → 笔记本导航输入"
-    echo "  deploy-map <场地名> [模式]     笔记本地图 → NUC + 远程编译 sentry_localization"
-    echo "  activate-slam <场地名>         NUC 当前建图结果直接装进 NUC 导航输入（最快 1 步）"
-    echo ""
-    echo "配置（编辑本脚本顶部）:"
-    echo "  NUC_HOST     NUC 地址（当前: ${NUC_HOST}）"
-    echo "  NUC_USER     NUC 用户（当前: ${NUC_USER}）"
-    echo "  NUC_WS       NUC 上仓库路径（当前: ${NUC_WS}）"
-    echo ""
-    echo "典型工作流:"
-    echo "  以下示例用于新车 inverted_520；先完成 guide/02 的静止传感器检查。"
-    echo "  1. 先停止 NUC 上现有导航，再执行 ./nav.sh migrate"
-    echo "  2. ./nav.sh ssh                             # 连上 NUC，进入 tmux"
-    echo "     ros2 launch sentry_bringup competition.launch.py slam:=true lidar_mount:=inverted_520 use_rviz:=false"
-    echo "     # 笔记本另开终端: ./nav.sh local-rviz true"
-    echo "     # 遥控车走完场地"
-    echo "     ros2 run nav2_map_server map_saver_cli --free 0.196 --occ 0.65 -f ~/<name>"
-    echo "     # 地图确认无明显重影后结束建图"
-    echo "  3. ./nav.sh pull-slam <name>                # 拉到 outputs/slam 检查"
-    echo "  4. ./nav.sh export-map <name>               # 确认后放进笔记本输入"
-    echo "  5. ./nav.sh deploy-map <name>               # 推回 NUC + 编译"
-    echo "  6. ./nav.sh ssh"
-    echo "     ros2 launch sentry_bringup competition.launch.py world:=<name> slam:=false lidar_mount:=inverted_520 use_rviz:=false use_serial:=true mock_serial:=false device_name:=/dev/gimbal"
-    echo ""
-    echo "完整逐步命令: docs/guide/02-真车建图.md、docs/guide/03-真车导航.md"
+    cat <<'USAGE'
+ITL_SentryNav 工作流
+用法: ./nav.sh <命令> [参数]
+所有命令支持 -h/--help；未知参数在执行前返回 2。
+
+连接与部署:
+  ssh                              连接 NUC
+  sync-code [--dry-run]             核验来源并同步代码，保留实车地图
+  build [--dry-run]                 核验固定依赖后远程编译
+  migrate [--dry-run]               检查连接、同步代码、核验依赖并编译
+  build/migrate 可选: --packages-up-to <包...> 或 --packages-select <包...>
+  --packages-up-to 包含工作区依赖；--packages-select 用于已有依赖安装的增量构建。
+
+机器配置（上述命令与地图命令可用）:
+  --machine <名称或JSON路径>        默认 config/machines/nuc.json
+  --host <主机> --user <用户> --workspace <远端绝对路径或~/路径>
+  --ros-setup <路径> --small-gicp-dir <路径>
+  优先级: 显式参数 > NUC_* 环境变量 > 机器配置 > 通用默认值
+  环境变量: SENTRY_MACHINE、NUC_HOST、NUC_USER、NUC_WS、NUC_ROS_SETUP、NUC_SMALL_GICP_DIR
+  dry-run 保留远端 ~/ 表示，只显示计划，不查询远端 HOME 或写入文件。
+
+新车录包与业务（在 NUC 各用一个终端）:
+  record --mode <mapping|navigation> --label <标签> [录制选项]
+  first-trial <mapping|navigation> --world <trial_新图名> --robot-radius <米>
+  first-trial 的 --dry-run 显示最终配置；半径必须显式提供并有车辆包络依据。
+  先开录包，再启动业务；录包 READY 且业务预检通过后按现场流程操作。
+
+二维地图管理:
+  pull-slam <地图名> [reality|simulation] [--dry-run]
+  export-map <地图名> [reality|simulation] [--dry-run]
+  deploy-map <地图名> [reality|simulation] [--dry-run]
+  activate-slam <地图名> [--dry-run]
+  分别拉取检查、导入本机、部署到 NUC、在 NUC 就地激活；实际执行保留事务与回滚。
+
+可视化:
+  local-rviz|rviz [true|false]       本地远程导航 RViz
+  raw-rviz [true|false]             原始 Mid360 点云
+  sim-rviz [true|false]             仿真时钟下的 RViz
+  可选 --dds-peer <IPv4> 或 --dds-profile <持久XML路径>
+
+检查:
+  doctor                           只读检查本机环境、来源和安装
+  doctor --runtime --mode <mapping|navigation> [预检选项]
+  verify --help                    查看静态、包级、mock、主链与仿真验证的覆盖范围
+
+Odin 默认关闭；use_odin 不是启用副链的有效接线，副链需显式使用 sentry_odin_overlay。
+本地完整操作流程: docs/guide/10-录包建图与导航.md
+USAGE
+    if [[ -n "${1:-}" ]]; then printf '\n当前命令: %s；参数见上面对应段。\n' "$1"; fi
+    python3 -B "${NAV_SCRIPT_DIR}/scripts/new_sentry_trial.py" --examples
 }
 
 # ======================== 入口 ========================
-case "${1:-help}" in
-    ssh)          cmd_ssh ;;
-    sync-code)    cmd_sync_code ;;
-    build)        cmd_build ;;
-    local-rviz|rviz) cmd_local_rviz "${2:-true}" "navigation" "false" "${@:3}" ;;
-    raw-rviz)     cmd_local_rviz "${2:-true}" "raw" "false" "${@:3}" ;;
-    sim-rviz)     cmd_local_rviz "${2:-true}" "navigation" "true" "${@:3}" ;;
-    first-trial)  python3 "${LAPTOP_WS}/scripts/new_sentry_trial.py" "${@:2}" ;;
-    pull-slam)    cmd_pull_slam "${2:-}" "${3:-}" ;;
-    export-map)   cmd_export_map "${2:-}" "${3:-}" ;;
-    activate-slam) cmd_activate_slam "${2:-}" ;;
-    deploy-map)   cmd_deploy_map "${2:-}" "${3:-}" ;;
-    migrate)      cmd_migrate ;;
-    help|--help)  cmd_help ;;
-    *)            error "未知命令: $1\n执行 ./nav.sh help 查看帮助" ;;
-esac
+source "${NAV_SCRIPT_DIR}/scripts/nav_options.sh"
+# 支持既有运维函数测试/本地调用；source 本身只加载配置，不执行远程动作。
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+    load_machine_settings
+else
+    nav_main "$@"
+fi
