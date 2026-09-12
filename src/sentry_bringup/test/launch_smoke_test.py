@@ -10,7 +10,7 @@ from launch.actions import ExecuteProcess
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO/'scripts'))
-from launch_smoke import Contract, installed_launch, run_launch
+from launch_smoke import Contract, business_nodes, installed_launch, run_launch
 
 
 @pytest.mark.parametrize('code', [0, 1])
@@ -61,3 +61,9 @@ def test_hardware_exclusion_cannot_be_silently_ignored_by_old_install(tmp_path, 
     else:
         with pytest.raises(RuntimeError):
             installed_launch('competition.launch.py', tmp_path)
+
+
+def test_discovery_daemon_is_not_a_running_business_stack():
+    names = ['itl_launch_smoke_observer', '_ros2cli_daemon_223_f75323']
+    assert not business_nodes(names)
+    assert business_nodes(names+['sentry_bridge', 'controller_server']) == {'sentry_bridge', 'controller_server'}

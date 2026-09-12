@@ -92,6 +92,11 @@ def run_launch(description, contract, duration, spin=lambda: None):
     return code
 
 
+def business_nodes(names):
+    return {name for name in names if name != 'itl_launch_smoke_observer'
+            and not name.startswith('_ros2cli_daemon_')}
+
+
 class Observer:
     def __init__(self, scene):
         import rclpy
@@ -127,10 +132,12 @@ class Observer:
         deadline = time.monotonic()+.5
         while time.monotonic() < deadline:
             rclpy.spin_once(self.node, timeout_sec=.02)
-        others = set(self.node.get_node_names())-{'itl_launch_smoke_observer'}
-        if others:
+        others = business_nodes(self.node.get_node_names())
+        occupied = [topic for topic in ('/odom', '/cmd_vel', '/livox/lidar', '/livox/imu')
+                    if self.node.count_publishers(topic)]
+        if others or occupied:
             self.close()
-            raise RuntimeError('验证域已有节点，拒绝启动重复链：'+', '.join(sorted(others)))
+            raise RuntimeError('验证域已有业务节点/发布者，拒绝启动重复链：'+', '.join(sorted(others)+occupied))
 
     def receive(self, topic, message):
         stamp = message.header.stamp.sec*10**9+message.header.stamp.nanosec
