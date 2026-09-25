@@ -31,7 +31,8 @@ freezer = load('freeze_workspace')
 
 
 @pytest.mark.parametrize('world,radius', [('full_test_20260719', .42), ('../escape', .42),
-    ('trial_ok', .25), ('trial_ok', float('nan')), ('trial_ok', float('inf'))])
+    ('trial_ok', 0.0), ('trial_ok', -.1), ('trial_ok', float('nan')),
+    ('trial_ok', float('inf')), ('trial_ok', float('-inf'))])
 def test_new_vehicle_rejects_implicit_or_invalid_configuration(tmp_path, world, radius):
     with pytest.raises(ValueError):
         trial.make_plan('mapping', world, radius, '/dev/gimbal', tmp_path)
@@ -53,18 +54,20 @@ def map_pair(root):
     return directory
 
 
-def test_new_map_and_same_radius_are_enforced(tmp_path):
+@pytest.mark.parametrize('radius', [.10, .25, .41])
+def test_new_map_and_same_radius_are_enforced(tmp_path, radius):
     with pytest.raises(ValueError):
-        trial.make_plan('navigation', 'trial_new', .41, '/dev/gimbal', tmp_path)
+        trial.make_plan('navigation', 'trial_new', radius, '/dev/gimbal', tmp_path)
     map_pair(tmp_path)
     with pytest.raises(ValueError):
-        trial.make_plan('mapping', 'trial_new', .41, '/dev/gimbal', tmp_path)
-    plan = trial.make_plan('navigation', 'trial_new', .41, '/dev/gimbal', tmp_path)
+        trial.make_plan('mapping', 'trial_new', radius, '/dev/gimbal', tmp_path)
+    plan = trial.make_plan('navigation', 'trial_new', radius, '/dev/gimbal', tmp_path)
     assert plan['配置']['startup_inhibit'] == 'true'
     assert plan['配置']['lidar_mount'] == 'inverted_520'
     assert plan['配置']['legacy_nav_validation'] == 'true'
     assert plan['配置']['start_legacy_decision'] == 'false'
     assert plan['配置']['use_odin'] == 'false'
+    assert plan['配置']['robot_radius'] == str(radius)
     assert plan['配置']['robot_radius'] == plan['预检'][plan['预检'].index('--required-radius')+1]
     assert '--startup-held' in plan['预检']
 

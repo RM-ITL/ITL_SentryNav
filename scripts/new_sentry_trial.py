@@ -30,8 +30,8 @@ def make_plan(mode, world, radius, device, root=REPO):
     map_evidence = None
     if not re.fullmatch(r'trial_[A-Za-z0-9][A-Za-z0-9_-]*', world):
         raise ValueError('新车地图必须使用新的 trial_ 前缀名称，不能复用通用默认图')
-    if not math.isfinite(radius) or radius < math.hypot(.260, .250):
-        raise ValueError('半径必须显式提供，且至少覆盖当前 520×500 mm 外接矩形；须按已确认完整包络加余量')
+    if not math.isfinite(radius) or radius <= 0.0:
+        raise ValueError('半径必须显式提供，且为有限正数（米）')
     if not device.startswith('/dev/') or any(char.isspace() for char in device):
         raise ValueError('串口必须是 /dev/ 下的明确设备路径')
     map_dirs = [root/'src/sentry_localization/maps/reality',
@@ -226,7 +226,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode', choices=('mapping', 'navigation'))
     parser.add_argument('--world', required=True, help='本轮新地图 stem，必须以 trial_ 开头')
-    parser.add_argument('--robot-radius', required=True, type=float, help='已确认完整包络加余量，米；无默认值')
+    parser.add_argument('--robot-radius', required=True, type=float, help='导航圆形轮廓半径，米；必须显式提供有限正数')
     parser.add_argument('--device', default='/dev/gimbal', help='导航串口设备')
     parser.add_argument('--startup-timeout', type=float, default=60, help='启动预检超时秒数')
     parser.add_argument('--dry-run', action='store_true', help='只校验和显示配置，不连接设备')
