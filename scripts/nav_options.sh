@@ -5,6 +5,10 @@ NAV_CONFIG_FLAGS=()
 NAV_BUILD_SELECTION=()
 NAV_ARGS=()
 NAV_DRY_RUN=false
+NAV_MAP_FROM=''
+NAV_MAP_SOURCE=saved
+NAV_MAP_OUTPUT=''
+NAV_MAP_AS=''
 
 nav_usage_error() {
     printf '参数错误: %s\n执行 ./nav.sh %s --help 查看用法。\n' "$1" "${NAV_COMMAND:-help}" >&2
@@ -36,7 +40,7 @@ parse_nav_options() {
                     nav_usage_error "$option 缺少值"; return 2;
                 }
                 case "$NAV_COMMAND" in
-                    ssh|sync-code|build|migrate|pull-slam|export-map|deploy-map|activate-slam) ;;
+                    ssh|sync-code|build|migrate|maps|pull-slam|export-map|deploy-map|activate-slam) ;;
                     *) nav_usage_error "$NAV_COMMAND 不接受机器配置参数"; return 2 ;;
                 esac
                 if [[ "$option" == --machine ]]; then NAV_MACHINE="$2"
@@ -57,10 +61,30 @@ parse_nav_options() {
                 (( count > 0 )) || { nav_usage_error "$selection 至少需要一个包名"; return 2; } ;;
             --dry-run)
                 case "$NAV_COMMAND" in
-                    sync-code|build|migrate|pull-slam|export-map|deploy-map|activate-slam) NAV_DRY_RUN=true ;;
+                    sync-code|build|migrate|maps|pull-slam|export-map|deploy-map|activate-slam) NAV_DRY_RUN=true ;;
                     *) nav_usage_error "$NAV_COMMAND 不支持 --dry-run"; return 2 ;;
                 esac
                 shift ;;
+            --from|--source|--output|--as)
+                option="$1"
+                [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || {
+                    nav_usage_error "$option 缺少值"; return 2;
+                }
+                case "$NAV_COMMAND:$option" in
+                    deploy-map:--from) NAV_MAP_FROM="$2" ;;
+                    pull-slam:--source)
+                        case "$2" in saved|deployed) NAV_MAP_SOURCE="$2" ;;
+                            *) nav_usage_error '--source 须为 saved/deployed'; return 2 ;;
+                        esac ;;
+                    pull-slam:--output) NAV_MAP_OUTPUT="$2" ;;
+                    activate-slam:--as)
+                        [[ "$2" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || {
+                            nav_usage_error '--as 需要合法地图名'; return 2;
+                        }
+                        NAV_MAP_AS="$2" ;;
+                    *) nav_usage_error "$NAV_COMMAND 不接受 $option"; return 2 ;;
+                esac
+                shift 2 ;;
             --dds-peer|--dds-profile)
                 case "$NAV_COMMAND" in
                     local-rviz|rviz|raw-rviz|sim-rviz) ;;
@@ -75,7 +99,7 @@ parse_nav_options() {
         esac
     done
     case "$NAV_COMMAND" in
-        ssh|sync-code|build|migrate)
+        ssh|sync-code|build|migrate|maps)
             (( ${#NAV_ARGS[@]} == 0 )) || { nav_usage_error '不接受位置参数'; return 2; } ;;
         pull-slam|export-map|deploy-map|activate-slam)
             count=2; [[ "$NAV_COMMAND" != activate-slam ]] || count=1
@@ -122,9 +146,17 @@ show_nav_dry_run() {
             [[ "$NAV_COMMAND" != migrate ]] || printf '步骤: 检查连接 → 核验来源并同步代码 → 核验依赖并编译\n'
             build_remote_command ;;
         sync-code) printf '步骤: 核验来源锁 → 同步 src/scripts/config 与交付元数据；保留实车地图\n' ;;
+        maps) printf '步骤: 列出 NUC 保存原件、导航地图和安装文件；不选择或启动地图\n' ;;
         *) printf '地图: %s\n模式: %s\n步骤: 检查地图 → %s（保留现有事务与回滚）\n' \
                "${NAV_ARGS[0]}" "${NAV_ARGS[1]:-reality}" "$NAV_COMMAND" ;;
     esac
+    if [[ "$NAV_COMMAND" == pull-slam ]]; then
+        printf '拉取来源: %s\n本地目录: %s\n' "$NAV_MAP_SOURCE" "${NAV_MAP_OUTPUT:-自动创建独立快照目录}"
+    fi
+    if [[ -n "$NAV_MAP_FROM" ]]; then
+        python3 -B "${NAV_SCRIPT_DIR}/scripts/map_edit.py" "$NAV_MAP_FROM" --world "${NAV_ARGS[0]}" || return $?
+    fi
+    [[ -z "$NAV_MAP_AS" ]] || printf '安装后的地图名: %s\n' "$NAV_MAP_AS"
     printf '仅显示计划；远端文件存在性、来源和运行状态将在实际执行时核验。\n'
 }
 
@@ -145,7 +177,7 @@ nav_main() {
                 *) nav_main "$1" --help ;;
             esac
             return $? ;;
-        ssh|sync-code|build|migrate|pull-slam|export-map|deploy-map|activate-slam|local-rviz|rviz|raw-rviz|sim-rviz) ;;
+        ssh|sync-code|build|migrate|maps|pull-slam|export-map|deploy-map|activate-slam|local-rviz|rviz|raw-rviz|sim-rviz) ;;
         *) nav_usage_error "未知命令: $NAV_COMMAND"; return 2 ;;
     esac
     for argument in "$@"; do
@@ -158,15 +190,16 @@ nav_main() {
         sim-rviz) cmd_local_rviz "${NAV_ARGS[0]:-true}" navigation true "${NAV_DDS_ARGS[@]}"; return $? ;;
     esac
     load_machine_settings || return $?
-    if [[ "$NAV_DRY_RUN" == true ]]; then show_nav_dry_run; return 0; fi
+    if [[ "$NAV_DRY_RUN" == true ]]; then show_nav_dry_run; return $?; fi
     case "$NAV_COMMAND" in
         ssh) cmd_ssh ;;
         sync-code) cmd_sync_code ;;
         build) cmd_build ;;
         migrate) cmd_migrate ;;
-        pull-slam) cmd_pull_slam "${NAV_ARGS[@]}" ;;
+        maps) cmd_maps ;;
+        pull-slam) cmd_pull_slam "${NAV_ARGS[0]}" "${NAV_ARGS[1]:-reality}" "$NAV_MAP_SOURCE" "$NAV_MAP_OUTPUT" ;;
         export-map) cmd_export_map "${NAV_ARGS[@]}" ;;
-        deploy-map) cmd_deploy_map "${NAV_ARGS[@]}" ;;
-        activate-slam) cmd_activate_slam "${NAV_ARGS[@]}" ;;
+        deploy-map) cmd_deploy_map "${NAV_ARGS[0]}" "${NAV_ARGS[1]:-reality}" "$NAV_MAP_FROM" ;;
+        activate-slam) cmd_activate_slam "${NAV_ARGS[0]}" "$NAV_MAP_AS" ;;
     esac
 }

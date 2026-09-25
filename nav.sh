@@ -1677,25 +1677,72 @@ cmd_local_rviz() {
         rmw_implementation:="${RMW_IMPLEMENTATION}"
 }
 
+cmd_maps() {
+    remote_shell "python3 - $(remote_path_expr '~') $(remote_path_expr "${NUC_WS}/${REALITY_MAP_DIR}") $(remote_path_expr "${NUC_WS}/install/sentry_localization/share/sentry_localization/maps/reality") <<'PY_LIST_MAPS'
+from pathlib import Path
+import re
+import sys
+saved, source, installed = map(Path, sys.argv[1:])
+names = sorted({p.stem for directory in (saved, source, installed)
+                for pattern in ('*.yaml', '*.pgm') for p in directory.glob(pattern)
+                if re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*', p.stem)})
+def pair(directory, name):
+    return [directory/(name+suffix) for suffix in ('.yaml', '.pgm')]
+def present(paths):
+    return all(p.is_file() and p.stat().st_size > 0 for p in paths)
+def status(paths):
+    if present(paths):
+        return '齐全'
+    return '不完整' if any(p.exists() or p.is_symlink() for p in paths) else '—'
+print('地图名\t保存原件(~/)\t导航源码\t安装文件')
+for name in names:
+    src, dst = pair(source, name), pair(installed, name)
+    installation = status(dst)
+    if present(src) and present(dst):
+        installation = '与源码一致' if all(a.read_bytes() == b.read_bytes() for a,b in zip(src,dst)) else '与源码不一致'
+    print('\t'.join((name, status(pair(saved,name)), status(src), installation)))
+if not names:
+    print('未找到地图。')
+print('启动时由 --world 选择地图；此处只列文件，不切换正在运行的地图。')
+PY_LIST_MAPS"
+}
+
 cmd_pull_slam() {
     local world="${1:-}"
     local mode; mode="$(normalize_mode "${2:-${DEFAULT_MODE}}")"
+    local source="${3:-saved}" requested_output="${4:-}"
     set_mode_paths "$mode"
     [[ -z "$world" ]] && error "用法: ./nav.sh pull-slam <场地名> [reality|simulation]"
     validate_world_name "$world"
 
-    local ts; ts=$(date +%Y%m%d_%H%M%S)
-    local snapshot_dir="${LAPTOP_WS}/${SLAM_OUTPUT_DIR}/${world}_${ts}"
-    mkdir -p "$snapshot_dir"
+    local remote_source
+    case "$source" in
+        saved) remote_source='~' ;;
+        deployed) remote_source="${NUC_WS}/${MAP_DIR}" ;;
+        *) error "地图来源须为 saved/deployed" ;;
+    esac
+    if [[ -n "$requested_output" && ( -e "$requested_output" || -L "$requested_output" ) ]]; then
+        error "输出目录已存在，未覆盖其中的编辑；请换一个 --output 目录: $requested_output"
+    fi
 
-    info "从 NUC 拉取建图快照到 ${SLAM_OUTPUT_DIR}/${world}_${ts}/"
     check_ssh_connection || error "无法连接 NUC，未拉取地图"
+    local snapshot_dir ts
+    if [[ -n "$requested_output" ]]; then
+        mkdir -p -- "$(dirname -- "$requested_output")"
+        mkdir -- "$requested_output" || error "无法创建地图编辑目录"
+        snapshot_dir="$(realpath -- "$requested_output")"
+    else
+        ts=$(date +%Y%m%d_%H%M%S)
+        mkdir -p "${LAPTOP_WS}/${SLAM_OUTPUT_DIR}"
+        snapshot_dir="$(mktemp -d "${LAPTOP_WS}/${SLAM_OUTPUT_DIR}/${world}_${ts}.XXXXXX")"
+    fi
+    info "从 NUC ${remote_source} 拉取地图到 ${snapshot_dir}/"
 
     local yaml_ok=0 pgm_ok=0
-    scp_base "$(remote_scp_arg "~/${world}.yaml")" "${snapshot_dir}/${world}.yaml" 2>/dev/null \
+    scp_base "$(remote_scp_arg "${remote_source}/${world}.yaml")" "${snapshot_dir}/${world}.yaml" \
         && yaml_ok=1 && info "YAML → ${snapshot_dir}/${world}.yaml" \
-        || warn "${world}.yaml 未找到（默认在 NUC ~ 下）"
-    scp_base "$(remote_scp_arg "~/${world}.pgm")" "${snapshot_dir}/${world}.pgm" 2>/dev/null \
+        || warn "${world}.yaml 拉取失败（来源: ${remote_source}）"
+    scp_base "$(remote_scp_arg "${remote_source}/${world}.pgm")" "${snapshot_dir}/${world}.pgm" \
         && pgm_ok=1 && info "PGM → ${snapshot_dir}/${world}.pgm" \
         || warn "${world}.pgm 未找到"
 
@@ -1703,9 +1750,12 @@ cmd_pull_slam() {
 
     if [[ $yaml_ok -eq 1 && $pgm_ok -eq 1 ]]; then
         validate_map_pair "${snapshot_dir}/${world}.yaml" "${world}.pgm"
-        info "二维地图快照完整。查看：eog ${snapshot_dir}/${world}.pgm"
+        mkdir -- "${snapshot_dir}/.original"
+        cp -- "${snapshot_dir}/${world}.yaml" "${snapshot_dir}/${world}.pgm" "${snapshot_dir}/.original/"
+        info "可编辑图像: ${snapshot_dir}/${world}.pgm；原件保留在 .original/"
+        info "传回编辑结果: ./nav.sh deploy-map ${world}_edited --from $(shell_quote "${snapshot_dir}/${world}.yaml")"
     else
-        error "快照不完整。请确认 NUC 上 map_saver_cli --free 0.196 -f ~/${world} 是否运行过"
+        error "快照不完整，不能编辑或部署；请检查 NUC ${remote_source}/${world}.{yaml,pgm} 和上方传输错误"
     fi
 }
 
@@ -1756,6 +1806,7 @@ cmd_export_map() (
 
 cmd_deploy_map() (
     local world="${1:-}"
+    local input_yaml="${3:-}"
     local mode; mode="$(normalize_mode "${2:-${DEFAULT_MODE}}")"
     set_mode_paths "$mode"
     [[ -z "$world" ]] && error "用法: ./nav.sh deploy-map <场地名> [reality|simulation]"
@@ -1763,10 +1814,12 @@ cmd_deploy_map() (
 
     local yaml="${LAPTOP_WS}/${MAP_DIR}/${world}.yaml"
     local pgm="${LAPTOP_WS}/${MAP_DIR}/${world}.pgm"
-    local missing=0
-    for f in "$yaml" "$pgm"; do [[ -f "$f" ]] || { warn "缺少 $f"; missing=1; }; done
-    [[ $missing -eq 1 ]] && error "文件不完整，先 export-map"
-    validate_map_pair "$yaml" "${world}.pgm"
+    if [[ -z "$input_yaml" ]]; then
+        local missing=0
+        for f in "$yaml" "$pgm"; do [[ -f "$f" ]] || { warn "缺少 $f"; missing=1; }; done
+        [[ $missing -eq 1 ]] && error "文件不完整；编辑副本请用 deploy-map <地图名> --from <本地.yaml>"
+        validate_map_pair "$yaml" "${world}.pgm"
+    fi
 
     # Do not normalize the checked-in/source YAML in place. A remote transfer or
     # commit failure must leave the caller's local pair byte-for-byte unchanged.
@@ -1781,15 +1834,21 @@ cmd_deploy_map() (
     }
     trap cleanup_local_stage EXIT
     install_transaction_signal_traps
-    cp -- "$yaml" "$staged_yaml" || error "无法暂存本地地图 YAML"
-    cp -- "$pgm" "$staged_pgm" || error "无法暂存本地地图 PGM"
-    fix_yaml_image_path "$staged_yaml" "${world}.pgm" \
-        || error "无法修正本地地图 YAML"
+    if [[ -n "$input_yaml" ]]; then
+        python3 -B "${NAV_SCRIPT_DIR}/scripts/map_edit.py" "$input_yaml" --world "$world" --output "$local_stage" \
+            || error "选定的编辑地图不可用，未连接 NUC"
+        info "部署选定副本: ${input_yaml} → ${world}；本地原件保留"
+    else
+        cp -- "$yaml" "$staged_yaml" || error "无法暂存本地地图 YAML"
+        cp -- "$pgm" "$staged_pgm" || error "无法暂存本地地图 PGM"
+        fix_yaml_image_path "$staged_yaml" "${world}.pgm" \
+            || error "无法修正本地地图 YAML"
+    fi
     validate_map_pair "$staged_yaml" "${world}.pgm"
 
     local pcd="${LAPTOP_WS}/${PCD_DIR}/${world}.pcd"
     local staged_pcd="${local_stage}/${world}.pcd"
-    if [[ -e "$pcd" || -L "$pcd" ]]; then
+    if [[ -z "$input_yaml" && ( -e "$pcd" || -L "$pcd" ) ]]; then
         [[ -f "$pcd" && ! -L "$pcd" && -s "$pcd" ]] \
             || error "可选 PCD 必须是非空普通文件: ${pcd}"
         cp -- "$pcd" "$staged_pcd" || error "无法暂存可选 PCD"
@@ -1990,24 +2049,25 @@ printf '%s\\n' ${transaction_id} > \"\$owner_file\""; then
     cleanup_remote_map_backup "${NUC_WS}/${MAP_DIR}" "$world" "$transaction_id" \
         || warn "地图已部署并校验，但远端旧资产备份清理失败"
     info "地图部署完成。"
-    info "新车导航入口与串口参数见 docs/guide/03-真车导航.md；须显式选择 lidar_mount:=inverted_520"
+    info "在 NUC 用 first-trial navigation 选择 --world ${world}，并填写本轮半径；步骤见 docs/guide/03-真车导航.md"
 )
 
 cmd_activate_slam() (
-    local world="${1:-}"
+    local saved_world="${1:-}" world="${2:-${1:-}}"
     [[ -z "$world" ]] && error "用法: ./nav.sh activate-slam <场地名>"
     validate_world_name "$world"
+    validate_world_name "$saved_world"
     info "直接把 NUC 当前建图结果装进 NUC 导航输入: ${world}"
     check_ssh_connection || error "无法连接 NUC，未激活地图"
 
     local remote_ws remote_source_yaml remote_source_pgm remote_map_dir
     remote_ws="$(remote_path_expr "$NUC_WS")"
-    remote_source_yaml="$(remote_path_expr "~/${world}.yaml")"
-    remote_source_pgm="$(remote_path_expr "~/${world}.pgm")"
+    remote_source_yaml="$(remote_path_expr "~/${saved_world}.yaml")"
+    remote_source_pgm="$(remote_path_expr "~/${saved_world}.pgm")"
     remote_map_dir="$(remote_path_expr "${NUC_WS}/${REALITY_MAP_DIR}")"
 
     remote_shell "test -f ${remote_source_yaml} && test ! -L ${remote_source_yaml} && test -f ${remote_source_pgm} && test ! -L ${remote_source_pgm}" \
-        || error "NUC 当前没有完整的 ${world}.yaml/.pgm，先运行 map_saver_cli --free 0.196 -f ~/${world}"
+        || error "NUC 当前没有完整的 ${saved_world}.yaml/.pgm，请先保存地图"
 
     local transaction_id="${BASHPID}"
     local stage_name=".map_activate_${world}_${transaction_id}"
@@ -2144,7 +2204,7 @@ printf '%s\\n' ${transaction_id} > \"\$owner_file\""; then
     cleanup_remote_map_backup "${NUC_WS}/${REALITY_MAP_DIR}" "$world" "$transaction_id" \
         || warn "地图已激活并校验，但远端旧资产备份清理失败"
     info "地图激活完成。"
-    info "新车导航入口与串口参数见 docs/guide/03-真车导航.md；须显式选择 lidar_mount:=inverted_520"
+    info "在 NUC 用 first-trial navigation 选择 --world ${world}，并填写本轮半径；步骤见 docs/guide/03-真车导航.md"
 )
 
 cmd_migrate() {
@@ -2184,11 +2244,15 @@ ITL_SentryNav 工作流
   先开录包，再启动业务；录包 READY 且业务预检通过后按现场流程操作。
 
 二维地图管理:
-  pull-slam <地图名> [reality|simulation] [--dry-run]
-  export-map <地图名> [reality|simulation] [--dry-run]
-  deploy-map <地图名> [reality|simulation] [--dry-run]
-  activate-slam <地图名> [--dry-run]
-  分别拉取检查、导入本机、部署到 NUC、在 NUC 就地激活；实际执行保留事务与回滚。
+  maps                             列出 NUC 保存的地图与安装状态
+  activate-slam <保存名> [--as <新名>]  不编辑：直接在 NUC 复制并安装，保留原图
+  pull-slam <地图名> [reality|simulation] [--output <新目录>] [--source saved|deployed]
+                                   拉回编辑；默认从 ~/，deployed 从导航地图目录
+  deploy-map <导航名> [reality|simulation] [--from <本地.yaml>]
+                                   传回所选编辑副本并安装；自动改文件名和 image
+  export-map <地图名> [reality|simulation]
+                                   从 NUC ~/ 重新下载到本机源码；不会采用编辑副本
+  地图命令支持 --dry-run；新图无需手动移动，也无需另跑全仓构建。
 
 可视化:
   local-rviz|rviz [true|false]       本地远程导航 RViz

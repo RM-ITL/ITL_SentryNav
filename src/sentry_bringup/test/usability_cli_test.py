@@ -40,7 +40,7 @@ def nav(*arguments):
 
 @pytest.mark.parametrize('command', ['ssh', 'build', 'sync-code', 'migrate', 'pull-slam',
     'export-map', 'deploy-map', 'activate-slam', 'rviz', 'local-rviz', 'raw-rviz',
-    'sim-rviz', 'first-trial', 'record', 'doctor', 'verify'])
+    'sim-rviz', 'first-trial', 'record', 'doctor', 'verify', 'maps'])
 def test_all_help_is_action_free(blocked_actions, command):
     result = nav(command, '--help')
     assert result.returncode == 0, result.stdout+result.stderr
@@ -54,7 +54,11 @@ def test_all_help_is_action_free(blocked_actions, command):
     ('build', '--packages-select'), ('build', '--packages-up-to', 'a', '--packages-select', 'b'),
     ('rviz', 'true', '--bad'), ('record', '--mode', 'navigation', '--label', 'valid', '--bad'),
     ('first-trial', 'mapping', '--world', 'trial_x', '--robot-radius', '.42', '--bad'),
-    ('doctor', '--mode', 'navigation'), ('verify', '--quick', '--bad')])
+    ('doctor', '--mode', 'navigation'), ('verify', '--quick', '--bad'),
+    ('maps', 'extra'), ('pull-slam', 'trial_x', '--source', 'invalid'),
+    ('pull-slam', 'trial_x', '--from', 'file.yaml'),
+    ('deploy-map', 'trial_x', '--from'), ('deploy-map', 'trial_x', '--output', 'dir'),
+    ('activate-slam', 'lab', '--as', '../outside')])
 def test_invalid_arguments_fail_before_external_actions(blocked_actions, arguments):
     result = nav(*arguments)
     assert result.returncode == 2, result.stdout+result.stderr
@@ -63,7 +67,9 @@ def test_invalid_arguments_fail_before_external_actions(blocked_actions, argumen
 
 @pytest.mark.parametrize('command,args', [('build', []), ('migrate', []), ('sync-code', []),
     ('pull-slam', ['trial_x']), ('export-map', ['trial_x']), ('deploy-map', ['trial_x']),
-    ('activate-slam', ['trial_x'])])
+    ('activate-slam', ['trial_x']), ('maps', []),
+    ('pull-slam', ['trial_x', '--source', 'deployed', '--output', 'unused-editor']),
+    ('activate-slam', ['lab', '--as', 'trial_lab'])])
 def test_dry_run_keeps_remote_paths_literal_and_has_no_actions(blocked_actions, command, args):
     result = nav(command, *args, '--workspace', '~/space dir/$(touch should_not_exist)', '--dry-run')
     assert result.returncode == 0, result.stdout+result.stderr

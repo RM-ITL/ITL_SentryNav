@@ -37,7 +37,8 @@ def make_plan(mode, world, radius, device, root=REPO):
     map_dirs = [root/'src/sentry_localization/maps/reality',
                 root/'install/sentry_localization/share/sentry_localization/maps/reality']
     if mode == 'mapping':
-        for directory in map_dirs:
+        # 未安装的 map_saver 原件也占用名字，避免下次保存时覆盖。
+        for directory in [*map_dirs, Path.home()]:
             if any((directory/(world+suffix)).exists() for suffix in ('.yaml', '.pgm', '.posegraph', '.data')):
                 raise ValueError('该地图名已有文件，请为本次建图选择新名称')
     else:
