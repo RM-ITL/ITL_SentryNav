@@ -7,7 +7,7 @@
 > `competition.launch.py` 逐条一致，少一个、多一个、默认值不符都会让测试失败。
 > 改 launch 默认值必须同步改这张表。表格格式（`| \`名字\` | \`默认值\` | 说明 |`）不要改。
 
-最近核实：2026-09-12
+最近核实：2026-09-13
 核实方式：定向构建后运行 `python3 -m pytest` 的 launch 契约、地图校验和 bridge 静态测试
 
 ## 最短用法
@@ -54,6 +54,7 @@ NUC 默认不启动本机 RViz；操作手电脑需要显示时用 `./nav.sh loc
 | `start_livox_driver` | `true` | 启动实体 Livox 驱动；仅离线回放/隔离 smoke 关闭，pipeline 输入校验保持启用 |
 | `use_rviz` | `false` | 是否启动本机 RViz；操作手电脑使用 `./nav.sh local-rviz true` |
 | `localization_mode` | `lio_only` | `lio_only` 发恒等静态 `map->odom`；`relocalization` 走 small_gicp + PCD |
+| `mid360_tag_filter` | `strict` | MID360 CustomMsg 抽样前质量门，建图/导航共用。`strict` 要求 `(tag & 0x3F)==0`；`reject_adhesion` 在旧门上拒绝粘连差；`legacy` 恢复旧门。覆盖 Point-LIO YAML 同名设置，切换须重启；不作用于 PointCloud2 雷达类型 |
 | `start_terrain_obstacles` | `true` | 正式障碍链；关闭且没有外部地形来源时，最终许可门拒绝输出速度 |
 | `robot_radius` | `""` | 非空时同时覆盖 local/global 圆半径，并保留至少 0.20 m 软膨胀区；必须来自整车旋转包络加余量，拒绝与多边形 footprint 混用 |
 | `nav2_params_file` | `""` | 显式指定 Nav2 参数文件。留空让 `sisyphus_bringup` 按规则选 profile |

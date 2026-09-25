@@ -17,6 +17,7 @@ from map_validation import validate_map_pair
 from readiness_summary import failures, format_failures
 
 REPO = Path(__file__).resolve().parents[1]
+MID360_TAG_FILTERS = ('legacy', 'reject_adhesion', 'strict')
 
 
 def example_commands():
@@ -25,9 +26,11 @@ def example_commands():
                      '--robot-radius', '<包络加余量的米数>']) for mode in ('mapping', 'navigation')]
 
 
-def make_plan(mode, world, radius, device, root=REPO):
+def make_plan(mode, world, radius, device, root=REPO, mid360_tag_filter='strict'):
     root = Path(root).resolve()
     map_evidence = None
+    if mid360_tag_filter not in MID360_TAG_FILTERS:
+        raise ValueError('MID360 质量规则必须为 legacy、reject_adhesion 或 strict')
     if not re.fullmatch(r'trial_[A-Za-z0-9][A-Za-z0-9_-]*', world):
         raise ValueError('新车地图必须使用新的 trial_ 前缀名称，不能复用通用默认图')
     if not math.isfinite(radius) or radius <= 0.0:
@@ -49,6 +52,7 @@ def make_plan(mode, world, radius, device, root=REPO):
     settings = {
         'slam': str(mode == 'mapping').lower(), 'world': world, 'mode': 'reality',
         'lidar_mount': 'inverted_520', 'robot_radius': str(radius),
+        'mid360_tag_filter': mid360_tag_filter,
         'legacy_nav_validation': 'true', 'localization_mode': 'lio_only',
         'use_static_map': 'true', 'start_terrain_obstacles': 'true',
         'enable_safety_gate': 'true', 'gate_require_bridge': 'true',
@@ -229,13 +233,16 @@ def main():
     parser.add_argument('--world', required=True, help='本轮新地图 stem，必须以 trial_ 开头')
     parser.add_argument('--robot-radius', required=True, type=float, help='导航圆形轮廓半径，米；必须显式提供有限正数')
     parser.add_argument('--device', default='/dev/gimbal', help='导航串口设备')
+    parser.add_argument('--mid360-tag-filter', choices=MID360_TAG_FILTERS, default='strict',
+                        help='MID360 质量规则；默认 strict，legacy 恢复旧规则；切换须重启本次栈')
     parser.add_argument('--startup-timeout', type=float, default=60, help='启动预检超时秒数')
     parser.add_argument('--dry-run', action='store_true', help='只校验和显示配置，不连接设备')
     args = parser.parse_args()
     try:
         if not math.isfinite(args.startup_timeout) or args.startup_timeout < 12:
             raise ValueError('启动预检时间必须是至少 12 秒的有限数')
-        plan = make_plan(args.mode, args.world, args.robot_radius, args.device)
+        plan = make_plan(args.mode, args.world, args.robot_radius, args.device,
+                         mid360_tag_filter=args.mid360_tag_filter)
     except (ValueError, OSError) as error:
         parser.error(str(error))
     if args.dry_run:
@@ -245,6 +252,7 @@ def main():
     directory.mkdir(parents=True)
     settings = plan['配置']
     print(f'模式：{args.mode}；安装：{settings["lidar_mount"]}；地图：{args.world}；半径：{args.robot_radius} m', flush=True)
+    print('MID360 质量规则：'+settings['mid360_tag_filter']+'（抽样前筛选）', flush=True)
     print(f'串口：{args.device}（mock={settings["mock_serial"]}）；时钟：实机；启动保持：{settings["startup_inhibit"]}', flush=True)
     print('本次启动记录：'+str(directory), flush=True)
     return run_plan(plan, args.mode, directory, args.startup_timeout)

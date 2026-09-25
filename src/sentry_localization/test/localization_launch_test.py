@@ -7,6 +7,7 @@ from launch import LaunchContext
 from launch.actions import DeclareLaunchArgument
 from launch.utilities import perform_substitutions
 from launch_ros.actions import Node
+from launch_ros.utilities import evaluate_parameters
 
 
 def _load_localization_module():
@@ -56,6 +57,28 @@ def _nodes_by_executable(entities, executable):
         for entity in entities
         if isinstance(entity, Node) and str(entity.node_executable) == executable
     ]
+
+
+def test_mid360_quality_rule_default_and_overrides_reach_point_lio():
+    module = _load_localization_module()
+    entities = module.generate_launch_description().entities
+    argument = next(e for e in entities if isinstance(e, DeclareLaunchArgument)
+                    and e.name == "mid360_tag_filter")
+    assert perform_substitutions(LaunchContext(), argument.default_value) == "strict"
+    for policy in ("legacy", "reject_adhesion", "strict"):
+        # ParameterValue caches its first evaluation; each switch starts a fresh launch.
+        entities = module.generate_launch_description().entities
+        node = _nodes_by_executable(entities, "pointlio_mapping")[0]
+        context = LaunchContext()
+        context.launch_configurations.update(
+            mid360_tag_filter=policy, use_sim_time="false", initialize_gyro_bias="false")
+        argument.execute(context)
+        dictionaries = [p for p in node._Node__parameters if hasattr(p, "items")]
+        params = evaluate_parameters(context, dictionaries)
+        assert params[-1]["preprocess.mid360_tag_filter"] == policy
+    config = yaml.safe_load((Path(__file__).parents[1] / "config" /
+                             "point_lio_mid360.yaml").read_text())
+    assert config["/**"]["ros__parameters"]["preprocess"]["mid360_tag_filter"] == "strict"
 
 
 def test_point_lio_exposes_gyro_bias_ab_switch_without_changing_default():

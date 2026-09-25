@@ -44,6 +44,29 @@ def test_new_vehicle_has_no_default_radius():
     assert result.returncode == 2
 
 
+@pytest.mark.parametrize('mode', ['mapping', 'navigation'])
+@pytest.mark.parametrize('policy', ['legacy', 'reject_adhesion', 'strict'])
+def test_trial_records_and_launches_selected_mid360_quality_rule(tmp_path, mode, policy):
+    if mode == 'navigation':
+        map_pair(tmp_path)
+    plan = trial.make_plan(mode, 'trial_new', .42, '/dev/gimbal', tmp_path,
+                           mid360_tag_filter=policy)
+    assert plan['配置']['mid360_tag_filter'] == policy
+    assert 'mid360_tag_filter:='+policy in plan['启动']
+
+
+def test_mid360_quality_cli_default_override_and_typo():
+    command = [sys.executable, str(REPO/'scripts/new_sentry_trial.py'), 'mapping',
+               '--world', 'trial_quality_cli_test', '--robot-radius', '.42', '--dry-run']
+    for options, expected in [([], 'strict'), (['--mid360-tag-filter', 'legacy'], 'legacy')]:
+        result = subprocess.run(command+options, text=True, capture_output=True)
+        assert result.returncode == 0, result.stderr
+        assert json.loads(result.stdout)['配置']['mid360_tag_filter'] == expected
+    result = subprocess.run(command+['--mid360-tag-filter', 'strcit'], text=True, capture_output=True)
+    assert result.returncode == 2
+    assert 'invalid choice' in result.stderr
+
+
 def map_pair(root):
     directory = root/'install/sentry_localization/share/sentry_localization/maps/reality'
     directory.mkdir(parents=True)

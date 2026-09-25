@@ -136,6 +136,11 @@ if(BUILD_TESTING)
   ament_target_dependencies(self_filter_test rclcpp sensor_msgs pcl_ros pcl_conversions livox_ros_driver2)
   target_link_libraries(self_filter_test ${PCL_LIBRARIES})
 
+  ament_add_gtest(mid360_tag_filter_test test/mid360_tag_filter_test.cpp src/preprocess.cpp)
+  target_include_directories(mid360_tag_filter_test PRIVATE include src)
+  ament_target_dependencies(mid360_tag_filter_test rclcpp sensor_msgs pcl_ros pcl_conversions livox_ros_driver2)
+  target_link_libraries(mid360_tag_filter_test ${PCL_LIBRARIES})
+
   add_test(
     NAME rejects_invalid_imu_parameters
     COMMAND

@@ -2,6 +2,23 @@
 
 > ROS2 Fork repo maintainer: [LihanChen2004](https://github.com/LihanChen2004)
 
+## ITL MID360 质量筛选
+
+`preprocess.mid360_tag_filter` 控制 CustomMsg 输入的质量门，普通帧、拼帧的预处理和切帧路径共用。
+`legacy` 保留原有 `(tag & 0x30) == 0 || (tag & 0x30) == 0x10`；
+`reject_adhesion` 在此基础上追加拒绝 `(tag & 0x03) == 0x02`；
+`strict` 使用 Small Point-LIO 等实现的 `(tag & 0x3F) == 0`，不检查高两保留位。
+
+门位于 line 检查之后、有效点步长计数之前。点坐标、反射率、逐点 offset_time 换算及后续
+距离/自过滤保持原流程；收紧门会改变抽样成员，保留点最大时间及实际输出帧末时间也可能变化。
+标签为优仍可能有假回波，不能将该门等同于障碍物真值判断。
+
+本包单独运行的默认值为 `legacy`，兼容其它 Livox 配置；ITL 的 MID360 YAML 和宿主建图/导航
+入口默认 `strict`。宿主参数 `mid360_tag_filter` 覆盖 YAML，选项见
+[参数表](../sentry_bringup/LAUNCH_ARGS.md)。其它 PointCloud2 雷达类型不使用本门。
+参数启动时校验并设为只读，切换要重启，避免运行时参数值与实际筛选行为不一致。
+原始 Livox/pipeline 输出不改，记录的原始包仍可用于对照。
+
 ## Point-LIO: Robust High-Bandwidth Lidar-Inertial Odometry
 
 ## Branch: RM25_SMBU_auto_sentry

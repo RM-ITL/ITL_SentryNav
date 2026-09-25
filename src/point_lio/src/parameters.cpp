@@ -257,6 +257,23 @@ void readParameters(std::shared_ptr<rclcpp::Node> & nh)
     nh->declare_parameter<int>("preprocess.lidar_type", 1);
     nh->get_parameter("preprocess.lidar_type", lidar_type);
 
+    rcl_interfaces::msg::ParameterDescriptor mid360_tag_descriptor;
+    mid360_tag_descriptor.read_only = true;
+    mid360_tag_descriptor.description =
+      "MID360 CustomMsg quality gate before stride sampling: legacy, reject_adhesion, strict. "
+      "Restart Point-LIO to change; ignored for PointCloud2 lidar types.";
+    const auto mid360_tag_filter = nh->declare_parameter<std::string>(
+      "preprocess.mid360_tag_filter", "legacy", mid360_tag_descriptor);
+    p_pre->set_mid360_tag_filter(mid360_tag_filter);
+    if (lidar_type == AVIA) {
+      RCLCPP_INFO(
+        nh->get_logger(), "MID360 tag filter: %s (CustomMsg, before stride sampling)",
+        mid360_tag_filter.c_str());
+    } else {
+      RCLCPP_INFO(
+        nh->get_logger(), "MID360 tag filter is unused for PointCloud2 lidar_type=%d", lidar_type);
+    }
+
     nh->declare_parameter<int>("preprocess.scan_line", 16);
     nh->get_parameter("preprocess.scan_line", p_pre->N_SCANS);
 

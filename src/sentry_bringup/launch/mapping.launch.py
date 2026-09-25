@@ -27,7 +27,10 @@ def generate_launch_description() -> LaunchDescription:
                 [FindPackageShare("sentry_localization"), "launch", "localization.launch.py"]
             )
         ),
-        launch_arguments={"localization_mode": "lio_only"}.items(),
+        launch_arguments={
+            "localization_mode": "lio_only",
+            "mid360_tag_filter": LaunchConfiguration("mid360_tag_filter"),
+        }.items(),
     )
 
     loam_interface = Node(
@@ -88,6 +91,11 @@ def generate_launch_description() -> LaunchDescription:
     )
 
     return LaunchDescription([
+        DeclareLaunchArgument(
+            "mid360_tag_filter", default_value="strict",
+            choices=["legacy", "reject_adhesion", "strict"],
+            description="MID360 CustomMsg quality gate, shared by mapping and navigation.",
+        ),
         DeclareLaunchArgument(
             "slam_params_file",
             default_value=PathJoinSubstitution([

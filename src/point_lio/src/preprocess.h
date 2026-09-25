@@ -1,6 +1,8 @@
 #include <pcl_conversions/pcl_conversions.h>
 
 #include <deque>
+#include <cstdint>
+#include <string>
 #include <livox_ros_driver2/msg/custom_msg.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
@@ -122,6 +124,7 @@ class Preprocess
   void process(const livox_ros_driver2::msg::CustomMsg::SharedPtr &msg, PointCloudXYZI::Ptr &pcl_out);
   void process(const sensor_msgs::msg::PointCloud2::SharedPtr &msg, PointCloudXYZI::Ptr &pcl_out);
   void set(bool feat_en, int lid_type, double bld, int pfilt_num);
+  void set_mid360_tag_filter(const std::string & policy);
   void set_self_filter(
     bool enable, const std::vector<double> & boxes_flat, const rclcpp::Logger & logger);
 
@@ -137,6 +140,9 @@ class Preprocess
   std::vector<SelfFilterBox> self_filter_boxes;
 
   private:
+  enum class Mid360TagFilter { Legacy, RejectAdhesion, Strict };
+  Mid360TagFilter mid360_tag_filter_{Mid360TagFilter::Legacy};
+  bool keep_mid360_tag(std::uint8_t tag) const;
   void avia_handler(const livox_ros_driver2::msg::CustomMsg::SharedPtr &msg);
   void oust64_handler(const sensor_msgs::msg::PointCloud2::SharedPtr &msg);
   void velodyne_handler(const sensor_msgs::msg::PointCloud2::SharedPtr &msg);

@@ -50,6 +50,36 @@ void Preprocess::set(bool feat_en, int lid_type, double bld, int pfilt_num)
   point_filter_num = pfilt_num;
 }
 
+void Preprocess::set_mid360_tag_filter(const std::string & policy)
+{
+  if (policy == "legacy") {
+    mid360_tag_filter_ = Mid360TagFilter::Legacy;
+  } else if (policy == "reject_adhesion") {
+    mid360_tag_filter_ = Mid360TagFilter::RejectAdhesion;
+  } else if (policy == "strict") {
+    mid360_tag_filter_ = Mid360TagFilter::Strict;
+  } else {
+    throw std::invalid_argument(
+      "preprocess.mid360_tag_filter 必须是 legacy、reject_adhesion 或 strict，收到：" + policy);
+  }
+}
+
+bool Preprocess::keep_mid360_tag(std::uint8_t tag) const
+{
+  // MID360: bits 0–1 adhesion, 2–3 particles, 4–5 other confidence;
+  // bits 6–7 are reserved. Apply before valid-point stride counting in both paths.
+  const bool legacy_keep = (tag & 0x30) == 0x00 || (tag & 0x30) == 0x10;
+  switch (mid360_tag_filter_) {
+    case Mid360TagFilter::Legacy:
+      return legacy_keep;
+    case Mid360TagFilter::RejectAdhesion:
+      return legacy_keep && (tag & 0x03) != 0x02;
+    case Mid360TagFilter::Strict:
+      return (tag & 0x3F) == 0x00;
+  }
+  return false;
+}
+
 void Preprocess::set_self_filter(
   bool enable, const std::vector<double> & boxes_flat, const rclcpp::Logger & logger)
 {
@@ -163,7 +193,7 @@ void Preprocess::process_cut_frame_livox(
   for (uint i = 1; i < plsize; i++) {
     if (
       (msg->points[i].line < N_SCANS) &&
-      ((msg->points[i].tag & 0x30) == 0x10 || (msg->points[i].tag & 0x30) == 0x00)) {
+      keep_mid360_tag(msg->points[i].tag)) {
       valid_point_num++;
       if (valid_point_num % point_filter_num == 0) {
         pl_full[i].x = msg->points[i].x;
@@ -402,7 +432,7 @@ void Preprocess::avia_handler(const livox_ros_driver2::msg::CustomMsg::SharedPtr
   for (uint i = 1; i < plsize; i++) {
     if (
       (msg->points[i].line < N_SCANS) &&
-      ((msg->points[i].tag & 0x30) == 0x10 || (msg->points[i].tag & 0x30) == 0x00)) {
+      keep_mid360_tag(msg->points[i].tag)) {
       valid_num++;
       if (valid_num % point_filter_num == 0) {
         pl_full[i].x = msg->points[i].x;

@@ -31,6 +31,12 @@ function(expect_point_lio_startup_rejected case_name expected_message)
   endif()
 endfunction()
 
+expect_point_lio_startup_rejected(
+  "未知 MID360 质量规则"
+  "preprocess.mid360_tag_filter 必须是 legacy、reject_adhesion 或 strict"
+  --ros-args -p "preprocess.mid360_tag_filter:=typo"
+)
+
 foreach(
   point_lio_parameter
   IN ITEMS

@@ -123,6 +123,11 @@ def generate_launch_description() -> LaunchDescription:
         ),
         DeclareLaunchArgument("start_terrain_obstacles", default_value="true"),
         DeclareLaunchArgument(
+            "mid360_tag_filter", default_value="strict",
+            choices=["legacy", "reject_adhesion", "strict"],
+            description="MID360 quality gate: strict keeps only tag low 6 bits zero; legacy restores the old rule.",
+        ),
+        DeclareLaunchArgument(
             "robot_radius", default_value="",
             description="导航时同时覆盖两个 costmap 的整车圆形包络（米）；应由实测旋转包络加余量确定。",
         ),
@@ -266,6 +271,7 @@ def generate_launch_description() -> LaunchDescription:
                     "world": LaunchConfiguration("world"),
                     "mode": LaunchConfiguration("mode"),
                     "localization_mode": LaunchConfiguration("localization_mode"),
+                    "mid360_tag_filter": LaunchConfiguration("mid360_tag_filter"),
                 }.items(),
             ),
         ],
@@ -368,7 +374,10 @@ def generate_launch_description() -> LaunchDescription:
             )
         ),
         condition=IfCondition(slam),
-        launch_arguments={"use_rviz": use_rviz}.items(),
+        launch_arguments={
+            "use_rviz": use_rviz,
+            "mid360_tag_filter": LaunchConfiguration("mid360_tag_filter"),
+        }.items(),
     )
 
     return LaunchDescription(

@@ -73,6 +73,26 @@ def _load_launch_module(name: str):
     return module
 
 
+def test_mid360_quality_rule_reaches_mapping_and_navigation():
+    for module in (_load_competition_module(), _load_mapping_module()):
+        description = module.generate_launch_description()
+        argument = next(e for e in description.entities
+                        if isinstance(e, DeclareLaunchArgument) and e.name == "mid360_tag_filter")
+        assert perform_substitutions(LaunchContext(), argument.default_value) == "strict"
+        includes = [e for e in _flatten_entities(description.entities)
+                    if isinstance(e, IncludeLaunchDescription)
+                    and any(name in _include_path(e)
+                            for name in ("localization.launch.py", "/mapping.launch.py"))]
+        assert includes
+        for policy in ("legacy", "reject_adhesion", "strict"):
+            context = LaunchContext()
+            context.launch_configurations["mid360_tag_filter"] = policy
+            argument.execute(context)
+            for include in includes:
+                value = _include_argument_dict(include)["mid360_tag_filter"]
+                assert value.perform(context) == policy
+
+
 def test_lidar_mount_reaches_rsp_in_all_real_vehicle_entries():
     context = LaunchContext()
     context.launch_configurations["lidar_mount"] = "inverted_520"

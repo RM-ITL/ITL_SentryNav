@@ -44,6 +44,12 @@ def generate_launch_description() -> LaunchDescription:
         default_value=PathJoinSubstitution([pkg_share, "config", "point_lio_mid360.yaml"]),
         description="Point-LIO config yaml.",
     )
+    declare_mid360_tag_filter = DeclareLaunchArgument(
+        "mid360_tag_filter",
+        default_value="strict",
+        choices=["legacy", "reject_adhesion", "strict"],
+        description="MID360 CustomMsg quality gate before stride sampling; restart to switch.",
+    )
     declare_map_frame = DeclareLaunchArgument("map_frame", default_value="map")
     declare_odom_frame = DeclareLaunchArgument("odom_frame", default_value="odom")
     declare_base_frame = DeclareLaunchArgument(
@@ -188,6 +194,9 @@ def generate_launch_description() -> LaunchDescription:
             point_lio_cfg,
             {
                 "use_sim_time": use_sim_time,
+                "preprocess.mid360_tag_filter": ParameterValue(
+                    LaunchConfiguration("mid360_tag_filter"), value_type=str
+                ),
                 "mapping.initialize_gyro_bias": ParameterValue(
                     initialize_gyro_bias, value_type=bool
                 ),
@@ -285,6 +294,7 @@ def generate_launch_description() -> LaunchDescription:
             declare_use_sim_time,
             declare_initialize_gyro_bias,
             declare_point_lio_cfg,
+            declare_mid360_tag_filter,
             declare_map_frame,
             declare_odom_frame,
             declare_base_frame,
