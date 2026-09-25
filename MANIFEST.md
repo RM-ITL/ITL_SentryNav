@@ -2,7 +2,7 @@
 
 本文是 `ITL_SentryNav` 仓库的真源码 / 符号链接 / opt-in 分类的真源。任何包的新增、搬移、淘汰必须**先**改本文，再改实现。
 
-外部依赖的来源锁为根目录 `SOURCE_LOCK.json`（schema_version=2），覆盖下方六项外部来源，分别记录
+外部依赖的来源锁为根目录 `SOURCE_LOCK.json`（schema_version=2），覆盖下方五项外部来源，分别记录
 仓库 HEAD、仓库与子目录 dirty 状态、逐文件哈希和完整子目录哈希。`scripts/check_source_lock.py`
 在 quick/full 检查和代码同步前执行：零条、漏项、缺失目录、内容漂移均失败。对仍指向登记上游的
 符号链接，还核对当前仓库 HEAD 和两项 dirty 状态；实体化副本只核验完整内容和声明格式，
@@ -23,19 +23,20 @@ HEAD/dirty 是未独立核验的来源声明，结果显式报告这一区别。
 
 ## 真源码
 
-- `src/sentry_interfaces/` — 跨包消息接口（新建于 sentry_nav_ws，S1 阶段迁入本仓）
+- `src/sentry_interfaces/` — 跨包消息接口（新建于 sentry_nav_ws，S1 阶段迁入本仓）；近身点云契约包含 `TerrainCloudStatus`、`ExpiringLaserScan` 和 `TerrainConsumerStatus`（真实消费时刻、有效期、拒绝及可用性）
 - `src/sentry_description/` — URDF/xacro + robot_state_publisher launch（同上）
 - `src/sentry_frame_adapter/` — `fake_yaw_base ↔ big_yaw_link` TF + 速度旋转 + `cmd_spin` 注入（同上）
 - `src/sentry_sensor_pipeline/` — Mid360 真实驱动边界层（CustomMsg/PointCloud2/IMU 语义与时序校验、拒绝无效输入、IMU frame 规范化、有效频率 health）+ 首次上电静止 bag 的 QoS/离线门禁 + 建图前空扫描过滤；Point-LIO 订阅校验后的流
-- `src/sentry_localization/` — `map → odom` owner 契约（同上，当前契约函数，S2 真实化）
+- `src/sentry_localization/` — `map → odom` owner 契约（同上，当前契约函数，S2 真实化）；2026-09-14 A 批新增 `expiring_slam_toolbox`（有最终采纳检查的 SLAM 适配：订阅 ExpiringLaserScan，虚 addScan 处重查截止/地面状态；依赖已安装的 slam_toolbox 2.6.10 导出库，不 fork、不改 /opt）
 - `src/sentry_bridge/` — **电控**串口（`/dev/gimbal`，USB CDC）唯一 owner（同上；mock 与真串口双模式，真串口 2026-08-31 起可用）。⚠ 不是"唯一的串口 owner"，裁判系统另有一个，见下方 `referee_driver`
 - `src/sentry_bringup/` — launch 编排入口（同上）
 - `src/sisyphus_nav/` — Nav2 配置（MPPI + SmacPlanner2D + 完整 Recovery BT）+ `odom_bridge`（新建于 sisyphus_nav_ws，S1 阶段迁入本仓）
 - `src/sentry_simulation/` — Ignition Gazebo 仿真（2026-07-26 新建）。仿真 SDF 的雷达安装几何与 `sentry_description` 的 URDF 逐字同源并由测试强制；只提供传感器数据，定位与导航复用实车 launch。用于在无实车时验证感知几何（costmap 高度门等）
 - `src/small_gicp_relocalization/` — GICP 重定位（S2.B fork 自 ITL_SentryUpstream @ e327af97，加 `tf_publish_with_odom_stamp` 参数修复 P0 时间戳）
-- `src/pb_nav2_plugins/` — Nav2 扩展插件（S2.F.1 fork 自 ITL_SentryUpstream @ e327af97，加 `pb_nav2_costmap_layers` 唯一库名修复，避免与 Nav2 自身 `liblayers.so` 冲突）
-- `src/point_lio/` — Point-LIO 里程计（2026-07-26 fork 自 ITL_SentryUpstream @ e327af97，修 `laserMapping.cpp` 两处 `reserve()` 后下标写入的越界 UB）
+- `src/pb_nav2_plugins/` — Nav2 扩展插件（S2.F.1 fork 自 ITL_SentryUpstream @ e327af97，加 `pb_nav2_costmap_layers` 唯一库名修复，避免与 Nav2 自身 `liblayers.so` 冲突）；A 严格路径依赖 `sentry_interfaces` 配对地面状态并上报真实消费结果
+- `src/point_lio/` — Point-LIO 里程计（2026-07-26 fork 自 ITL_SentryUpstream @ e327af97，修 `laserMapping.cpp` 两处 `reserve()` 后下标写入的越界 UB）；B 批独立细点云与只读 prior/posterior 轨迹在本包维护，来源字段/`ObstacleCloudStatus` 由 `sentry_interfaces` 定义，默认关闭
 - `src/loam_interface/` — 2026-09-08 从当前上游目录 fork，修复落地变换未初始化时发布错误点云；来源文件哈希保存在本轮 mapping_fixes 证据中
+- `src/terrain_analysis/` — 2026-09-14 登记为本仓 fork（起点含上游未提交的戳保留/QoS 修复），基线见包内 `UPSTREAM_BASELINE.json`；近身伪点云 A 批在此维护严格过期与地面可用性；上游目标保持只读
 - `src/terrain_analysis_ext/` — 2026-09-08 从当前上游目录 fork，保留近场来源时间并在失效时暂停输出；上游目标保持只读
 
 ### 计划新增（协议已定，代码未落地）
@@ -68,7 +69,6 @@ HEAD/dirty 是未独立核验的来源声明，结果显式报告这一区别。
 |---|---|---|---|
 | `src/livox_ros_driver2` | `ITL_SentryUpstream/src/pb2025_sentry_nav/livox_ros_driver2` | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 |
 | `src/pb2025_robot_description` | `ITL_SentryUpstream/src/pb2025_robot_description` | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 |
-| `src/terrain_analysis` | `ITL_SentryUpstream/src/pb2025_sentry_nav/terrain_analysis` | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 |
 | `src/pointcloud_to_laserscan` | `ITL_SentryUpstream/src/pb2025_sentry_nav/pointcloud_to_laserscan` | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 |
 
 修改规则：只读参考。需要改动时先迁入新源码（从 symlink 升级为真源码），并在本文记录搬迁原因 + 新 commit hash。
@@ -116,7 +116,7 @@ HEAD/dirty 是未独立核验的来源声明，结果显式报告这一区别。
 | `src/pb_nav2_plugins` | `sentry_nav_ws/src/pb_nav2_plugins` symlink → S2.F.1 fork | 真源码（已升级） | `e327af97a57bb00560e990938e9b73c09d0630d9`（fork 起点） | 按依赖 | S2.F.1 fork 加 `pb_nav2_costmap_layers` 唯一库名修复；上游有更新时手动 cherry-pick |
 | `src/pb2025_robot_description` | `sentry_nav_ws/src/pb2025_robot_description` symlink | 上游通用符号链接 | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 | 旧上游只读参考；新 frame 契约以 `sentry_description` 为准 |
 | `src/loam_interface` | 上游目录 → 2026-09-08 fork | 真源码 | `e327af97a57bb00560e990938e9b73c09d0630d9`（另存实际文件哈希） | 按依赖 | 在本仓维护；保留变换和时间语义，禁止回写上游 |
-| `src/terrain_analysis` | `ITL_SentryUpstream/src/pb2025_sentry_nav/terrain_analysis` symlink | 上游通用符号链接 | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 | 旧上游只读参考；调参优先走 terrain profile |
+| `src/terrain_analysis` | 上游目录 → 2026-09-14 登记本仓 fork | 真源码 | `e327af97a57bb00560e990938e9b73c09d0630d9`（基线见包内 `UPSTREAM_BASELINE.json`） | 按依赖 | 在本仓维护严格过期/地面可用性；上游 HEAD 与 fork 起点哈希均在基线文件；禁止回写上游 |
 | `src/terrain_analysis_ext` | 上游目录 → 2026-09-08 fork | 真源码 | `e327af97a57bb00560e990938e9b73c09d0630d9`（另存实际文件哈希） | 按依赖 | 在本仓维护近场新鲜度边界；参数区分建图和导航用途 |
 | `src/pointcloud_to_laserscan` | `ITL_SentryUpstream/src/pb2025_sentry_nav/pointcloud_to_laserscan` symlink | 上游通用符号链接 | `e327af97a57bb00560e990938e9b73c09d0630d9` | 按依赖 | 旧上游只读参考；仅用于二维栅格建图输入转换 |
 

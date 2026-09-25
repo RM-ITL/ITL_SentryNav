@@ -678,34 +678,6 @@
           "executable_bits": 0
         }
       }
-    },
-    {
-      "path": "src/terrain_analysis",
-      "source_repository": "../ITL_SentryUpstream",
-      "source_subdirectory": "src/pb2025_sentry_nav/terrain_analysis",
-      "repository_head": "e327af97a57bb00560e990938e9b73c09d0630d9",
-      "repository_dirty": true,
-      "source_dirty": true,
-      "file_count": 4,
-      "content_sha256": "bdefc9908c715cf03d14f07fe509b29273ff7b6e6361df58f6677b6d762372ff",
-      "files": {
-        "CMakeLists.txt": {
-          "sha256": "e592c35288d02401579b5518c86255bb675ffd1db92c9c988f685ceffcf2f5e7",
-          "executable_bits": 0
-        },
-        "package.xml": {
-          "sha256": "2e329e1e7f9220695eeb591ccea16b8a72e457fb0617842ce11802649db3d593",
-          "executable_bits": 0
-        },
-        "launch/terrain_analysis.launch": {
-          "sha256": "61b36711b954bf06741dd7ad195deeb2b192a71d62bf7b816aa941ac32e3ac3a",
-          "executable_bits": 0
-        },
-        "src/terrainAnalysis.cpp": {
-          "sha256": "5cb4b06cf2211692cc84b4610ddb504c9f14d5df56ba65070ed40b58e8347eac",
-          "executable_bits": 0
-        }
-      }
     }
   ]
 }

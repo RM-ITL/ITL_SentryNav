@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "registered_at": "2026-09-14T18:25:53+08:00",
+  "package_path": "src/terrain_analysis",
+  "maintenance": "本仓 fork（2026-09-14 登记）。本地修改由本仓 Git 与交付归档逐文件清单校验，不再计入冻结外部来源集合；上游目标保持只读。",
+  "upstream": {
+    "source_repository": "../ITL_SentryUpstream",
+    "source_subdirectory": "src/pb2025_sentry_nav/terrain_analysis",
+    "repository_head": "e327af97a57bb00560e990938e9b73c09d0630d9",
+    "head_files_sha256": {
+      "CMakeLists.txt": "e592c35288d02401579b5518c86255bb675ffd1db92c9c988f685ceffcf2f5e7",
+      "launch/terrain_analysis.launch": "61b36711b954bf06741dd7ad195deeb2b192a71d62bf7b816aa941ac32e3ac3a",
+      "package.xml": "2e329e1e7f9220695eeb591ccea16b8a72e457fb0617842ce11802649db3d593",
+      "src/terrainAnalysis.cpp": "9876606e5e246c84fc8c61c696d583db5a44b561bd7c4bf6d3611ca25f39502e"
+    },
+    "boundary": "上游 HEAD 的原始文件哈希；fork 后本地内容与其差异由本仓 Git 追踪。"
+  },
+  "fork_start": {
+    "recorded_at": "2026-09-11T14:43:36.766327+08:00",
+    "file_count": 4,
+    "content_sha256": "bdefc9908c715cf03d14f07fe509b29273ff7b6e6361df58f6677b6d762372ff",
+    "files": {
+      "CMakeLists.txt": {
+        "sha256": "e592c35288d02401579b5518c86255bb675ffd1db92c9c988f685ceffcf2f5e7",
+        "executable_bits": 0
+      },
+      "package.xml": {
+        "sha256": "2e329e1e7f9220695eeb591ccea16b8a72e457fb0617842ce11802649db3d593",
+        "executable_bits": 0
+      },
+      "launch/terrain_analysis.launch": {
+        "sha256": "61b36711b954bf06741dd7ad195deeb2b192a71d62bf7b816aa941ac32e3ac3a",
+        "executable_bits": 0
+      },
+      "src/terrainAnalysis.cpp": {
+        "sha256": "5cb4b06cf2211692cc84b4610ddb504c9f14d5df56ba65070ed40b58e8347eac",
+        "executable_bits": 0
+      }
+    },
+    "note": "fork 起点为上游工作树内容，其中 terrainAnalysis.cpp 已含上游未提交的 4 处修改：terrain_map 保留输入 registered_scan 戳（不再用 now() 重打戳）、发布 QoS 深度 2。该内容与旧 SOURCE_LOCK.json 条目一致；与上游 HEAD 的差异见 upstream.head_files_sha256 对照。"
+  }
+}

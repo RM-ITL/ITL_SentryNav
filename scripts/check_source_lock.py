@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""核验六项外部源码内容；可访问的链接来源另核对 HEAD/dirty，实体化来源仅为声明。"""
+"""核验五项外部源码内容；可访问的链接来源另核对 HEAD/dirty，实体化来源仅为声明。
+
+terrain_analysis 已于 2026-09-14 登记为本仓 fork：基线见
+src/terrain_analysis/UPSTREAM_BASELINE.json，本地内容由本仓 Git/交付归档校验。"""
 
 import argparse
 from datetime import datetime
@@ -19,8 +22,9 @@ EXPECTED_SOURCES = {
     'src/pb2025_robot_description': ('ITL_SentryUpstream', 'src/pb2025_robot_description'),
     'src/pointcloud_to_laserscan': ('ITL_SentryUpstream', 'src/pb2025_sentry_nav/pointcloud_to_laserscan'),
     'src/sentry_decision': ('ITL_SentryUpstream', 'src/pb2025_sentry_nav/sentry_decision'),
-    'src/terrain_analysis': ('ITL_SentryUpstream', 'src/pb2025_sentry_nav/terrain_analysis'),
 }
+# 已实体化为本仓 fork 的来源：目录存在时必须携带登记基线，且不再按上游内容校验。
+FORK_BASELINES = {'src/terrain_analysis': 'UPSTREAM_BASELINE.json'}
 SKIP = {'.git', 'build', 'install', 'log', '__pycache__', '.pytest_cache'}
 
 
@@ -85,7 +89,7 @@ def verify(workspace, lock):
     paths = [entry.get('path') for entry in entries
              if isinstance(entry, dict) and isinstance(entry.get('path'), str)]
     if len(paths) != len(entries) or len(paths) != len(set(paths)) or set(paths) != set(EXPECTED_SOURCES):
-        errors.append('来源锁必须恰好覆盖全部六项外部依赖，不能为空、缺项或重复')
+        errors.append('来源锁必须恰好覆盖全部五项外部依赖，不能为空、缺项或重复')
     for entry in entries:
         if (not isinstance(entry, dict) or not isinstance(entry.get('path'), str) or
                 entry['path'] not in EXPECTED_SOURCES):
@@ -134,6 +138,22 @@ def verify(workspace, lock):
                 row['来源形式'] = '已实体化；只核验完整内容，HEAD/dirty 为未独立核验的来源声明'
         except (ValueError, OSError, subprocess.SubprocessError) as error:
             errors.append(path+' 核验失败：'+str(error))
+    for package, baseline_name in sorted(FORK_BASELINES.items()):
+        folder = workspace/package
+        if not folder.exists():
+            continue
+        baseline = folder/baseline_name
+        try:
+            data = json.loads(baseline.read_text())
+            upstream = data.get('upstream') if isinstance(data, dict) else None
+            assert isinstance(upstream, dict), 'upstream 声明缺失'
+            if (data.get('package_path') != package or
+                    upstream.get('source_subdirectory') != 'src/pb2025_sentry_nav/terrain_analysis' or
+                    not re.fullmatch(r'[0-9a-f]{40}', upstream.get('repository_head', '')) or
+                    not isinstance(upstream.get('head_files_sha256'), dict)):
+                raise ValueError('fork 基线字段缺失或格式非法')
+        except (OSError, ValueError, TypeError, AssertionError, json.JSONDecodeError) as error:
+            errors.append(package+' fork 基线核验失败：'+str(error))
     return {'通过': not errors, '错误': errors, '条目': observations,
             '来源声明全部核验': bool(observations) and all(
                 row['来源HEAD已核验'] and row['dirty已核验'] for row in observations),
