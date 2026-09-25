@@ -1,6 +1,8 @@
 #ifndef COMMON_LIB_H
 #define COMMON_LIB_H
 
+#include "ros_time.hpp"
+
 #include <pcl/point_cloud.h>
 #include <pcl/point_types.h>
 #include <so3_math.h>
@@ -82,6 +84,15 @@ const M3F Eye3f(M3F::Identity());
 const V3D Zero3d(0, 0, 0);
 const V3F Zero3f(0, 0, 0);
 
+namespace point_lio_obstacles {struct Frame;}
+
+struct LidarPacket
+{
+  PointCloudXYZI::Ptr cloud;
+  double start_time;
+  std::shared_ptr<point_lio_obstacles::Frame> obstacles;
+};
+
 struct MeasureGroup  // Lidar data and imu dates for the curent process
 {
   MeasureGroup()
@@ -93,6 +104,7 @@ struct MeasureGroup  // Lidar data and imu dates for the curent process
   double lidar_beg_time;
   double lidar_last_time;
   PointCloudXYZI::Ptr lidar;
+  std::shared_ptr<point_lio_obstacles::Frame> obstacles;
   deque<sensor_msgs::msg::Imu::ConstSharedPtr> imu;
 };
 
@@ -210,14 +222,6 @@ bool esti_plane(Matrix<T, 4, 1> & pca_result, const PointVector & point, const T
 inline double get_time_sec(const builtin_interfaces::msg::Time & time)
 {
   return rclcpp::Time(time).seconds();
-}
-
-inline rclcpp::Time get_ros_time(double timestamp)
-{
-  int32_t sec = std::floor(timestamp);
-  auto nanosec_d = (timestamp - std::floor(timestamp)) * 1e9;
-  uint32_t nanosec = nanosec_d;
-  return rclcpp::Time(sec, nanosec);
 }
 
 #endif

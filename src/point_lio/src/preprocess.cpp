@@ -1,3 +1,4 @@
+#include "obstacle_types.hpp"
 #include "preprocess.h"
 
 #include <algorithm>
@@ -445,6 +446,49 @@ void Preprocess::process_cut_frame_pcl2(
       pcl_cut.reserve(valid_pcl_size * 2 / required_frame_num);
     }
   }
+}
+
+std::shared_ptr<point_lio_obstacles::Frame> Preprocess::extract_obstacles(
+  const livox_ros_driver2::msg::CustomMsg & msg) const
+{
+  auto frame = std::make_shared<point_lio_obstacles::Frame>();
+  frame->frame_ns = static_cast<int64_t>(msg.header.stamp.sec) * 1000000000LL + msg.header.stamp.nanosec;
+  frame->newest_ns = frame->oldest_ns = frame->frame_ns;
+  if (frame->frame_ns <= 0 || msg.timebase != static_cast<uint64_t>(frame->frame_ns) ||
+    msg.point_num != msg.points.size() || msg.points.size() > 100000) {
+    frame->valid = false;
+    frame->diagnostic = "invalid_raw_frame";
+    return frame;
+  }
+  frame->points.reserve(msg.points.size());
+  for (size_t i = 0; i < msg.points.size(); ++i) {
+    const auto & raw = msg.points[i];
+    if (raw.offset_time > 200000000U) {
+      frame->valid = false;
+      frame->diagnostic = "raw_time_span_exceeded";
+      frame->points.clear();
+      return frame;
+    }
+    const int64_t measurement = frame->frame_ns + raw.offset_time;
+    frame->newest_ns = std::max(frame->newest_ns, measurement);
+    if (raw.line >= N_SCANS || !keep_mid360_tag(raw.tag) || !std::isfinite(raw.x) ||
+      !std::isfinite(raw.y) || !std::isfinite(raw.z)) {continue;}
+    PointType point;
+    point.x = raw.x; point.y = raw.y; point.z = raw.z;
+    const double distance = static_cast<double>(raw.x) * raw.x +
+      static_cast<double>(raw.y) * raw.y + static_cast<double>(raw.z) * raw.z;
+    if (distance < blind * blind || distance > det_range * det_range ||
+      should_reject_by_self_filter(point)) {continue;}
+    sentry_interfaces::ProvenancePoint kept;
+    kept.x = raw.x; kept.y = raw.y; kept.z = raw.z; kept.intensity = raw.reflectivity;
+    kept.source.measurement_ns = measurement;
+    kept.source.frame_ns = frame->frame_ns;
+    kept.source.index = static_cast<uint32_t>(i);
+    if (frame->points.empty()) {frame->oldest_ns = measurement;}
+    else {frame->oldest_ns = std::min(frame->oldest_ns, measurement);}
+    frame->points.push_back(kept);
+  }
+  return frame;
 }
 
 void Preprocess::avia_handler(const livox_ros_driver2::msg::CustomMsg::SharedPtr & msg)

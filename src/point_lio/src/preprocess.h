@@ -8,6 +8,7 @@
 #include <sensor_msgs/msg/point_cloud2.hpp>
 
 using namespace std;
+namespace point_lio_obstacles {struct Frame;}
 
 #define IS_VALID(a) ((abs(a) > 1e8) ? true : false)
 
@@ -133,6 +134,8 @@ class Preprocess
  
   void process(const livox_ros_driver2::msg::CustomMsg::SharedPtr &msg, PointCloudXYZI::Ptr &pcl_out);
   void process(const sensor_msgs::msg::PointCloud2::SharedPtr &msg, PointCloudXYZI::Ptr &pcl_out);
+  std::shared_ptr<point_lio_obstacles::Frame> extract_obstacles(
+    const livox_ros_driver2::msg::CustomMsg & msg) const;
   void set(bool feat_en, int lid_type, double bld, int pfilt_num);
   void set_mid360_tag_filter(const std::string & policy);
   void set_self_filter(

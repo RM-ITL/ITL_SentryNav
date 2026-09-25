@@ -45,6 +45,7 @@ find_package(rclpy REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
+find_package(sentry_interfaces REQUIRED)
 find_package(visualization_msgs REQUIRED)
 find_package(pcl_ros REQUIRED)
 find_package(pcl_conversions REQUIRED)
@@ -84,6 +85,7 @@ add_executable(pointlio_mapping
 )
 
 ament_target_dependencies(pointlio_mapping
+  sentry_interfaces
   rclcpp
   rclpy
   geometry_msgs
@@ -112,6 +114,15 @@ install(
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(obstacle_cloud_test test/obstacle_cloud_test.cpp src/preprocess.cpp)
+  target_include_directories(obstacle_cloud_test PRIVATE include src)
+  ament_target_dependencies(obstacle_cloud_test rclcpp sensor_msgs sentry_interfaces
+    pcl_ros pcl_conversions livox_ros_driver2)
+  target_link_libraries(obstacle_cloud_test ${PCL_LIBRARIES})
+  ament_add_gtest(pointcloud_serialization_test test/pointcloud_serialization_test.cpp)
+  target_include_directories(pointcloud_serialization_test PRIVATE include)
+  ament_target_dependencies(pointcloud_serialization_test sensor_msgs)
+
   ament_add_gtest(saturation_policy_test test/saturation_policy_test.cpp)
   target_include_directories(saturation_policy_test PRIVATE include)
 
@@ -133,12 +144,12 @@ if(BUILD_TESTING)
 
   ament_add_gtest(self_filter_test test/self_filter_test.cpp src/preprocess.cpp)
   target_include_directories(self_filter_test PRIVATE include src)
-  ament_target_dependencies(self_filter_test rclcpp sensor_msgs pcl_ros pcl_conversions livox_ros_driver2)
+  ament_target_dependencies(self_filter_test rclcpp sensor_msgs sentry_interfaces pcl_ros pcl_conversions livox_ros_driver2)
   target_link_libraries(self_filter_test ${PCL_LIBRARIES})
 
   ament_add_gtest(mid360_tag_filter_test test/mid360_tag_filter_test.cpp src/preprocess.cpp)
   target_include_directories(mid360_tag_filter_test PRIVATE include src)
-  ament_target_dependencies(mid360_tag_filter_test rclcpp sensor_msgs pcl_ros pcl_conversions livox_ros_driver2)
+  ament_target_dependencies(mid360_tag_filter_test rclcpp sensor_msgs sentry_interfaces pcl_ros pcl_conversions livox_ros_driver2)
   target_link_libraries(mid360_tag_filter_test ${PCL_LIBRARIES})
 
   add_test(

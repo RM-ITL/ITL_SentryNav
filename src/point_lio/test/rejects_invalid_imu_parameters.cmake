@@ -31,6 +31,19 @@ function(expect_point_lio_startup_rejected case_name expected_message)
   endif()
 endfunction()
 
+set(obstacle_geometry_args
+  --ros-args -p "obstacle_cloud.enabled:=true"
+  -p "mapping.gravity:=[0.0,0.0,-9.81]"
+  -p "mapping.gravity_init:=[0.0,0.0,-9.81]"
+  -p "mapping.extrinsic_T:=[0.0,0.0,0.0]"
+  -p "mapping.extrinsic_R:=[1.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,1.0]"
+  -p "mapping.extrinsic_est_en:=false")
+foreach(unsupported IN ITEMS "use_imu_as_input:=true" "common.cut_frame:=true"
+    "common.con_frame:=true" "mapping.imu_en:=false" "preprocess.lidar_type:=2")
+  expect_point_lio_startup_rejected("unsupported fine-cloud combination ${unsupported}"
+    "obstacle_cloud supports MID360" ${obstacle_geometry_args} -p "${unsupported}")
+endforeach()
+
 expect_point_lio_startup_rejected(
   "未知 MID360 质量规则"
   "preprocess.mid360_tag_filter 必须是 legacy、reject_adhesion 或 strict"

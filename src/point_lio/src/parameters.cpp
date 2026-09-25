@@ -49,6 +49,10 @@ double online_refine_time = 20.0;  //unit: s
 bool cut_frame_init = false;       // true;
 
 MeasureGroup Measures;
+bool obstacle_cloud_enabled = false;
+bool trace_lio_input = false;
+bool trace_lio_consumption = false;
+double obstacle_cloud_max_wait_s = 0.2, obstacle_cloud_max_age_s = 0.3;
 
 ofstream fout_out, fout_imu_pbp;
 
@@ -358,6 +362,27 @@ void readParameters(std::shared_ptr<rclcpp::Node> & nh)
   }
 
   p_pre->det_range = DET_RANGE;
+  rcl_interfaces::msg::ParameterDescriptor obstacle_descriptor;
+  obstacle_descriptor.read_only = true;
+  trace_lio_input = nh->declare_parameter<bool>("debug.trace_lio_input", false, obstacle_descriptor);
+  trace_lio_consumption = nh->declare_parameter<bool>(
+    "debug.trace_lio_consumption", false, obstacle_descriptor);
+  obstacle_cloud_enabled = nh->declare_parameter<bool>(
+    "obstacle_cloud.enabled", false, obstacle_descriptor);
+  obstacle_cloud_max_wait_s = nh->declare_parameter<double>(
+    "obstacle_cloud.max_wait_s", 0.2, obstacle_descriptor);
+  obstacle_cloud_max_age_s = nh->declare_parameter<double>(
+    "obstacle_cloud.max_age_s", 0.3, obstacle_descriptor);
+  if (!std::isfinite(obstacle_cloud_max_wait_s) || obstacle_cloud_max_wait_s <= 0.0 ||
+    obstacle_cloud_max_wait_s > 0.3 || !std::isfinite(obstacle_cloud_max_age_s) ||
+    obstacle_cloud_max_age_s <= 0.0 || obstacle_cloud_max_age_s > 0.3) {
+    throw std::invalid_argument("obstacle_cloud timing limits must be in (0, 0.3] s");
+  }
+  if (obstacle_cloud_enabled && (lidar_type != AVIA || use_imu_as_input || !imu_en ||
+    con_frame || cut_frame || cut_frame_init || extrinsic_est_en)) {
+    throw std::invalid_argument(
+      "obstacle_cloud supports MID360, IMU output mode, fixed extrinsics, ordinary frames only");
+  }
   p_pre->set_self_filter(
     self_filter_enable, self_filter_boxes, self_filter_cylinders, nh->get_logger());
 

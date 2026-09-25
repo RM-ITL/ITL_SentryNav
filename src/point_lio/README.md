@@ -19,6 +19,12 @@
 参数启动时校验并设为只读，切换要重启，避免运行时参数值与实际筛选行为不一致。
 原始 Livox/pipeline 输出不改，记录的原始包仍可用于对照。
 
+## ITL 障碍旁路诊断
+
+`obstacle_cloud.enabled` 默认关闭。启用时，细云使用每点测量时刻的只读轨迹，主云与细云状态共享精确的注册帧末戳。轨迹时间回退或位姿非法会为每个待处理源帧发布明确拒绝，再增加 reset generation；不会静默丢弃待处理帧，也不会跨不连续区间插值。
+
+可选 `debug.obstacle_rays=true` 额外发布 `/cloud_registered_obstacle_rays`，保留细云全部原字段并追加 `ray_x/ray_y/ray_z`。三个字段是各点实际测量时刻的 LiDAR 原点，坐标系为 `camera_init`；只供离线射线一致性审计，生产细云布局不变，未接任何自动删点规则。默认关闭，未作为生产性能通过证据。
+
 ## Point-LIO: Robust High-Bandwidth Lidar-Inertial Odometry
 
 ## Branch: RM25_SMBU_auto_sentry

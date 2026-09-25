@@ -1,5 +1,6 @@
 // #include <so3_math.h>
 #include <malloc.h>
+#include <cstdio>
 #include <pcl/filters/voxel_grid.h>
 #include <pcl/io/pcd_io.h>
 #include <pcl/point_cloud.h>
@@ -12,8 +13,11 @@
 #include <nav_msgs/msg/path.hpp>
 
 #include "li_initialization.h"
+#include "obstacle_cloud.hpp"
+#include "pointcloud_serialization.hpp"
 
 using namespace std;
+using point_lio::serialization::zeroPointCloudTrailingPadding;
 
 #define PUBFRAME_PERIOD (20)
 
@@ -29,6 +33,18 @@ bool init_map = false, flg_first_scan = true;
 double match_time = 0, solve_time = 0, propag_time = 0, update_time = 0;
 
 bool flg_reset = false, flg_exit = false;
+std::unique_ptr<point_lio_obstacles::Branch> obstacle_branch;
+
+void recordObstaclePose(double stamp, bool predicted = false)
+{
+  if (!obstacle_branch) {return;}
+  point_lio_obstacles::Pose pose;
+  pose.rotation = Eigen::Quaterniond(kf_output.x_.rot.matrix());
+  pose.translation = kf_output.x_.pos;
+  pose.velocity = kf_output.x_.vel;
+  pose.angular_velocity = kf_output.x_.omg;
+  obstacle_branch->record(stamp, pose, pose, predicted);
+}
 
 //surf feature in map
 PointCloudXYZI::Ptr feats_undistort(new PointCloudXYZI());
@@ -47,6 +63,25 @@ geometry_msgs::msg::PoseStamped msg_body_pose;
 int sleep_time = 0;
 
 auto LOGGER = rclcpp::get_logger("laserMapping");
+
+class LioFrameTraceGuard
+{
+public:
+  LioFrameTraceGuard(bool enabled, double lidar_beg_time)
+  : enabled_(enabled), lidar_beg_time_(lidar_beg_time) {}
+
+  ~LioFrameTraceGuard()
+  {
+    if (enabled_) {
+      std::fprintf(stderr, "LIO_FRAME_DONE %.9f\n", lidar_beg_time_);
+      std::fflush(stderr);
+    }
+  }
+
+private:
+  bool enabled_;
+  double lidar_beg_time_;
+};
 
 void SigHandle(int sig)
 {
@@ -174,6 +209,7 @@ void publish_init_map(
   sensor_msgs::msg::PointCloud2 laserCloudmsg;
 
   pcl::toROSMsg(*init_feats_world, laserCloudmsg);
+  zeroPointCloudTrailingPadding(laserCloudmsg);
 
   laserCloudmsg.header.stamp = get_ros_time(lidar_end_time);
   laserCloudmsg.header.frame_id = "camera_init";
@@ -188,6 +224,7 @@ void publish_frame_world(
   if (scan_pub_en) {
     sensor_msgs::msg::PointCloud2 laserCloudmsg;
     pcl::toROSMsg(*feats_down_world, laserCloudmsg);
+    zeroPointCloudTrailingPadding(laserCloudmsg);
 
     laserCloudmsg.header.stamp = get_ros_time(lidar_end_time);
     laserCloudmsg.header.frame_id = "camera_init";
@@ -227,6 +264,7 @@ void publish_frame_body(
 
   sensor_msgs::msg::PointCloud2 laserCloudmsg;
   pcl::toROSMsg(*laserCloudIMUBody, laserCloudmsg);
+  zeroPointCloudTrailingPadding(laserCloudmsg);
   laserCloudmsg.header.stamp = get_ros_time(lidar_end_time);
   laserCloudmsg.header.frame_id = "body";
   pubLaserCloudFull_body->publish(laserCloudmsg);
@@ -344,6 +382,13 @@ int main(int argc, char ** argv)
 
   Lidar_T_wrt_IMU << VEC_FROM_ARRAY(extrinT);
   Lidar_R_wrt_IMU << MAT_FROM_ARRAY(extrinR);
+  if (obstacle_cloud_enabled) {
+    obstacle_branch = std::make_unique<point_lio_obstacles::Branch>(
+      nh, obstacle_cloud_max_wait_s, obstacle_cloud_max_age_s);
+    obstacle_branch->lidar_in_imu.rotation = Eigen::Quaterniond(Lidar_R_wrt_IMU);
+    obstacle_branch->lidar_in_imu.translation = Lidar_T_wrt_IMU;
+    RCLCPP_INFO(LOGGER, "obstacle_cloud enabled: independent raw points and posterior/prior trajectory");
+  }
 
   if (extrinsic_est_en) {
     if (!use_imu_as_input) {
@@ -407,8 +452,38 @@ int main(int argc, char ** argv)
   while (rclcpp::ok()) {
     if (flg_exit) break;
     executor.spin_some();
+    if (obstacle_branch) {obstacle_branch->pump();}
     if (sync_packages(Measures)) {
+      // This debug-only completion marker is emitted by the guard on every exit
+      // from this frame, including initialization/map-building continue paths.
+      // It lets controlled replay distinguish callback receipt from complete
+      // consumption without changing the localization algorithm.
+      LioFrameTraceGuard frame_trace(trace_lio_consumption, Measures.lidar_beg_time);
+      if (trace_lio_input) {
+        uint64_t hash = 14695981039346656037ULL;
+        for (const auto & point : Measures.lidar->points) {
+          const float fields[] = {point.x, point.y, point.z, point.intensity, point.curvature};
+          const auto * bytes = reinterpret_cast<const unsigned char *>(fields);
+          for (size_t i = 0; i < sizeof(fields); ++i) {
+            hash = (hash ^ bytes[i]) * 1099511628211ULL;
+          }
+        }
+        const auto first_imu = Measures.imu.empty() ? nullptr : Measures.imu.front();
+        const auto last_imu = Measures.imu.empty() ? nullptr : Measures.imu.back();
+        std::fprintf(
+          stderr,
+          "LIO_INPUT %.9f %.9f %zu %016llx IMU_BATCH %zu %d %u %d %u INIT %d\n",
+          Measures.lidar_beg_time, Measures.lidar_last_time, Measures.lidar->size(),
+          static_cast<unsigned long long>(hash), Measures.imu.size(),
+          first_imu ? static_cast<int>(first_imu->header.stamp.sec) : 0,
+          first_imu ? static_cast<unsigned int>(first_imu->header.stamp.nanosec) : 0U,
+          last_imu ? static_cast<int>(last_imu->header.stamp.sec) : 0,
+          last_imu ? static_cast<unsigned int>(last_imu->header.stamp.nanosec) : 0U,
+          p_imu->imu_need_init_ ? 1 : 0);
+        std::fflush(stderr);
+      }
       if (flg_reset) {
+        if (obstacle_branch) {obstacle_branch->reset("lio_reset");}
         RCLCPP_WARN(LOGGER, "reset when rosbag play back");
         p_imu->Reset();
         feats_undistort.reset(new PointCloudXYZI());
@@ -429,6 +504,11 @@ int main(int argc, char ** argv)
         {
           ivox_.reset(new IVoxType(ivox_options_));
         }
+      }
+
+      if (obstacle_branch) {
+        obstacle_branch->submit(
+          Measures.obstacles, Measures.lidar_beg_time, get_ros_time(Measures.lidar_last_time));
       }
 
       if (flg_first_scan) {
@@ -676,6 +756,7 @@ int main(int argc, char ** argv)
                 double dt = get_time_sec(imu_next.header.stamp) - time_predict_last_const;
                 kf_output.predict(dt, Q_output, input_in, true, false);
                 time_predict_last_const = get_time_sec(imu_next.header.stamp);  // big problem
+                recordObstaclePose(time_predict_last_const, true);
 
                 {
                   double dt_cov = get_time_sec(imu_next.header.stamp) - time_update_last;
@@ -689,6 +770,7 @@ int main(int argc, char ** argv)
                     propag_time += omp_get_wtime() - propag_imu_start;
                     double solve_imu_start = omp_get_wtime();
                     kf_output.update_iterated_dyn_share_IMU();
+                    recordObstaclePose(time_predict_last_const);
                     solve_time += omp_get_wtime() - solve_imu_start;
                   }
                 }
@@ -715,6 +797,7 @@ int main(int argc, char ** argv)
             kf_output.predict(dt, Q_output, input_in, true, false);
             propag_time += omp_get_wtime() - propag_state_start;
             time_predict_last_const = time_current;
+            recordObstaclePose(time_predict_last_const, true);
             double t_update_start = omp_get_wtime();
 
             if (feats_down_size < 1) {
@@ -722,7 +805,9 @@ int main(int argc, char ** argv)
               idx += time_seq[k];
               continue;
             }
-            if (!kf_output.update_iterated_dyn_share_modified()) {
+            const bool lidar_update_ok = kf_output.update_iterated_dyn_share_modified();
+            recordObstaclePose(time_current);
+            if (!lidar_update_ok) {
               idx = idx + time_seq[k];
               continue;
             }
@@ -787,6 +872,7 @@ int main(int argc, char ** argv)
                 imu_upda_cov = true;
                 time_update_last = time_current;
                 time_predict_last_const = time_current;
+                recordObstaclePose(time_predict_last_const);
 
                 is_first_frame = false;
               }
@@ -807,10 +893,12 @@ int main(int argc, char ** argv)
 
                 angvel_avr << imu_next.angular_velocity.x, imu_next.angular_velocity.y,
                   imu_next.angular_velocity.z;
+                recordObstaclePose(time_predict_last_const, true);
                 acc_avr << imu_next.linear_acceleration.x, imu_next.linear_acceleration.y,
                   imu_next.linear_acceleration.z;
                 // acc_avr_norm = acc_avr * G_m_s2 / acc_norm;
                 kf_output.update_iterated_dyn_share_IMU();
+                recordObstaclePose(time_current);
                 imu_deque.pop_front();
                 if (imu_deque.empty()) break;
                 imu_last = imu_next;
