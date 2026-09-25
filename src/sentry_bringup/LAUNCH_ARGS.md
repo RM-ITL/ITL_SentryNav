@@ -49,6 +49,10 @@ NUC 默认不启动本机 RViz；操作手电脑需要显示时用 `./nav.sh loc
 | `enable_safety_gate` | `true` | `false` 时跳过健康许可，仅用于对照实验；命令新鲜度、有限性与末级速度上限仍生效 |
 | `startup_inhibit` | `false` | 新车首轮入口预检期间保持末级零速；只有预检通过后解除，原有健康、地形、限速门继续生效 |
 | `gate_require_bridge` | `true` | 是否要求 `BridgeStatus` 参与速度许可。**默认 true 会导致门拒绝放行**，见下 |
+| `gate_require_terrain_status` | `false` | A 批严格地形门：`terrain_map_status`/`terrain_map_ext_status` 未配对、地面失效或输出暂停时关闭速度许可。默认 shadow（false）仅观察；启用前须完成 A2/A3 联合验收 |
+| `terrain_validity_mode` | `legacy` | A 批有效期模式：`legacy` 保持当前生产链；`strict` 原子启用地面有效性、消费时有效期和最终许可门。完成 A3 与部署验收前保持 `legacy` |
+| `obstacle_cloud_mode` | `legacy` | B 障碍细云模式：`legacy` 使用旧输入；`shadow` 只旁路比较；`filtered` 送入正式 terrain 链。完成 B/C/D 前保持 `legacy` |
+| `obstacle_support_mode` | `off` | C 支持策略：`off`、`representative`（C1）、`spatial`（C2）、`temporal`（C3）。`filtered` 不允许与 `off` 组合；当前生产默认保持 `off` |
 | `legacy_nav_validation` | `false` | MPPI 的 vx/vy 各 0.35 m/s，末级平移模长 0.35 m/s、禁止自旋、XY 容差 0.10 m；不切换 wire v3 |
 | `use_odin` | `false` | 兼容参数；为 true 时仅提示使用 sentry_odin_overlay，不启动副链 |
 | `start_livox_driver` | `true` | 启动实体 Livox 驱动；仅离线回放/隔离 smoke 关闭，pipeline 输入校验保持启用 |

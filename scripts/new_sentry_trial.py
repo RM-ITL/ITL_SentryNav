@@ -28,7 +28,9 @@ def example_commands():
 
 
 def make_plan(mode, world, radius, device, root=REPO, mid360_tag_filter='strict',
-              mid360_self_filter='chassis_520'):
+              mid360_self_filter='chassis_520', terrain_validity_mode='legacy'):
+    if terrain_validity_mode not in ('legacy', 'strict'):
+        raise ValueError('terrain_validity_mode 必须是 legacy 或 strict')
     root = Path(root).resolve()
     map_evidence = None
     if mid360_tag_filter not in MID360_TAG_FILTERS:
@@ -58,6 +60,7 @@ def make_plan(mode, world, radius, device, root=REPO, mid360_tag_filter='strict'
         'lidar_mount': 'inverted_520', 'robot_radius': str(radius),
         'mid360_tag_filter': mid360_tag_filter,
         'mid360_self_filter': mid360_self_filter,
+        'terrain_validity_mode': terrain_validity_mode,
         'legacy_nav_validation': 'true', 'localization_mode': 'lio_only',
         'use_static_map': 'true', 'start_terrain_obstacles': 'true',
         'enable_safety_gate': 'true', 'gate_require_bridge': 'true',
@@ -73,6 +76,8 @@ def make_plan(mode, world, radius, device, root=REPO, mid360_tag_filter='strict'
                  '--required-radius', str(radius), '--lidar-mount', 'inverted_520', '--duration', '8']
     if mode == 'navigation':
         readiness.append('--startup-held')
+    if terrain_validity_mode == 'strict':
+        readiness += ['--terrain-validity-mode', 'strict']
     plan = {'启动': launch, '预检': readiness, '配置': settings}
     if map_evidence is not None:
         plan.update({'地图': map_evidence, '地图源码目录': str(map_dirs[0])})
@@ -243,6 +248,8 @@ def main():
     parser.add_argument('--mid360-self-filter', choices=MID360_SELF_FILTERS, default='chassis_520',
                         help='自车过滤；默认 chassis_520（底盘高21cm、半径0.361m），off 关闭；切换须重启')
     parser.add_argument('--startup-timeout', type=float, default=60, help='启动预检超时秒数')
+    parser.add_argument('--terrain-validity-mode', choices=('legacy', 'strict'), default='legacy',
+                        help='strict 启用完整地面与消费有效期契约；本机验收配置，尚未实车验收')
     parser.add_argument('--dry-run', action='store_true', help='只校验和显示配置，不连接设备')
     args = parser.parse_args()
     try:
@@ -250,7 +257,8 @@ def main():
             raise ValueError('启动预检时间必须是至少 12 秒的有限数')
         plan = make_plan(args.mode, args.world, args.robot_radius, args.device,
                          mid360_tag_filter=args.mid360_tag_filter,
-                         mid360_self_filter=args.mid360_self_filter)
+                         mid360_self_filter=args.mid360_self_filter,
+                         terrain_validity_mode=args.terrain_validity_mode)
     except (ValueError, OSError) as error:
         parser.error(str(error))
     if args.dry_run:

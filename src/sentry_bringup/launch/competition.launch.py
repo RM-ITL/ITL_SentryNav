@@ -30,12 +30,32 @@ from launch.actions import (
     GroupAction,
     IncludeLaunchDescription,
     LogInfo,
+    OpaqueFunction,
 )
 from launch.conditions import IfCondition, UnlessCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
+
+
+def _validate_terrain_contract(context):
+    mode = LaunchConfiguration("terrain_validity_mode").perform(context)
+    obstacle_mode = LaunchConfiguration("obstacle_cloud_mode").perform(context)
+    support_mode = LaunchConfiguration("obstacle_support_mode").perform(context)
+    if mode not in ("legacy", "strict"):
+        raise RuntimeError("terrain_validity_mode 必须是 legacy 或 strict")
+    if obstacle_mode not in ("legacy", "shadow", "filtered"):
+        raise RuntimeError("obstacle_cloud_mode 必须是 legacy、shadow 或 filtered")
+    if support_mode not in ("off", "representative", "spatial", "temporal"):
+        raise RuntimeError("obstacle_support_mode 非法")
+    if obstacle_mode == "filtered" and support_mode == "off":
+        raise RuntimeError("obstacle_cloud_mode=filtered 要求 obstacle_support_mode 非 off")
+    if mode == "strict":
+        for key in ("enable_safety_gate", "start_terrain_obstacles"):
+            if LaunchConfiguration(key).perform(context).lower() not in ("true", "1"):
+                raise RuntimeError("terrain_validity_mode=strict 要求 " + key + "=true")
+    return [LogInfo(msg="terrain_validity_mode=" + mode)]
 
 
 def generate_launch_description() -> LaunchDescription:
@@ -106,6 +126,28 @@ def generate_launch_description() -> LaunchDescription:
                 "任一不满足门就**拒绝放行** —— 这是正确的 fail-closed，"
                 "降级原因见 BridgeStatus.diagnostic。"
             ),
+        ),
+        DeclareLaunchArgument(
+            "gate_require_terrain_status",
+            default_value="false",
+            description=(
+                "A 批（近身伪点云计划）严格地形门：terrain_map_status / "
+                "terrain_map_ext_status 未配对、地面失效或输出暂停时关闭速度许可。"
+                "默认 false（shadow）：状态仅观察，不改变门行为；启用前须完成 "
+                "A2 消费端有效期与 A3 联合验收。"
+            ),
+        ),
+        DeclareLaunchArgument("terrain_validity_mode", default_value="legacy",
+                              description="strict 原子启用地面、消费有效期与最终许可门。"),
+        DeclareLaunchArgument(
+            "obstacle_cloud_mode", default_value="legacy",
+            choices=["legacy", "shadow", "filtered"],
+            description="Independent obstacle cloud input mode; legacy is the default.",
+        ),
+        DeclareLaunchArgument(
+            "obstacle_support_mode", default_value="off",
+            choices=["off", "representative", "spatial", "temporal"],
+            description="C1/C2/C3 support policy; off is the default.",
         ),
         DeclareLaunchArgument(
             "legacy_nav_validation",
@@ -221,6 +263,14 @@ def generate_launch_description() -> LaunchDescription:
             "require_bridge_status": LaunchConfiguration("gate_require_bridge"),
             # 关闭 terrain 启动不能让正式入口继续无感知行驶。
             "require_terrain": "true",
+            # A 批严格地形门：默认 shadow（false），验收后启用。
+            "require_terrain_status": PythonExpression([
+                "'", LaunchConfiguration("terrain_validity_mode"), "' == 'strict' or '",
+                LaunchConfiguration("gate_require_terrain_status"), "'.lower() == 'true'",
+            ]),
+            "require_terrain_consumers": PythonExpression([
+                "'", LaunchConfiguration("terrain_validity_mode"), "' == 'strict'",
+            ]),
             # 首轮舵轮低速检查：所有上游平移按模长限制，独立自旋也受末级门约束。
             "max_planar_speed_mps": PythonExpression([
                 "0.35 if '", LaunchConfiguration("legacy_nav_validation"),
@@ -279,6 +329,9 @@ def generate_launch_description() -> LaunchDescription:
                     "mid360_tag_filter": LaunchConfiguration("mid360_tag_filter"),
                     "mid360_self_filter": LaunchConfiguration("mid360_self_filter"),
                     "lidar_mount": LaunchConfiguration("lidar_mount"),
+                    "obstacle_cloud_enabled": PythonExpression([
+                        "'", LaunchConfiguration("obstacle_cloud_mode"), "' != 'legacy'",
+                    ]),
                 }.items(),
             ),
         ],
@@ -296,6 +349,9 @@ def generate_launch_description() -> LaunchDescription:
                 launch_arguments={
                     "use_rviz": use_rviz,
                     "params_file": LaunchConfiguration("nav2_params_file"),
+                    "terrain_validity_mode": LaunchConfiguration("terrain_validity_mode"),
+                    "obstacle_cloud_mode": LaunchConfiguration("obstacle_cloud_mode"),
+                    "obstacle_support_mode": LaunchConfiguration("obstacle_support_mode"),
                     "start_terrain_obstacles": LaunchConfiguration("start_terrain_obstacles"),
                     "robot_radius": LaunchConfiguration("robot_radius"),
                     "start_localization": "false",
@@ -382,16 +438,26 @@ def generate_launch_description() -> LaunchDescription:
         ),
         condition=IfCondition(slam),
         launch_arguments={
+            "mapping_projection": PythonExpression([
+                "'expiring' if '", LaunchConfiguration("terrain_validity_mode"),
+                "' == 'strict' else 'legacy'",
+            ]),
+            "mapping_strict_validity": PythonExpression([
+                "'", LaunchConfiguration("terrain_validity_mode"), "' == 'strict'",
+            ]),
             "use_rviz": use_rviz,
             "mid360_tag_filter": LaunchConfiguration("mid360_tag_filter"),
             "mid360_self_filter": LaunchConfiguration("mid360_self_filter"),
             "lidar_mount": LaunchConfiguration("lidar_mount"),
+            "obstacle_cloud_mode": LaunchConfiguration("obstacle_cloud_mode"),
+            "obstacle_support_mode": LaunchConfiguration("obstacle_support_mode"),
         }.items(),
     )
 
     return LaunchDescription(
         [
             *args,
+            OpaqueFunction(function=_validate_terrain_contract),
             LogInfo(msg="use_odin 为兼容参数，不会启动副链；请显式使用 sentry_odin_overlay。",
                     condition=IfCondition(LaunchConfiguration("use_odin"))),
             rsp_launch,

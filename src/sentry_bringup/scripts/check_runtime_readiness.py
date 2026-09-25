@@ -75,7 +75,7 @@ def gate_readiness(data, adapter, startup_held=False):
 
 
 def evaluate(snapshot, mode='navigation', simulation=False, required_radius=None,
-             lidar_mount='inverted_520', startup_held=False):
+             lidar_mount='inverted_520', startup_held=False, terrain_validity_mode='legacy'):
     """只根据已取得的证据判断；缺失值不能用节点默认值补齐。"""
     checks = []
 
@@ -83,6 +83,17 @@ def evaluate(snapshot, mode='navigation', simulation=False, required_radius=None
         checks.append({'项目': name, '通过': bool(passed), '详情': detail})
 
     topics = dict(COMMON_TOPICS)
+    strict = terrain_validity_mode == 'strict' or any(
+        snapshot.get('参数', {}).get(name, {}).get('strict_validity') is True
+        for name in ('terrain_analysis', 'terrain_analysis_ext'))
+    if strict:
+        topics.update({name: (1.0, 0.3, 'odom') for name in
+                       ('/terrain_map_status', '/terrain_map_ext_status')})
+        consumer_topics = ('/mapping/projection_status', '/mapping/scan_gate_status',
+                           '/mapping/slam_status') if mode == 'mapping' else (
+                               '/local_costmap/terrain_consumer_status',
+                               '/global_costmap/terrain_consumer_status')
+        topics.update({name: (1.0, 0.3, None) for name in consumer_topics})
     if mode == 'mapping':
         topics['/mapping/scan'] = (4.0, 0.3, 'fake_yaw_base')
         topics['/map'] = (None, 2.5, 'map')
@@ -113,6 +124,19 @@ def evaluate(snapshot, mode='navigation', simulation=False, required_radius=None
             good = (good and data.get('数量', 0) >= 3 and
                     data.get('推进次数', 0) >= 2)
         check(name, good, data)
+    if strict:
+        for cloud, status in (('/terrain_map', '/terrain_map_status'),
+                              ('/terrain_map_ext', '/terrain_map_ext_status')):
+            data = snapshot.get('话题', {}).get(status, {})
+            paired = (data.get('测量戳纳秒') is not None and data.get('测量戳纳秒') ==
+                      snapshot.get('话题', {}).get(cloud, {}).get('测量戳纳秒'))
+            check(status + ' 有效同帧证据', paired and data.get('健康') is True and
+                  finite(data.get('剩余有效秒')) and data['剩余有效秒'] > 0, data)
+        for topic in consumer_topics:
+            data = snapshot.get('话题', {}).get(topic, {})
+            check(topic + ' 实际消费许可', data.get('健康') is True and
+                  finite(data.get('剩余有效秒')) and data['剩余有效秒'] > 0 and
+                  finite(data.get('消费年龄')) and 0 <= data['消费年龄'] <= 0.3, data)
     for topic in ('/sensor/mid360/health', '/localization/status'):
         data = snapshot.get('话题', {}).get(topic, {})
         check(topic + ' 连续健康', data.get('健康') is True and data.get('连续健康秒', 0) >= 2.0,
@@ -168,6 +192,18 @@ def evaluate(snapshot, mode='navigation', simulation=False, required_radius=None
     parameter('terrain_analysis', 'vehicleHeight', 0.65)
     parameter('terrain_analysis_ext', 'vehicleHeight', 0.65)
     parameter('terrain_analysis_ext', 'localTerrainMapTimeout', 0.3)
+    if strict:
+        for name in ('terrain_analysis', 'terrain_analysis_ext'):
+            parameter(name, 'strict_validity', True)
+            parameter(name, 'noDecayDis', 0.0)
+        if mode == 'mapping':
+            parameter('mapping_projection', 'strict_validity', True)
+            parameter('slam_toolbox', 'strict_validity', True)
+        else:
+            parameter('safety_gate', 'require_terrain_status', True)
+            parameter('safety_gate', 'require_terrain_consumers', True)
+            for name in ('local_costmap/local_costmap', 'global_costmap/global_costmap'):
+                parameter(name, 'intensity_voxel_layer.require_point_expiry', True)
     parameter('loam_interface', 'base_frame', 'mid360_imu_ground_frame')
     parameter('loam_interface', 'lidar_frame', 'mid360_imu_level_frame')
     if mode == 'mapping':
@@ -263,7 +299,8 @@ def collect(mode, simulation, duration, startup_held=False):
     from nav_msgs.msg import Odometry, OccupancyGrid
     from nav2_msgs.msg import Costmap
     from sensor_msgs.msg import PointCloud2, LaserScan
-    from sentry_interfaces.msg import SensorHealth, BridgeStatus, TfContractStatus
+    from sentry_interfaces.msg import (SensorHealth, BridgeStatus, TfContractStatus,
+                                       TerrainCloudStatus, TerrainConsumerStatus)
 
     rclpy.init(args=[])
     node = Node('sentry_readiness_check', parameter_overrides=[Parameter('use_sim_time', value=simulation)])
@@ -284,6 +321,11 @@ def collect(mode, simulation, duration, startup_held=False):
         return message.header.stamp.sec + message.header.stamp.nanosec * 1e-9
 
     def status_data(message):
+        if isinstance(message, (TerrainCloudStatus, TerrainConsumerStatus)):
+            expiry = message.valid_until.sec + message.valid_until.nanosec * 1e-9
+            usable = (message.ground_valid and message.output_valid and not message.degraded
+                      if isinstance(message, TerrainCloudStatus) else message.usable)
+            return {'健康': usable and expiry > ros_now(), '诊断': message.diagnostic}
         if isinstance(message, TfContractStatus):
             return {'健康': message.healthy, '缺失': message.missing, '重复': message.duplicate,
                     '过期': message.stale, '源坐标系': message.source_frame,
@@ -330,6 +372,11 @@ def collect(mode, simulation, duration, startup_held=False):
                        ('/sentry_bridge/status', BridgeStatus, 10),
                        ('/local_costmap/costmap_raw', Costmap, latched),
                        ('/global_costmap/costmap_raw', Costmap, latched)]
+    specifications += [(name, TerrainCloudStatus, 10) for name in
+                       ('/terrain_map_status', '/terrain_map_ext_status')]
+    specifications += [(name, TerrainConsumerStatus, 10) for name in
+                       ('/local_costmap/terrain_consumer_status', '/global_costmap/terrain_consumer_status',
+                        '/mapping/projection_status', '/mapping/scan_gate_status', '/mapping/slam_status')]
     for name, kind, qos in specifications:
         def callback_for(topic):
             # 保持单参数回调，兼容本机 Humble 的 rclpy 接口。
@@ -337,17 +384,21 @@ def collect(mode, simulation, duration, startup_held=False):
         subscriptions.append(node.create_subscription(kind, name, callback_for(name), qos))
     queries = {
         'loam_interface': ['base_frame', 'lidar_frame'],
-        'terrain_analysis': ['vehicleHeight'],
-        'terrain_analysis_ext': ['vehicleHeight', 'localTerrainMapTimeout'],
+        'terrain_analysis': ['vehicleHeight', 'strict_validity', 'noDecayDis'],
+        'terrain_analysis_ext': ['vehicleHeight', 'localTerrainMapTimeout', 'strict_validity', 'noDecayDis'],
     }
     if mode == 'mapping':
         queries['slam_toolbox'] = ['base_frame', 'transform_publish_period', 'use_scan_matching',
-                                  'do_loop_closing', 'minimum_travel_distance', 'minimum_time_interval']
+                                  'do_loop_closing', 'minimum_travel_distance', 'minimum_time_interval',
+                                  'strict_validity']
+        if node.count_publishers('/mapping/projection_status'):
+            queries['mapping_projection'] = ['strict_validity']
     else:
         queries.update({
             'safety_gate': ['enabled', 'startup_inhibit', 'require_sensor_health', 'require_localization_status',
                             'require_frame_status', 'require_bridge_status', 'require_terrain',
-                            'terrain_timeout_s', 'max_planar_speed_mps', 'max_angular_speed_radps'],
+                            'terrain_timeout_s', 'max_planar_speed_mps', 'max_angular_speed_radps',
+                            'require_terrain_status', 'require_terrain_consumers'],
             'cmd_vel_adapter': ['source_frame', 'target_frame'],
             'controller_server': ['FollowPath.motion_model'],
             'local_costmap/local_costmap': ['robot_base_frame', 'robot_radius'],
@@ -367,6 +418,7 @@ def collect(mode, simulation, duration, startup_held=False):
                 'static_layer.map_subscribe_transient_local', 'static_layer.subscribe_to_updates',
                 'static_layer.footprint_clearing_enabled', 'intensity_voxel_layer.combination_method',
                 'intensity_voxel_layer.footprint_clearing_enabled']
+            queries[costmap+'/'+costmap].append('intensity_voxel_layer.require_point_expiry')
     requests = []
     for name, names in queries.items():
         client = node.create_client(GetParameters, '/' + name + '/get_parameters')
@@ -439,8 +491,18 @@ def collect(mode, simulation, duration, startup_held=False):
                     '接收年龄': now-times[-1], '测量年龄': now-stamp(message),
                     '发布者数': len(node.get_publishers_info_by_topic(topic)),
                     'frame': message.header.frame_id, '合法': True,
+                    '测量戳纳秒': message.header.stamp.sec * 1000000000 + message.header.stamp.nanosec,
                     '回退次数': sample['回退次数'], '推进次数': sample['推进次数']}
-            if isinstance(message, (SensorHealth, TfContractStatus)):
+            if isinstance(message, (TerrainCloudStatus, TerrainConsumerStatus)):
+                data.update(status_data(message))
+                data['剩余有效秒'] = message.valid_until.sec + message.valid_until.nanosec * 1e-9 - now
+                data['代次'] = message.reset_generation
+                if isinstance(message, TerrainConsumerStatus):
+                    data['消费年龄'] = now - (message.consumed_at.sec + message.consumed_at.nanosec * 1e-9)
+                    data['消费者'] = message.consumer
+                else:
+                    data['合法'] = message.watermark == message.header.stamp
+            elif isinstance(message, (SensorHealth, TfContractStatus)):
                 data.update(status_data(message))
                 data['连续健康秒'] = now-sample['healthy_since']
                 if 'ready_since' in sample:
@@ -505,6 +567,7 @@ def main():
     parser.add_argument('--lidar-mount', choices=('legacy', 'inverted_520'), default='inverted_520')
     parser.add_argument('--startup-held', action='store_true',
                         help='供新车入口使用：要求启动保持仍开启，检查保持下的真实安全条件')
+    parser.add_argument('--terrain-validity-mode', choices=('legacy', 'strict'), default='legacy')
     parser.add_argument('--output', type=Path, help='保存完整 JSON 证据')
     args = parser.parse_args()
     if not math.isfinite(args.duration) or args.duration < 3:
@@ -513,7 +576,7 @@ def main():
         parser.error('最小半径必须是有限正数')
     snapshot = collect(args.mode, args.simulation, args.duration, args.startup_held)
     checks = evaluate(snapshot, args.mode, args.simulation, args.required_radius, args.lidar_mount,
-                      args.startup_held)
+                      args.startup_held, args.terrain_validity_mode)
     passed = all(check['通过'] for check in checks)
     report = {'模式': args.mode, '仿真': args.simulation, '软件预检通过': passed, '检查': checks,
               '证据': snapshot, '边界': '只证明采样期间的软件接线、配置与新鲜度；不证明实车运动学、地图对齐或停止距离'}

@@ -61,6 +61,11 @@ if(BUILD_TESTING)
   ament_add_pytest_test(navigation_recovery_runtime test/navigation_recovery_runtime_test.py TIMEOUT 60)
   ament_add_pytest_test(planning_unknown_runtime test/planning_unknown_runtime_test.py TIMEOUT 60)
   ament_add_pytest_test(navigation_map_policy_runtime test/navigation_map_policy_runtime_test.py TIMEOUT 180)
+  ament_add_pytest_test(costmap_expiry_runtime test/costmap_expiry_runtime_test.py TIMEOUT 60)
+  ament_add_pytest_test(terrain_validity_chain_runtime test/terrain_validity_chain_runtime_test.py TIMEOUT 90)
+  # B/D contract: the real loam obstacle-cloud callback must preserve all
+  # provenance and integer-time bytes while applying only the landing transform.
+  ament_add_pytest_test(obstacle_provenance_runtime test/obstacle_provenance_runtime_test.py TIMEOUT 30)
   ament_add_pytest_test(runtime_readiness test/runtime_readiness_test.py)
   ament_add_pytest_test(runtime_readiness_cli test/runtime_readiness_cli_test.py TIMEOUT 25)
   ament_add_pytest_test(runtime_readiness_status_runtime test/runtime_readiness_status_runtime_test.py TIMEOUT 100)

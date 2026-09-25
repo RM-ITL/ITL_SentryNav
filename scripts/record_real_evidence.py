@@ -27,6 +27,14 @@ COMMON_TOPICS = (
     '/sentry_frame_adapter/status', '/safety_gate/status', '/cmd_vel_nav2_result',
     '/cmd_vel_gated', '/cmd_vel', '/cmd_spin', '/sentry_bridge/status',
     '/serial/gimbal_joint_state', '/chassis/state', '/rosout',
+    # A 批（task-2026-09-14-near-cloud-software.md）：地面可用性、有效期、
+    # 过期拒绝与同帧配对状态；诊断云留供离线观察暂停时的残差。
+    '/terrain_map_status', '/terrain_map_ext_status',
+    '/terrain_map_health', '/terrain_map_ext_health',
+    '/terrain_map_diag', '/terrain_map_ext_diag',
+    '/local_costmap/terrain_consumer_status', '/global_costmap/terrain_consumer_status',
+    '/mapping/scan_expiring_raw', '/mapping/scan_expiring',
+    '/mapping/projection_status', '/mapping/scan_gate_status', '/mapping/slam_status',
 )
 NAV_ONLY_TOPICS = ('/local_costmap/costmap_raw', '/global_costmap/costmap_raw',
                    '/plan', '/navigate_to_pose/_action/status')

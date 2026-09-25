@@ -17,6 +17,7 @@ from nav_msgs.msg import OccupancyGrid, Odometry
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from sensor_msgs.msg import LaserScan, PointCloud2, PointField
 from sensor_msgs_py.point_cloud2 import create_cloud, read_points
+from sentry_interfaces.msg import TerrainCloudStatus
 from std_msgs.msg import Header
 from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 
@@ -27,6 +28,25 @@ PROJECTION = ROOT / "src/sentry_localization/config/mapping_projection.yaml"
 SLAM = ROOT / "src/sentry_localization/config/slam_toolbox_lio_mapping.yaml"
 FIELDS = [PointField(name=n, offset=i*4, datatype=PointField.FLOAT32, count=1)
           for i, n in enumerate(("x", "y", "z", "intensity"))]
+# A 批（task-2026-09-14-near-cloud-software.md）：terrain_analysis 输出布局，
+# t_sec/t_nsec = 该证据的有效期截止时刻。
+EXPIRY_FIELDS = [
+    PointField(name=n, offset=offset, datatype=datatype, count=1)
+    for n, offset, datatype in (
+        ("x", 0, PointField.FLOAT32), ("y", 4, PointField.FLOAT32),
+        ("z", 8, PointField.FLOAT32), ("intensity", 12, PointField.FLOAT32),
+        ("t_sec", 16, PointField.INT32), ("t_nsec", 20, PointField.UINT32))]
+
+
+def cloud_with_expiry(stamp, values, valid_until_ns, frame="odom"):
+    """构造带到期字段的 terrain 输出云（A 批契约）。"""
+    records = []
+    for x, y, z, intensity in values:
+        records.append((x, y, z, intensity,
+                        int(valid_until_ns // 1000000000),
+                        int(valid_until_ns % 1000000000)))
+    return create_cloud(
+        Header(stamp=stamp, frame_id=frame), EXPIRY_FIELDS, records)
 
 def points(msg):
     return [tuple(float(row[n]) for n in ("x", "y", "z", "intensity"))
@@ -220,6 +240,7 @@ def test_stale_local_terrain_is_not_retimestamped(runtime, fault):
     outputs=rt.subscribe(PointCloud2,"/terrain_map_ext")
     scans=rt.subscribe(LaserScan,"/mapping/scan")
     local_pub=rt.publisher(PointCloud2,"/terrain_map")
+    local_status_pub=rt.publisher(TerrainCloudStatus,"/terrain_map_status")
     scan_pub=rt.publisher(PointCloud2,"/registered_scan")
     odom_pub=rt.publisher(Odometry,"/lidar_odometry")
     rt.start("terrain_analysis_ext","terrainAnalysisExt","terrain_analysis_ext",TERRAIN)
@@ -230,13 +251,31 @@ def test_stale_local_terrain_is_not_retimestamped(runtime, fault):
     rt.start("sentry_sensor_pipeline","mapping_scan_gate","mapping_scan_gate",extra=(
         "-r","scan_in:=/mapping/scan_raw","-r","scan_out:=/mapping/scan"))
     source_stamp=[None]
+    def publish_local(stamp):
+        """A 批契约：带到期字段的 local 云 + 同帧配对状态。"""
+        source_stamp[0]=stamp
+        stamp_ns=int(stamp.sec)*1000000000+int(stamp.nanosec)
+        # local 寿命 0.5 s（mapping_terrain.yaml 的 decayTime）：到期时刻 = 戳 + 0.5 s。
+        local_pub.publish(cloud_with_expiry(
+            stamp,[(2.0,y,0.3,0.3) for y in (-0.5,0.0,0.5)],stamp_ns+500000000))
+        status=TerrainCloudStatus()
+        status.header.stamp=stamp
+        status.header.frame_id="odom"
+        status.source="terrain_analysis"
+        status.ground_valid=True
+        status.output_valid=True
+        status.watermark=stamp
+        status.valid_until.sec=int((stamp_ns+500000000)//1000000000)
+        status.valid_until.nanosec=int((stamp_ns+500000000)%1000000000)
+        status.oldest_source=stamp
+        status.diagnostic="ok"
+        local_status_pub.publish(status)
     def publish(with_local=False):
         stamp=rt.stamp()
         odom_pub.publish(rt.odom(stamp))
         scan_pub.publish(rt.cloud([],stamp))
         if with_local:
-            source_stamp[0]=stamp
-            local_pub.publish(rt.cloud([(2.0,y,0.3,0.3) for y in (-0.5,0.0,0.5)],stamp))
+            publish_local(stamp)
     rt.pump(0.7)
     rt.pump(1.0,lambda:publish(True))
     assert outputs and any(points(m) for m in outputs),"近场缓存注入失败"
