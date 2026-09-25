@@ -21,6 +21,10 @@ from launch_ros.actions import Node
 
 def generate_launch_description():
     namespace = LaunchConfiguration("namespace")
+    registered_obstacle_topic = LaunchConfiguration("registered_obstacle_topic")
+    registered_obstacle_output_topic = LaunchConfiguration(
+        "registered_obstacle_output_topic"
+    )
 
     # Map fully qualified names to relative ones so the node's namespace can be prepended.
     # In case of the transforms (tf), currently, there doesn't seem to be a better alternative
@@ -32,6 +36,16 @@ def generate_launch_description():
 
     declare_namespace = DeclareLaunchArgument(
         "namespace", default_value="", description="Namespace for the node"
+    )
+    declare_registered_obstacle_topic = DeclareLaunchArgument(
+        "registered_obstacle_topic",
+        default_value="",
+        description="Optional independent provenance obstacle cloud input; empty disables it.",
+    )
+    declare_registered_obstacle_output_topic = DeclareLaunchArgument(
+        "registered_obstacle_output_topic",
+        default_value="registered_scan_obstacles",
+        description="Transformed independent obstacle cloud output topic.",
     )
 
     start_loam_interface = Node(
@@ -48,6 +62,8 @@ def generate_launch_description():
                 "odom_frame": "odom",
                 "base_frame": "gimbal_yaw",
                 "lidar_frame": "front_mid360",
+                "registered_obstacle_topic": registered_obstacle_topic,
+                "registered_obstacle_output_topic": registered_obstacle_output_topic,
             }
         ],
     )
@@ -56,6 +72,8 @@ def generate_launch_description():
 
     # Add the actions
     ld.add_action(declare_namespace)
+    ld.add_action(declare_registered_obstacle_topic)
+    ld.add_action(declare_registered_obstacle_output_topic)
     ld.add_action(start_loam_interface)
 
     return ld

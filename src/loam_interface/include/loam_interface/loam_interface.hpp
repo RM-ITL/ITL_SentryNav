@@ -36,12 +36,16 @@ private:
 
   void pointCloudCallback(const sensor_msgs::msg::PointCloud2::ConstSharedPtr msg);
 
+  void obstaclePointCloudCallback(const sensor_msgs::msg::PointCloud2::ConstSharedPtr msg);
+
   void odometryCallback(const nav_msgs::msg::Odometry::ConstSharedPtr msg);
 
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr pcd_sub_;
+  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr obstacle_pcd_sub_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
 
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pcd_pub_;
+  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr obstacle_pcd_pub_;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_pub_;
 
   std::unique_ptr<tf2_ros::Buffer> tf_buffer_;
@@ -49,6 +53,8 @@ private:
 
   std::string state_estimation_topic_;
   std::string registered_scan_topic_;
+  std::string registered_obstacle_topic_;
+  std::string registered_obstacle_output_topic_;
   std::string odom_frame_;
   std::string lidar_frame_;
   std::string base_frame_;

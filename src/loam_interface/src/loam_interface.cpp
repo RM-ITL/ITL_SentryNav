@@ -14,7 +14,7 @@
 
 #include "loam_interface/loam_interface.hpp"
 
-#include "pcl_ros/transforms.hpp"
+#include "loam_interface/pointcloud_transform.hpp"
 #include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
 
 namespace loam_interface
@@ -25,12 +25,17 @@ LoamInterfaceNode::LoamInterfaceNode(const rclcpp::NodeOptions & options)
 {
   this->declare_parameter<std::string>("state_estimation_topic", "");
   this->declare_parameter<std::string>("registered_scan_topic", "");
+  this->declare_parameter<std::string>("registered_obstacle_topic", "");
+  this->declare_parameter<std::string>(
+    "registered_obstacle_output_topic", "registered_scan_obstacles");
   this->declare_parameter<std::string>("odom_frame", "odom");
   this->declare_parameter<std::string>("base_frame", "");
   this->declare_parameter<std::string>("lidar_frame", "");
 
   this->get_parameter("state_estimation_topic", state_estimation_topic_);
   this->get_parameter("registered_scan_topic", registered_scan_topic_);
+  this->get_parameter("registered_obstacle_topic", registered_obstacle_topic_);
+  this->get_parameter("registered_obstacle_output_topic", registered_obstacle_output_topic_);
   this->get_parameter("odom_frame", odom_frame_);
   this->get_parameter("base_frame", base_frame_);
   this->get_parameter("lidar_frame", lidar_frame_);
@@ -42,11 +47,20 @@ LoamInterfaceNode::LoamInterfaceNode(const rclcpp::NodeOptions & options)
   tf_listener_ = std::make_unique<tf2_ros::TransformListener>(*tf_buffer_);
 
   pcd_pub_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("registered_scan", 5);
+  if (!registered_obstacle_topic_.empty()) {
+    obstacle_pcd_pub_ =
+      this->create_publisher<sensor_msgs::msg::PointCloud2>(registered_obstacle_output_topic_, 10);
+  }
   odom_pub_ = this->create_publisher<nav_msgs::msg::Odometry>("lidar_odometry", 5);
 
   pcd_sub_ = this->create_subscription<sensor_msgs::msg::PointCloud2>(
     registered_scan_topic_, 5,
     std::bind(&LoamInterfaceNode::pointCloudCallback, this, std::placeholders::_1));
+  if (!registered_obstacle_topic_.empty()) {
+    obstacle_pcd_sub_ = this->create_subscription<sensor_msgs::msg::PointCloud2>(
+      registered_obstacle_topic_, 10,
+      std::bind(&LoamInterfaceNode::obstaclePointCloudCallback, this, std::placeholders::_1));
+  }
   odom_sub_ = this->create_subscription<nav_msgs::msg::Odometry>(
     state_estimation_topic_, 5,
     std::bind(&LoamInterfaceNode::odometryCallback, this, std::placeholders::_1));
@@ -57,11 +71,35 @@ void LoamInterfaceNode::pointCloudCallback(const sensor_msgs::msg::PointCloud2::
   if (!ensureTransform(msg->header.stamp)) {
     return;
   }
-  // NOTE: Input point cloud message is based on the `lidar_odom`
-  // Here we transform it to the REAL `odom` frame
   auto out = std::make_shared<sensor_msgs::msg::PointCloud2>();
-  pcl_ros::transformPointCloud(odom_frame_, tf_odom_to_lidar_odom_, *msg, *out);
+  if (!pointcloud_transform::transformPointCloudPreservingFields(
+        *msg, odom_frame_, tf_odom_to_lidar_odom_, *out)) {
+    RCLCPP_WARN_THROTTLE(
+      this->get_logger(), *this->get_clock(), 1000,
+      "registered_scan has an invalid PointCloud2 layout; derived cloud is withheld");
+    return;
+  }
   pcd_pub_->publish(*out);
+}
+
+void LoamInterfaceNode::obstaclePointCloudCallback(
+  const sensor_msgs::msg::PointCloud2::ConstSharedPtr msg)
+{
+  if (!obstacle_pcd_pub_ || !ensureTransform(msg->header.stamp)) {
+    return;
+  }
+  // The obstacle branch already compensates each point with its measurement-time
+  // trajectory. LOAM only applies the established landing transform here and
+  // copies every non-xyz byte unchanged.
+  auto out = std::make_shared<sensor_msgs::msg::PointCloud2>();
+  if (!pointcloud_transform::transformPointCloudPreservingFields(
+        *msg, odom_frame_, tf_odom_to_lidar_odom_, *out)) {
+    RCLCPP_WARN_THROTTLE(
+      this->get_logger(), *this->get_clock(), 1000,
+      "registered obstacle cloud has an invalid PointCloud2 layout; output withheld");
+    return;
+  }
+  obstacle_pcd_pub_->publish(*out);
 }
 
 bool LoamInterfaceNode::ensureTransform(const builtin_interfaces::msg::Time & stamp)
@@ -78,8 +116,8 @@ bool LoamInterfaceNode::ensureTransform(const builtin_interfaces::msg::Time & st
     } catch (tf2::TransformException & ex) {
       RCLCPP_WARN_THROTTLE(
         this->get_logger(), *this->get_clock(), 1000,
-        "初始变换 %s <- %s 尚未就绪，暂停派生输出：%s",
-        base_frame_.c_str(), lidar_frame_.c_str(), ex.what());
+        "初始变换 %s <- %s 尚未就绪，暂停派生输出：%s", base_frame_.c_str(), lidar_frame_.c_str(),
+        ex.what());
       return false;
     }
   }

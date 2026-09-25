@@ -38,6 +38,14 @@ if(BUILD_TESTING)
   set(ament_cmake_clang_tidy_CONFIG_FILE "${CMAKE_SOURCE_DIR}/.clang-tidy")
   find_package(ament_lint_auto REQUIRED)
   ament_lint_auto_find_test_dependencies()
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(pointcloud_transform_test test/pointcloud_transform_test.cpp)
+  ament_target_dependencies(
+    pointcloud_transform_test
+    rclcpp
+    sensor_msgs
+    tf2)
+  target_include_directories(pointcloud_transform_test PRIVATE include)
 endif()
 
 #############
