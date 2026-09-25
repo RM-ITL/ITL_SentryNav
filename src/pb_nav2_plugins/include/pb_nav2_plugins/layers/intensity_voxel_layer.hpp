@@ -15,6 +15,9 @@
 #ifndef PB_NAV2_PLUGINS__LAYERS__INTENSITY_VOXEL_LAYER_HPP_
 #define PB_NAV2_PLUGINS__LAYERS__INTENSITY_VOXEL_LAYER_HPP_
 
+#include <map>
+#include <mutex>
+
 #include "laser_geometry/laser_geometry.hpp"
 #include "message_filters/subscriber.h"
 #include "nav2_costmap_2d/layer.hpp"
@@ -28,6 +31,8 @@
 #include "sensor_msgs/msg/laser_scan.hpp"
 #include "sensor_msgs/msg/point_cloud.hpp"
 #include "sensor_msgs/msg/point_cloud2.h"
+#include "sentry_interfaces/msg/terrain_cloud_status.hpp"
+#include "sentry_interfaces/msg/terrain_consumer_status.hpp"
 #include "tf2_ros/message_filter.h"
 
 namespace pb_nav2_costmap_2d
@@ -68,6 +73,18 @@ private:
   double min_obstacle_intensity_, max_obstacle_intensity_;
   unsigned int unknown_threshold_, mark_threshold_, size_z_;
   rclcpp::Clock::SharedPtr clock_;
+  // A 批（task-2026-09-14-near-cloud-software.md §3 A2）：消费时逐点有效期。
+  bool require_point_expiry_{false};
+  bool allow_partial_terrain_{false};
+  std::string terrain_source_;
+  std::string consumer_name_;
+  double terrain_timeout_s_{0.3};
+  int64_t last_consume_ns_{0};
+  std::mutex statuses_mutex_;
+  std::map<int64_t, sentry_interfaces::msg::TerrainCloudStatus> statuses_;
+  rclcpp::Subscription<sentry_interfaces::msg::TerrainCloudStatus>::SharedPtr status_sub_;
+  rclcpp::Publisher<sentry_interfaces::msg::TerrainConsumerStatus>::SharedPtr consumer_pub_;
+  rclcpp::Logger logger_{rclcpp::get_logger("pb_nav2_costmap_2d.intensity_voxel_layer")};
 
   inline bool worldToMap3DFloat(
     double wx, double wy, double wz, double & mx, double & my, double & mz)

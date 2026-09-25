@@ -233,6 +233,8 @@ loam_interface:
     # 58°（即 D1 修掉的问题）；也不能两者同取一个 frame，那退回单位变换。
     base_frame: mid360_imu_ground_frame
     lidar_frame: mid360_imu_level_frame
+    registered_obstacle_topic: cloud_registered_obstacles
+    registered_obstacle_output_topic: registered_scan_obstacles
 
 terrain_analysis:
   ros__parameters:
@@ -263,6 +265,17 @@ terrain_analysis:
     minRelZ: -1.5
     maxRelZ: 0.5
     disRatioZ: 0.2
+    # A 批（task-2026-09-14-near-cloud-software.md）：严格地面/有效期契约。
+    # strict_validity=false（shadow）：每帧过期/重复戳/时间回退修复已生效，
+    # 地面失效只上报 terrain_map_status/health，不暂停输出；验收后切 true。
+    strict_validity: false
+    # 所需区域 = local costmap obstacle_max_range（5 m）内含候选点的平面格。
+    ground_required_radius: 5.0
+    obstacle_cloud_mode: legacy
+    obstacle_cloud_topic: registered_scan_obstacles
+    obstacle_cloud_status_topic: obstacle_cloud_status
+    obstacle_cloud_pair_wait_s: 0.2
+    obstacle_support_mode: "off"
 
 terrain_analysis_ext:
   ros__parameters:
@@ -285,6 +298,16 @@ terrain_analysis_ext:
     ceilingFilteringThre: 2.0
     localTerrainMapRadius: 4.0
     localTerrainMapTimeout: 0.3
+    # A 批：远场所需环带 = localTerrainMapRadius..ground_required_radius
+    # （global costmap obstacle_max_range 10 m）；近场由 local 状态门负责。
+    strict_validity: false
+    ground_required_radius: 10.0
+    ground_support_min: 1
+    obstacle_cloud_mode: legacy
+    obstacle_cloud_topic: registered_scan_obstacles
+    obstacle_cloud_status_topic: obstacle_cloud_status
+    obstacle_cloud_pair_wait_s: 0.2
+    obstacle_support_mode: "off"
 
 local_costmap:
   local_costmap:
@@ -311,6 +334,10 @@ local_costmap:
         publish_voxel_map: false
         combination_method: 1
         mark_threshold: 0
+        # A 批（task-2026-09-14-near-cloud-software.md §3 A2）：消费时逐点有效期。
+        # shadow 默认 false；启用后 terrain 点必须携带 t_sec/t_nsec 到期字段，
+        # 过期点不标障，全部到期/字段缺失的源判非 current。
+        require_point_expiry: false
         origin_z: 0.0
         unknown_threshold: 5
         # 高度窗以 odom 绝对 z 计量，而 loam_interface 已把 odom 原点落到地面
@@ -379,6 +406,10 @@ global_costmap:
         publish_voxel_map: false
         combination_method: 1
         mark_threshold: 0
+        # A 批（task-2026-09-14-near-cloud-software.md §3 A2）：消费时逐点有效期。
+        # shadow 默认 false；启用后 terrain 点必须携带 t_sec/t_nsec 到期字段，
+        # 过期点不标障，全部到期/字段缺失的源判非 current。
+        require_point_expiry: false
         origin_z: 0.0
         unknown_threshold: 5
         # 高度窗以 odom 绝对 z 计量，而 loam_interface 已把 odom 原点落到地面

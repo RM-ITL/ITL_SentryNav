@@ -244,6 +244,8 @@ loam_interface:
     # 58°（即 D1 修掉的问题）；也不能两者同取一个 frame，那退回单位变换。
     base_frame: mid360_imu_ground_frame
     lidar_frame: mid360_imu_level_frame
+    registered_obstacle_topic: cloud_registered_obstacles
+    registered_obstacle_output_topic: registered_scan_obstacles
 
 terrain_analysis:
   ros__parameters:
@@ -274,6 +276,13 @@ terrain_analysis:
     minRelZ: -1.5
     maxRelZ: 0.5
     disRatioZ: 0.2
+    strict_validity: false
+    ground_required_radius: 5.0
+    obstacle_cloud_mode: legacy
+    obstacle_cloud_topic: registered_scan_obstacles
+    obstacle_cloud_status_topic: obstacle_cloud_status
+    obstacle_cloud_pair_wait_s: 0.2
+    obstacle_support_mode: "off"
 
 terrain_analysis_ext:
   ros__parameters:
@@ -296,6 +305,14 @@ terrain_analysis_ext:
     ceilingFilteringThre: 2.0
     localTerrainMapRadius: 4.0
     localTerrainMapTimeout: 0.3
+    strict_validity: false
+    ground_required_radius: 10.0
+    ground_support_min: 1
+    obstacle_cloud_mode: legacy
+    obstacle_cloud_topic: registered_scan_obstacles
+    obstacle_cloud_status_topic: obstacle_cloud_status
+    obstacle_cloud_pair_wait_s: 0.2
+    obstacle_support_mode: "off"
 
 local_costmap:
   local_costmap:
@@ -341,6 +358,7 @@ local_costmap:
         max_obstacle_height: 2.0
         min_obstacle_intensity: 0.05
         max_obstacle_intensity: 0.65
+        require_point_expiry: false
         observation_sources: terrain_map
         terrain_map:
           topic: /terrain_map
@@ -409,6 +427,7 @@ global_costmap:
         max_obstacle_height: 2.0
         min_obstacle_intensity: 0.05
         max_obstacle_intensity: 0.65
+        require_point_expiry: false
         observation_sources: terrain_map_ext
         terrain_map_ext:
           topic: /terrain_map_ext

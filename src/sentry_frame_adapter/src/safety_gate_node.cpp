@@ -23,6 +23,12 @@ SafetyGateNode::SafetyGateNode(const rclcpp::NodeOptions & options)
   require_terrain_ = declare_parameter<bool>("require_terrain", false);
   terrain_timeout_s_ = declare_parameter<double>("terrain_timeout_s", 0.3);
   terrain_frame_ = declare_parameter<std::string>("terrain_frame", "odom");
+  require_terrain_status_ = declare_parameter<bool>("require_terrain_status", false);
+  require_terrain_consumers_ = declare_parameter<bool>("require_terrain_consumers", false);
+  if (require_terrain_status_) {require_terrain_ = true;}
+  // Kept as a declared legacy option for existing launch files. Strict pairing
+  // always requires identical measurement stamps; transport delay is not skew.
+  declare_parameter<double>("terrain_pair_tolerance_s", 0.0);
   max_planar_speed_mps_ = declare_parameter<double>("max_planar_speed_mps", -1.0);
   max_angular_speed_radps_ = declare_parameter<double>("max_angular_speed_radps", -1.0);
   const double publish_rate_hz = declare_parameter<double>("publish_rate_hz", 50.0);
@@ -63,6 +69,7 @@ SafetyGateNode::SafetyGateNode(const rclcpp::NodeOptions & options)
     terrain->measurement_stamp = zero;
   }
   last_cmd_vel_time_ = zero;
+  local_consumer_.source.last_stamp = global_consumer_.source.last_stamp = zero;
 
   cmd_vel_sub_ = create_subscription<geometry_msgs::msg::Twist>(
     "cmd_vel_in", 10,
@@ -110,6 +117,27 @@ SafetyGateNode::SafetyGateNode(const rclcpp::NodeOptions & options)
     [this](sensor_msgs::msg::PointCloud2::ConstSharedPtr msg) {
       observeTerrain(terrain_extended_, *msg);
     });
+  // A 批：terrain 状态与数据按同一处理帧配对；未配对/地面失效/输出暂停关闭许可。
+  terrain_local_status_sub_ = create_subscription<sentry_interfaces::msg::TerrainCloudStatus>(
+    "terrain_map_status", 10,
+    [this](sentry_interfaces::msg::TerrainCloudStatus::ConstSharedPtr msg) {
+      observeTerrainStatus(terrain_local_, *msg, "terrain_analysis");
+    });
+  terrain_extended_status_sub_ = create_subscription<sentry_interfaces::msg::TerrainCloudStatus>(
+    "terrain_map_ext_status", 10,
+    [this](sentry_interfaces::msg::TerrainCloudStatus::ConstSharedPtr msg) {
+      observeTerrainStatus(terrain_extended_, *msg, "terrain_analysis_ext");
+    });
+  local_consumer_sub_ = create_subscription<sentry_interfaces::msg::TerrainConsumerStatus>(
+    "local_costmap/terrain_consumer_status", 10,
+    [this](sentry_interfaces::msg::TerrainConsumerStatus::ConstSharedPtr msg) {
+      observeConsumer(local_consumer_, *msg, "local_costmap");
+    });
+  global_consumer_sub_ = create_subscription<sentry_interfaces::msg::TerrainConsumerStatus>(
+    "global_costmap/terrain_consumer_status", 10,
+    [this](sentry_interfaces::msg::TerrainConsumerStatus::ConstSharedPtr msg) {
+      observeConsumer(global_consumer_, *msg, "global_costmap");
+    });
 
   cmd_vel_pub_ = create_publisher<geometry_msgs::msg::Twist>("cmd_vel_out", 10);
   status_pub_ = create_publisher<sentry_interfaces::msg::SensorHealth>("safety_gate/status", 10);
@@ -128,14 +156,102 @@ SafetyGateNode::SafetyGateNode(const rclcpp::NodeOptions & options)
 
 void SafetyGateNode::observeTerrain(TerrainState & state, const sensor_msgs::msg::PointCloud2 & msg)
 {
-  state.source.last_stamp = now();
-  state.source.received_any = true;
   const bool valid_stamp = msg.header.stamp.sec >= 0 && msg.header.stamp.nanosec < 1000000000U &&
     (msg.header.stamp.sec != 0 || msg.header.stamp.nanosec != 0U);
-  state.source.reported_healthy = valid_stamp && msg.header.frame_id == terrain_frame_;
-  state.measurement_stamp = valid_stamp ?
-    rclcpp::Time(msg.header.stamp, get_clock()->get_clock_type()) :
-    rclcpp::Time(0, 0, get_clock()->get_clock_type());
+  if (!valid_stamp || msg.header.frame_id != terrain_frame_) {
+    state.source.reported_healthy = false;
+    return;
+  }
+  const rclcpp::Time stamp(msg.header.stamp, get_clock()->get_clock_type());
+  if (!require_terrain_status_) {
+    state.source.last_stamp = now();
+    state.source.received_any = true;
+    state.source.reported_healthy = true;
+    state.measurement_stamp = stamp;
+    return;
+  }
+  if (state.source.received_any && stamp <= state.measurement_stamp) {return;}
+  state.pending_cloud_received = true;
+  state.pending_cloud_header = msg.header;
+  state.pending_cloud_arrival = now();
+  pairTerrain(state);
+}
+
+void SafetyGateNode::observeTerrainStatus(
+  TerrainState & state, const sentry_interfaces::msg::TerrainCloudStatus & msg,
+  const char * expected_source)
+{
+  const bool valid_stamp = msg.header.stamp.sec >= 0 && msg.header.stamp.nanosec < 1000000000U &&
+    (msg.header.stamp.sec != 0 || msg.header.stamp.nanosec != 0U);
+  if (!valid_stamp || msg.source != expected_source || msg.header.frame_id != terrain_frame_) {
+    state.status_received = false;
+    return;
+  }
+  if (state.pending_status) {
+    const auto & previous = *state.pending_status;
+    if (msg.reset_generation < previous.reset_generation ||
+      (msg.reset_generation == previous.reset_generation &&
+      rclcpp::Time(msg.header.stamp) < rclcpp::Time(previous.header.stamp))) {
+      return;
+    }
+    if (msg.reset_generation == previous.reset_generation && msg.header.stamp == previous.header.stamp &&
+      msg.ground_valid && msg.output_valid && !msg.degraded) {return;}
+    if (msg.reset_generation != previous.reset_generation) {
+      state.source.received_any = false;
+      state.status_received = false;
+      state.pending_cloud_received = false;
+    }
+  }
+  state.pending_status = std::make_shared<sentry_interfaces::msg::TerrainCloudStatus>(msg);
+  state.pending_status_arrival = now();
+  if (!msg.ground_valid || !msg.output_valid || msg.degraded || msg.watermark != msg.header.stamp) {
+    // A new unavailable frame revokes the prior pair immediately, even when the
+    // producer correctly withholds its invalid cloud.
+    state.status_ground_valid = false;
+    state.source.reported_healthy = false;
+  }
+  pairTerrain(state);
+}
+
+void SafetyGateNode::pairTerrain(TerrainState & state)
+{
+  if (!state.pending_status || !state.pending_cloud_received ||
+    state.pending_cloud_header != state.pending_status->header) {return;}
+  const auto & msg = *state.pending_status;
+  state.source.received_any = true;
+  state.source.last_stamp = state.pending_cloud_arrival;
+  state.source.reported_healthy = true;
+  state.measurement_stamp = rclcpp::Time(msg.header.stamp, get_clock()->get_clock_type());
+  state.status_received = true;
+  state.status_ground_valid = msg.ground_valid && !msg.degraded && msg.watermark == msg.header.stamp;
+  state.status_output_valid = msg.output_valid;
+  state.status_generation = msg.reset_generation;
+  state.status_generation_seen = true;
+  state.status_stamp = state.measurement_stamp;
+  state.status_arrival = state.pending_status_arrival;
+  state.status_valid_until_ns = msg.valid_until.sec >= 0 && msg.valid_until.nanosec < 1000000000U ?
+    static_cast<int64_t>(msg.valid_until.sec) * 1000000000LL + msg.valid_until.nanosec : 0;
+  state.pending_cloud_received = false;
+}
+
+bool SafetyGateNode::terrainStatusPermits(
+  const TerrainState & state, const rclcpp::Time & stamp_now) const
+{
+  if (!state.status_received) {
+    return false;
+  }
+  // 状态到达年龄：状态停滞（处理停滞/节点退出）同样不可用。
+  const double status_arrival_age = (stamp_now - state.status_arrival).seconds();
+  if (!std::isfinite(status_arrival_age) || status_arrival_age < 0.0 ||
+    status_arrival_age > terrain_timeout_s_) {
+    return false;
+  }
+  if (!state.status_ground_valid || !state.status_output_valid ||
+    stamp_now.nanoseconds() >= state.status_valid_until_ns || stamp_now < state.status_stamp) {
+    return false;
+  }
+  // Arrival order may differ, but a previous frame cannot authorize the next.
+  return state.source.received_any && state.status_stamp == state.measurement_stamp;
 }
 
 void SafetyGateNode::observe(const std::string & name, bool healthy)
@@ -159,6 +275,31 @@ void SafetyGateNode::observe(const std::string & name, bool healthy)
   state->last_stamp = now();
   state->received_any = true;
   state->reported_healthy = healthy;
+}
+
+void SafetyGateNode::observeConsumer(
+  ConsumerState & state, const sentry_interfaces::msg::TerrainConsumerStatus & msg,
+  const std::string & expected)
+{
+  if (msg.consumer != expected) {return;}
+  const auto valid_time = [](const builtin_interfaces::msg::Time & t) {
+      return t.sec >= 0 && t.nanosec < 1000000000U && (t.sec || t.nanosec);
+    };
+  if (!valid_time(msg.header.stamp) || !valid_time(msg.consumed_at) ||
+    !valid_time(msg.valid_until)) {
+    state.source.reported_healthy = false;
+    return;
+  }
+  if (state.source.received_any &&
+    (msg.reset_generation < state.message.reset_generation ||
+    (msg.reset_generation == state.message.reset_generation &&
+    rclcpp::Time(msg.consumed_at) <= rclcpp::Time(state.message.consumed_at)))) {
+    return;
+  }
+  state.source.received_any = true;
+  state.source.reported_healthy = msg.usable && msg.header.frame_id == terrain_frame_;
+  state.source.last_stamp = now();
+  state.message = msg;
 }
 
 void SafetyGateNode::onCmdVel(geometry_msgs::msg::Twist::ConstSharedPtr msg)
@@ -192,14 +333,16 @@ void SafetyGateNode::onTick()
 
   auto decision = evaluateSafetyGate(sources, health_timeout_s_);
   if (require_terrain_) {
-    const auto terrain_source = [&stamp_now](const char * name, const TerrainState & terrain) {
+    const auto terrain_source = [&stamp_now, this](const char * name, const TerrainState & terrain) {
       const double received_age = (stamp_now - terrain.source.last_stamp).seconds();
       const double measured_age = (stamp_now - terrain.measurement_stamp).seconds();
       // 两种年龄都必须有效，不能让 max() 把未来戳的负年龄隐藏掉。
       const double age_s = received_age < 0.0 ? received_age :
         (measured_age < 0.0 ? measured_age : std::max(received_age, measured_age));
+      // A 批：状态门叠加在既有戳/帧检查上；未配对/地面失效/输出暂停部不可用。
+      const bool status_ok = !require_terrain_status_ || terrainStatusPermits(terrain, stamp_now);
       return SafetySource{name, true, terrain.source.received_any, age_s,
-        terrain.source.reported_healthy};
+        terrain.source.reported_healthy && status_ok};
     };
     const auto terrain_decision = evaluateSafetyGate(
       {terrain_source("terrain_map", terrain_local_),
@@ -207,6 +350,33 @@ void SafetyGateNode::onTick()
     if (!terrain_decision.allow) {
       decision.diagnostic = decision.allow ? terrain_decision.diagnostic :
         decision.diagnostic + ',' + terrain_decision.diagnostic;
+      decision.allow = false;
+    }
+  }
+  if (require_terrain_consumers_) {
+    const auto check_consumer = [&](const char * name, const ConsumerState & consumer,
+        const TerrainState & terrain) {
+        const auto & msg = consumer.message;
+        const int64_t now_ns = stamp_now.nanoseconds();
+        const int64_t measured = static_cast<int64_t>(msg.header.stamp.sec) * 1000000000LL +
+          msg.header.stamp.nanosec;
+        const int64_t consumed = static_cast<int64_t>(msg.consumed_at.sec) * 1000000000LL +
+          msg.consumed_at.nanosec;
+        const int64_t expiry = static_cast<int64_t>(msg.valid_until.sec) * 1000000000LL +
+          msg.valid_until.nanosec;
+        const bool usable = consumer.source.reported_healthy && measured <= consumed &&
+          consumed <= now_ns && now_ns < expiry &&
+          now_ns - measured <= static_cast<int64_t>(terrain_timeout_s_ * 1e9) &&
+          terrain.status_generation_seen && msg.reset_generation == terrain.status_generation;
+        return SafetySource{name, true, consumer.source.received_any,
+          (stamp_now - consumer.source.last_stamp).seconds(), usable};
+      };
+    const auto consumers = evaluateSafetyGate(
+      {check_consumer("local_costmap", local_consumer_, terrain_local_),
+        check_consumer("global_costmap", global_consumer_, terrain_extended_)}, terrain_timeout_s_);
+    if (!consumers.allow) {
+      decision.diagnostic = decision.allow ? consumers.diagnostic :
+        decision.diagnostic + ',' + consumers.diagnostic;
       decision.allow = false;
     }
   }
@@ -278,7 +448,8 @@ void SafetyGateNode::onTick()
 void SafetyGateNode::resetAfterClockRewind()
 {
   const auto zero = rclcpp::Time(0, 0, get_clock()->get_clock_type());
-  for (SourceState * state : {&sensor_, &localization_, &frame_, &bridge_}) {
+  for (SourceState * state : {&sensor_, &localization_, &frame_, &bridge_,
+    &local_consumer_.source, &global_consumer_.source}) {
     state->received_any = false;
     state->reported_healthy = false;
     state->last_stamp = zero;
@@ -288,6 +459,15 @@ void SafetyGateNode::resetAfterClockRewind()
     terrain->source.reported_healthy = false;
     terrain->source.last_stamp = zero;
     terrain->measurement_stamp = zero;
+    terrain->pending_cloud_received = false;
+    terrain->pending_status.reset();
+    terrain->status_received = false;
+    terrain->status_ground_valid = false;
+    terrain->status_output_valid = false;
+    terrain->status_generation_seen = false;
+    terrain->status_generation = 0;
+    terrain->status_stamp = zero;
+    terrain->status_arrival = zero;
   }
   latest_cmd_vel_ = zeroTwist();
   last_cmd_vel_time_ = zero;

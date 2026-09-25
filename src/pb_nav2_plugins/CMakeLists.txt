@@ -23,10 +23,16 @@ ament_auto_add_library(pb_nav2_costmap_layers SHARED
 )
 
 if(BUILD_TESTING)
+  add_executable(costmap_test_node test/costmap_test_node.cpp)
+  ament_target_dependencies(costmap_test_node nav2_costmap_2d rclcpp)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(back_up_free_space_test test/back_up_free_space_test.cpp)
   target_link_libraries(back_up_free_space_test pb_back_up_frees_space_behavior)
   ament_target_dependencies(back_up_free_space_test nav2_behaviors nav2_costmap_2d nav2_msgs)
+  # A 批（task-2026-09-14-near-cloud-software.md §3 A2）：消费时逐点有效期判定。
+  ament_add_gtest(point_expiry_test test/point_expiry_test.cpp)
+  target_include_directories(point_expiry_test PRIVATE include)
+  ament_target_dependencies(point_expiry_test sensor_msgs)
   set(ament_cmake_clang_format_CONFIG_FILE "${CMAKE_SOURCE_DIR}/.clang-format")
   set(ament_cmake_clang_tidy_CONFIG_FILE "${CMAKE_SOURCE_DIR}/.clang-tidy")
   find_package(ament_lint_auto REQUIRED)

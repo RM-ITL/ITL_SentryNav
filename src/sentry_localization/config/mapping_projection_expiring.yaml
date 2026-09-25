@@ -1,0 +1,27 @@
+mapping_projection:
+  ros__parameters:
+    # A 批（task-2026-09-14-near-cloud-software.md §3 A2）：过期感知建图投影。
+    # 几何参数与 mapping_projection.yaml（legacy pointcloud_to_laserscan）一致；
+    # strict_validity 由 launch 的 mapping_strict_validity 启动时注入，不写死在这里。
+    # terrain_map_ext 在 odom 中发布；转换到锁 yaw 的导航参考点后做二维切片。
+    target_frame: fake_yaw_base
+    transform_tolerance: 0.5
+
+    # terrain_map_ext 的 intensity 是相对局部地面的高度（米），不是反射强度。
+    # 点云已落地，而 fake_yaw_base 的 z 沿用 LIO 初始原点；转换后的绝对 z
+    # 不能表示离地高度。例：倒置 520 静止地面会变成 z=+0.40412，旧 z 门会误收。
+    # 因此离地切片使用 intensity；z 只保留宽范围的几何异常限制。
+    min_intensity: 0.05
+    # 整车工作高度接近且不超过 0.60 m，保守增加 0.05 m；近远场使用相同上限。
+    max_intensity: 0.65
+    min_height: -10.0
+    max_height: 10.0
+
+    angle_min: -3.1415926
+    angle_max: 3.1415926
+    angle_increment: 0.0174533  # 1 degree；Mid360 稀疏扫描下比 0.5 degree 更稳定
+    scan_time: 0.1
+    range_min: 0.4
+    range_max: 6.0
+    use_inf: true
+    inf_epsilon: 1.0

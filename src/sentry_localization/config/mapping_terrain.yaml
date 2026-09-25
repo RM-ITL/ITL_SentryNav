@@ -10,6 +10,9 @@ loam_interface:
     odom_frame: odom
     base_frame: mid360_imu_ground_frame
     lidar_frame: mid360_imu_level_frame
+    # B/C independent obstacle branch. legacy/off remain the production defaults.
+    registered_obstacle_topic: cloud_registered_obstacles
+    registered_obstacle_output_topic: registered_scan_obstacles
 terrain_analysis:
   ros__parameters:
     use_sim_time: false
@@ -39,6 +42,16 @@ terrain_analysis:
     minRelZ: -1.5
     maxRelZ: 0.5
     disRatioZ: 0.2
+    # A 批（近身伪点云计划）：建图链 shadow；地面失效上报
+    # terrain_map_status/health，验收后切 true。
+    strict_validity: false
+    # 建图链 local 输出只被 ext 在 localTerrainMapRadius(4 m) 内合并。
+    ground_required_radius: 4.0
+    obstacle_cloud_mode: legacy
+    obstacle_cloud_topic: registered_scan_obstacles
+    obstacle_cloud_status_topic: obstacle_cloud_status
+    obstacle_cloud_pair_wait_s: 0.2
+    obstacle_support_mode: "off"
 terrain_analysis_ext:
   ros__parameters:
     use_sim_time: false
@@ -60,3 +73,12 @@ terrain_analysis_ext:
     ceilingFilteringThre: 2.0
     localTerrainMapRadius: 4.0
     localTerrainMapTimeout: 0.3
+    # A 批：远场所需环带至投影 range_max(6 m)；近场由 local 状态门负责。
+    strict_validity: false
+    ground_required_radius: 6.0
+    ground_support_min: 1
+    obstacle_cloud_mode: legacy
+    obstacle_cloud_topic: registered_scan_obstacles
+    obstacle_cloud_status_topic: obstacle_cloud_status
+    obstacle_cloud_pair_wait_s: 0.2
+    obstacle_support_mode: "off"

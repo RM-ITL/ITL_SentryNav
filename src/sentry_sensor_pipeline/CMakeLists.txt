@@ -69,6 +69,12 @@ install(PROGRAMS scripts/mapping_scan_gate.py
   RENAME mapping_scan_gate
 )
 
+# A 批（task-2026-09-14-near-cloud-software.md §3 A2）：保留有效期的建图投影。
+install(PROGRAMS scripts/mapping_projection.py
+  DESTINATION lib/${PROJECT_NAME}
+  RENAME mapping_projection
+)
+
 install(DIRECTORY include/ DESTINATION include)
 install(DIRECTORY launch DESTINATION share/${PROJECT_NAME})
 install(DIRECTORY config DESTINATION share/${PROJECT_NAME})
@@ -93,6 +99,8 @@ if(BUILD_TESTING)
     test/test_real_sensor_bag_verifier.py
   )
   ament_add_pytest_test(pipeline_launch_clock test/test_pipeline_launch_clock.py TIMEOUT 30)
+  # A 批：过期投影与扫描门的运行时验收。
+  ament_add_pytest_test(mapping_expiry_projection test/test_mapping_expiry_projection.py TIMEOUT 120)
 endif()
 
 ament_export_include_directories(include)

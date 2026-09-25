@@ -50,6 +50,24 @@ def generate_launch_description() -> LaunchDescription:
             description="正式导航要求两路地形点云均新鲜；独立运动/串口台架可不启动地形链。",
         ),
         DeclareLaunchArgument(
+            "terrain_status_topic", default_value="/terrain_map_status",
+            description="terrain_analysis 的同帧配对状态（A 批新增）。",
+        ),
+        DeclareLaunchArgument(
+            "terrain_ext_status_topic", default_value="/terrain_map_ext_status",
+            description="terrain_analysis_ext 的同帧配对状态（A 批新增）。",
+        ),
+        DeclareLaunchArgument(
+            "require_terrain_status", default_value="false",
+            description="A 批严格门：terrain 状态未配对/地面失效/输出暂停时关闭许可。"
+                        "启用前须完成 A2/A3 联合验收；shadow 阶段保持 false 只观察状态。",
+        ),
+        DeclareLaunchArgument(
+            "terrain_pair_tolerance_s", default_value="0.0",
+            description="兼容旧入口；严格配对始终要求完全相同的测量戳。",
+        ),
+        DeclareLaunchArgument("require_terrain_consumers", default_value="false"),
+        DeclareLaunchArgument(
             "max_planar_speed_mps", default_value="-1.0",
             description="末级平移模长上限，-1 不附加限制，0 禁止平移。",
         ),
@@ -104,6 +122,9 @@ def generate_launch_description() -> LaunchDescription:
                 "require_terrain": LaunchConfiguration("require_terrain"),
                 "terrain_timeout_s": LaunchConfiguration("terrain_timeout_s"),
                 "terrain_frame": LaunchConfiguration("terrain_frame"),
+                "require_terrain_status": LaunchConfiguration("require_terrain_status"),
+                "require_terrain_consumers": LaunchConfiguration("require_terrain_consumers"),
+                "terrain_pair_tolerance_s": LaunchConfiguration("terrain_pair_tolerance_s"),
                 "max_planar_speed_mps": LaunchConfiguration("max_planar_speed_mps"),
                 "max_angular_speed_radps": LaunchConfiguration("max_angular_speed_radps"),
             }
@@ -117,6 +138,8 @@ def generate_launch_description() -> LaunchDescription:
             ("bridge_status", LaunchConfiguration("bridge_status_topic")),
             ("terrain_map", LaunchConfiguration("terrain_topic")),
             ("terrain_map_ext", LaunchConfiguration("terrain_ext_topic")),
+            ("terrain_map_status", LaunchConfiguration("terrain_status_topic")),
+            ("terrain_map_ext_status", LaunchConfiguration("terrain_ext_status_topic")),
         ],
     )
 

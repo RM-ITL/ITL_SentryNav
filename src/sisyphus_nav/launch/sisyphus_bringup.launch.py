@@ -118,6 +118,40 @@ def _override_robot_radius(params_file, raw_radius):
     return RewrittenYaml(source_file=params_file, root_key="", param_rewrites=rewrites, convert_types=True)
 
 
+def _override_terrain_validity(params_file, selected_params_file, mode):
+    if mode == "legacy":
+        return params_file
+    if mode != "strict":
+        raise RuntimeError("terrain_validity_mode 必须是 legacy 或 strict")
+    with open(selected_params_file, encoding="utf-8") as stream:
+        config = yaml.safe_load(stream)
+    rewrites = {}
+    for source in ("terrain_analysis", "terrain_analysis_ext"):
+        parameters = config[source]["ros__parameters"]
+        if parameters.get("noDecayDis", 0) != 0:
+            raise RuntimeError("严格模式要求 noDecayDis=0")
+        rewrites[source + ".ros__parameters.strict_validity"] = "true"
+    for costmap, source, topic in (
+        ("local_costmap", "terrain_analysis", "/terrain_map_status"),
+        ("global_costmap", "terrain_analysis_ext", "/terrain_map_ext_status"),
+    ):
+        parameters = config[costmap][costmap]["ros__parameters"]
+        layers = [name for name in parameters.get("plugins", []) if
+                  parameters.get(name, {}).get("plugin") ==
+                  "pb_nav2_costmap_2d::IntensityVoxelLayer"]
+        if len(layers) != 1:
+            raise RuntimeError("严格模式要求 IntensityVoxelLayer 消费适配")
+        prefix = f"{costmap}.{costmap}.ros__parameters.{layers[0]}."
+        rewrites[f"{costmap}.{costmap}.ros__parameters.update_frequency"] = "10.0"
+        rewrites.update({prefix + "require_point_expiry": "true",
+                         prefix + "terrain_source": source,
+                         prefix + "terrain_status_topic": topic,
+                         prefix + "consumer_name": costmap,
+                         prefix + "consumer_status_topic": f"/{costmap}/terrain_consumer_status"})
+    return RewrittenYaml(source_file=params_file, root_key="", param_rewrites=rewrites,
+                         convert_types=True)
+
+
 def _launch_setup(context, *args, **kwargs):
     use_sim_time_str = context.launch_configurations.get("use_sim_time", "false")
     use_sim_time = _is_enabled(use_sim_time_str)
@@ -138,6 +172,18 @@ def _launch_setup(context, *args, **kwargs):
     legacy_nav_validation_str = context.launch_configurations.get(
         "legacy_nav_validation", "false"
     )
+    obstacle_cloud_mode_str = context.launch_configurations.get(
+        "obstacle_cloud_mode", "legacy"
+    )
+    obstacle_support_mode_str = context.launch_configurations.get(
+        "obstacle_support_mode", "off"
+    )
+    if obstacle_cloud_mode_str not in ("legacy", "shadow", "filtered"):
+        raise RuntimeError("obstacle_cloud_mode 必须是 legacy、shadow 或 filtered")
+    if obstacle_support_mode_str not in ("off", "representative", "spatial", "temporal"):
+        raise RuntimeError("obstacle_support_mode 非法")
+    if obstacle_cloud_mode_str == "filtered" and obstacle_support_mode_str == "off":
+        raise RuntimeError("obstacle_cloud_mode=filtered 要求 obstacle_support_mode 非 off")
 
     sisyphus_nav_dir = get_package_share_directory("sisyphus_nav")
     params_file = _select_params_file(
@@ -149,7 +195,18 @@ def _launch_setup(context, *args, **kwargs):
     )
     selected_params_file = params_file
     params_file = _override_robot_radius(params_file, context.launch_configurations.get("robot_radius", ""))
+    validity_mode = context.launch_configurations.get("terrain_validity_mode", "legacy")
+    if validity_mode == "strict" and not _is_enabled(start_terrain_obstacles_str):
+        raise RuntimeError("严格模式要求 start_terrain_obstacles=true")
+    params_file = _override_terrain_validity(params_file, selected_params_file, validity_mode)
     terrain_params = ParameterFile(params_file, allow_substs=True)
+    terrain_overrides = {
+        "obstacle_cloud_mode": obstacle_cloud_mode_str,
+        "obstacle_support_mode": obstacle_support_mode_str,
+        "obstacle_cloud_topic": "registered_scan_obstacles",
+        "obstacle_cloud_status_topic": "obstacle_cloud_status",
+        "obstacle_cloud_pair_wait_s": 0.2,
+    }
 
     # 落到 nav2_params.yaml 意味着这一趟没有任何障碍输入：该 profile 的 obstacle_layer
     # 订阅 `scan`，而本仓导航分支不存在 /scan 发布者，costmap 恒为空。Nav2 仍会规划并
@@ -256,7 +313,9 @@ def _launch_setup(context, *args, **kwargs):
         executable="loam_interface_node",
         name="loam_interface",
         output="screen",
-        parameters=[terrain_params, {"use_sim_time": LaunchConfiguration("use_sim_time")}],
+        parameters=[terrain_params, {"use_sim_time": LaunchConfiguration("use_sim_time"),
+                                    "registered_obstacle_topic": "cloud_registered_obstacles",
+                                    "registered_obstacle_output_topic": "registered_scan_obstacles"}],
     )
 
     terrain_analysis_node = Node(
@@ -264,7 +323,8 @@ def _launch_setup(context, *args, **kwargs):
         executable="terrainAnalysis",
         name="terrain_analysis",
         output="screen",
-        parameters=[terrain_params, {"use_sim_time": LaunchConfiguration("use_sim_time")}],
+        parameters=[terrain_params, {"use_sim_time": LaunchConfiguration("use_sim_time"),
+                                    **terrain_overrides}],
     )
 
     terrain_analysis_ext_node = Node(
@@ -272,7 +332,8 @@ def _launch_setup(context, *args, **kwargs):
         executable="terrainAnalysisExt",
         name="terrain_analysis_ext",
         output="screen",
-        parameters=[terrain_params, {"use_sim_time": LaunchConfiguration("use_sim_time")}],
+        parameters=[terrain_params, {"use_sim_time": LaunchConfiguration("use_sim_time"),
+                                    **terrain_overrides}],
     )
 
     # ── Robot state publisher ─────────────────────────────────────
@@ -352,6 +413,17 @@ def generate_launch_description() -> LaunchDescription:
             "start_terrain_obstacles",
             default_value="false",
             description="Start loam_interface + terrain_analysis + terrain_analysis_ext and use the terrain Nav2 profile when params_file is empty.",
+        ),
+        DeclareLaunchArgument("terrain_validity_mode", default_value="legacy"),
+        DeclareLaunchArgument(
+            "obstacle_cloud_mode", default_value="legacy",
+            choices=["legacy", "shadow", "filtered"],
+            description="Independent obstacle cloud input mode; legacy is the default.",
+        ),
+        DeclareLaunchArgument(
+            "obstacle_support_mode", default_value="off",
+            choices=["off", "representative", "spatial", "temporal"],
+            description="C1/C2/C3 support policy; off is the default.",
         ),
         DeclareLaunchArgument(
             "start_localization",

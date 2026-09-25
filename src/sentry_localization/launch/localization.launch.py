@@ -136,6 +136,19 @@ def generate_launch_description() -> LaunchDescription:
             "生产默认 false。"
         ),
     )
+    declare_obstacle_cloud_enabled = DeclareLaunchArgument(
+        "obstacle_cloud_enabled",
+        default_value="false",
+        description="Enable the independent provenance obstacle cloud branch; default disabled.",
+    )
+    declare_obstacle_cloud_max_wait_s = DeclareLaunchArgument(
+        "obstacle_cloud_max_wait_s", default_value="0.2",
+        description="Maximum wait for a complete obstacle trajectory pair.",
+    )
+    declare_obstacle_cloud_max_age_s = DeclareLaunchArgument(
+        "obstacle_cloud_max_age_s", default_value="0.3",
+        description="Maximum age of a fine obstacle frame at Point-LIO output.",
+    )
 
     # 发散检测阈值。2026-08-12 之前这五个参数只在节点里 declare_parameter，没有任何
     # launch/yaml 出口 —— 现场想调也调不了。默认值由 2026-08-09 四轮碰撞实验标定，
@@ -183,6 +196,9 @@ def generate_launch_description() -> LaunchDescription:
     input_odom_topic = LaunchConfiguration("input_odom_topic")
     use_sim_time = LaunchConfiguration("use_sim_time")
     initialize_gyro_bias = LaunchConfiguration("initialize_gyro_bias")
+    obstacle_cloud_enabled = LaunchConfiguration("obstacle_cloud_enabled")
+    obstacle_cloud_max_wait_s = LaunchConfiguration("obstacle_cloud_max_wait_s")
+    obstacle_cloud_max_age_s = LaunchConfiguration("obstacle_cloud_max_age_s")
     divergence_max_speed_mps = LaunchConfiguration("divergence_max_speed_mps")
     divergence_speed_hits = LaunchConfiguration("divergence_speed_hits")
     divergence_max_abs_z_m = LaunchConfiguration("divergence_max_abs_z_m")
@@ -218,6 +234,15 @@ def generate_launch_description() -> LaunchDescription:
             ),
             "mapping.initialize_gyro_bias": ParameterValue(
                 initialize_gyro_bias, value_type=bool
+            ),
+            "obstacle_cloud.enabled": ParameterValue(
+                obstacle_cloud_enabled, value_type=bool
+            ),
+            "obstacle_cloud.max_wait_s": ParameterValue(
+                obstacle_cloud_max_wait_s, value_type=float
+            ),
+            "obstacle_cloud.max_age_s": ParameterValue(
+                obstacle_cloud_max_age_s, value_type=float
             ),
         })
         return [Node(
@@ -315,6 +340,9 @@ def generate_launch_description() -> LaunchDescription:
             declare_localization_mode,
             declare_use_sim_time,
             declare_initialize_gyro_bias,
+            declare_obstacle_cloud_enabled,
+            declare_obstacle_cloud_max_wait_s,
+            declare_obstacle_cloud_max_age_s,
             declare_point_lio_cfg,
             declare_mid360_tag_filter,
             declare_mid360_self_filter,
