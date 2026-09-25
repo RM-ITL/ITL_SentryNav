@@ -93,6 +93,26 @@ def test_mid360_quality_rule_reaches_mapping_and_navigation():
                 assert value.perform(context) == policy
 
 
+def test_self_filter_and_mount_reach_both_point_lio_entry_paths():
+    for module in (_load_competition_module(), _load_mapping_module()):
+        description = module.generate_launch_description()
+        arguments = {e.name: e for e in description.entities if isinstance(e, DeclareLaunchArgument)}
+        assert perform_substitutions(LaunchContext(), arguments["mid360_self_filter"].default_value) == "configured"
+        includes = [e for e in _flatten_entities(description.entities)
+                    if isinstance(e, IncludeLaunchDescription)
+                    and any(name in _include_path(e)
+                            for name in ("localization.launch.py", "/mapping.launch.py"))]
+        assert includes
+        for profile in ("configured", "off", "chassis_520"):
+            context = LaunchContext()
+            context.launch_configurations.update(mid360_self_filter=profile, lidar_mount="inverted_520")
+            arguments["mid360_self_filter"].execute(context)
+            for include in includes:
+                values = _include_argument_dict(include)
+                assert values["mid360_self_filter"].perform(context) == profile
+                assert values["lidar_mount"].perform(context) == "inverted_520"
+
+
 def test_lidar_mount_reaches_rsp_in_all_real_vehicle_entries():
     context = LaunchContext()
     context.launch_configurations["lidar_mount"] = "inverted_520"

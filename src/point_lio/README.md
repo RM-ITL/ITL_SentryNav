@@ -256,6 +256,22 @@ If you have any questions about this work, please feel free to contact me <hdj65
 正式 Mid360 profile 从 `/sensor/mid360/lidar` 接收通过语义检查的 CustomMsg，从
 `/sensor/mid360/imu` 接收规范化 IMU。原始数据仍在 `/livox/*` 录制；回放时须重建 pipeline。
 
-`preprocess.self_filter_enable` 默认关闭。开启时 boxes 必须是非空、长度为 6 的倍数的有限
-数值数组，每组按 `[min_x,min_y,min_z,max_x,max_y,max_z]` 给出 LiDAR 坐标下箱体；min/max
-反转会终止启动，不会自动交换或忽略坏配置。尚未测量本车箱体，不将示例值投入生产。
+`preprocess.self_filter_enable` 在本包默认关闭。开启时至少配置一种过滤体：
+
+- `preprocess.self_filter_boxes`：每 6 个有限数为
+  `[min_x,min_y,min_z,max_x,max_y,max_z]`，表示 LiDAR 坐标下箱体。
+- `preprocess.self_filter_cylinders`：每 5 个有限数为
+  `[center_x,center_y,radius,min_z,max_z]`，表示平行于 LiDAR Z 轴的有限高度圆柱；
+  要求半径正数、`min_z < max_z`。
+
+单位均为米，边界包含，多个体取并集；长度错误、非有限数或反向上下界会拒绝启动。
+三个参数均只读，修改后重启 Point-LIO，不能用运行中参数设置替代重启。
+MID360 普通/切帧在质量与步长筛选之后、体素之前应用相同几何判断，拼帧复用普通预处理。
+保留点坐标、反射率和逐点时间不改写；删除尾点可能改变保留点最大时间。
+
+ITL 新车 `first-trial` 入口默认使用 `chassis_520` 配置：半径 0.361 m、LiDAR z=0.310–0.520 m，
+对应已确认 520×500 mm 外廓、底盘上沿离地 210 mm 和倒置雷达原点高 520 mm。
+该圆柱表示旋转包络，也覆盖矩形侧边空隙；它不是 CAD 实体模型，不能消除包络外的假回波。
+只适用于 `inverted_520`；通用 launch 的 `mid360_self_filter=configured` 保留 YAML 行为，
+`off` 强制关闭，`chassis_520` 选择上述配置。固定箱体用于相对雷达位置固定的已测部件；
+没有按 TF 自动追踪底盘或读取 URDF/STP 的功能。

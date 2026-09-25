@@ -128,6 +128,11 @@ def generate_launch_description() -> LaunchDescription:
             description="MID360 quality gate: strict keeps only tag low 6 bits zero; legacy restores the old rule.",
         ),
         DeclareLaunchArgument(
+            "mid360_self_filter", default_value="configured",
+            choices=["configured", "off", "chassis_520"],
+            description="MID360 self filter: configured follows YAML; off disables; chassis_520 requires inverted_520.",
+        ),
+        DeclareLaunchArgument(
             "robot_radius", default_value="",
             description="导航时同时覆盖两个 costmap 的整车圆形包络（米）；应由实测旋转包络加余量确定。",
         ),
@@ -272,6 +277,8 @@ def generate_launch_description() -> LaunchDescription:
                     "mode": LaunchConfiguration("mode"),
                     "localization_mode": LaunchConfiguration("localization_mode"),
                     "mid360_tag_filter": LaunchConfiguration("mid360_tag_filter"),
+                    "mid360_self_filter": LaunchConfiguration("mid360_self_filter"),
+                    "lidar_mount": LaunchConfiguration("lidar_mount"),
                 }.items(),
             ),
         ],
@@ -377,6 +384,8 @@ def generate_launch_description() -> LaunchDescription:
         launch_arguments={
             "use_rviz": use_rviz,
             "mid360_tag_filter": LaunchConfiguration("mid360_tag_filter"),
+            "mid360_self_filter": LaunchConfiguration("mid360_self_filter"),
+            "lidar_mount": LaunchConfiguration("lidar_mount"),
         }.items(),
     )
 

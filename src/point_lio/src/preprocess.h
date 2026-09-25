@@ -50,6 +50,16 @@ struct SelfFilterBox
   double max_z;
 };
 
+// Finite cylinders parallel to the LiDAR Z axis, in metres.
+struct SelfFilterCylinder
+{
+  double center_x;
+  double center_y;
+  double radius;
+  double min_z;
+  double max_z;
+};
+
 namespace velodyne_ros
 {
 struct EIGEN_ALIGN16 Point
@@ -127,6 +137,9 @@ class Preprocess
   void set_mid360_tag_filter(const std::string & policy);
   void set_self_filter(
     bool enable, const std::vector<double> & boxes_flat, const rclcpp::Logger & logger);
+  void set_self_filter(
+    bool enable, const std::vector<double> & boxes_flat,
+    const std::vector<double> & cylinders_flat, const rclcpp::Logger & logger);
 
   // sensor_msgs::msg::PointCloud2::SharedPtr pointcloud;
   PointCloudXYZI pl_full, pl_corn, pl_surf;
@@ -138,6 +151,7 @@ class Preprocess
   bool given_offset_time;
   bool self_filter_enable;
   std::vector<SelfFilterBox> self_filter_boxes;
+  std::vector<SelfFilterCylinder> self_filter_cylinders;
 
   private:
   enum class Mid360TagFilter { Legacy, RejectAdhesion, Strict };

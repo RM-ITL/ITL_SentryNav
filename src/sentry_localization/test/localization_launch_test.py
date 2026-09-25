@@ -2,9 +2,10 @@ import importlib.util
 from pathlib import Path
 
 import yaml
+import pytest
 
 from launch import LaunchContext
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.utilities import perform_substitutions
 from launch_ros.actions import Node
 from launch_ros.utilities import evaluate_parameters
@@ -51,10 +52,20 @@ def _declare_launch_argument_names(launch_description):
     return names
 
 
-def _nodes_by_executable(entities, executable):
+def _nodes_by_executable(entities, executable, context=None):
+    context = context or LaunchContext()
+    for entity in entities:
+        if isinstance(entity, DeclareLaunchArgument):
+            entity.execute(context)
+    expanded = []
+    for entity in entities:
+        if isinstance(entity, OpaqueFunction):
+            expanded.extend(entity.execute(context) or [])
+        else:
+            expanded.append(entity)
     return [
         entity
-        for entity in entities
+        for entity in expanded
         if isinstance(entity, Node) and str(entity.node_executable) == executable
     ]
 
@@ -68,10 +79,10 @@ def test_mid360_quality_rule_default_and_overrides_reach_point_lio():
     for policy in ("legacy", "reject_adhesion", "strict"):
         # ParameterValue caches its first evaluation; each switch starts a fresh launch.
         entities = module.generate_launch_description().entities
-        node = _nodes_by_executable(entities, "pointlio_mapping")[0]
         context = LaunchContext()
         context.launch_configurations.update(
             mid360_tag_filter=policy, use_sim_time="false", initialize_gyro_bias="false")
+        node = _nodes_by_executable(entities, "pointlio_mapping", context)[0]
         argument.execute(context)
         dictionaries = [p for p in node._Node__parameters if hasattr(p, "items")]
         params = evaluate_parameters(context, dictionaries)
@@ -79,6 +90,45 @@ def test_mid360_quality_rule_default_and_overrides_reach_point_lio():
     config = yaml.safe_load((Path(__file__).parents[1] / "config" /
                              "point_lio_mid360.yaml").read_text())
     assert config["/**"]["ros__parameters"]["preprocess"]["mid360_tag_filter"] == "strict"
+
+
+def test_self_filter_profile_overlay_off_override_and_mount_rejection():
+    module = _load_localization_module()
+    for profile in ("configured", "off", "chassis_520"):
+        context = LaunchContext()
+        context.launch_configurations.update(
+            mid360_self_filter=profile, lidar_mount="inverted_520")
+        node = _nodes_by_executable(
+            module.generate_launch_description().entities, "pointlio_mapping", context)[0]
+        parameters = evaluate_parameters(context, node._Node__parameters)
+        files = [p for p in parameters if isinstance(p, Path)]
+        assert len(files) == (2 if profile == "chassis_520" else 1)
+        if profile == "off":
+            assert any(isinstance(p, dict) and p.get("preprocess.self_filter_enable") is False
+                       for p in parameters)
+        elif profile == "chassis_520":
+            config = yaml.safe_load(files[-1].read_text())["/**"]["ros__parameters"]["preprocess"]
+            assert config["self_filter_enable"] is True
+            assert "self_filter_boxes" not in config
+            x, y, radius, bottom, top = config["self_filter_cylinders"]
+            assert x == y == 0
+            assert .260 ** 2 + .250 ** 2 <= radius ** 2
+            assert radius < .362
+            assert bottom == pytest.approx(.520 - .210)
+            assert top == pytest.approx(.520)
+    context = LaunchContext()
+    context.launch_configurations.update(mid360_self_filter="chassis_520", lidar_mount="legacy")
+    with pytest.raises(RuntimeError, match="inverted_520"):
+        _nodes_by_executable(module.generate_launch_description().entities, "pointlio_mapping", context)
+
+
+def test_missing_self_filter_profile_fails_instead_of_silently_disabling(monkeypatch, tmp_path):
+    module = _load_localization_module()
+    monkeypatch.setattr(module, "get_package_share_directory", lambda _: str(tmp_path))
+    context = LaunchContext()
+    context.launch_configurations.update(mid360_self_filter="chassis_520", lidar_mount="inverted_520")
+    with pytest.raises(RuntimeError, match="自车过滤配置未安装"):
+        _nodes_by_executable(module.generate_launch_description().entities, "pointlio_mapping", context)
 
 
 def test_point_lio_exposes_gyro_bias_ab_switch_without_changing_default():

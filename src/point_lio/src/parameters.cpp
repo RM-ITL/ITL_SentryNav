@@ -58,6 +58,7 @@ void readParameters(std::shared_ptr<rclcpp::Node> & nh)
   p_imu.reset(new ImuProcess());
   bool self_filter_enable = false;
   std::vector<double> self_filter_boxes;
+  std::vector<double> self_filter_cylinders;
   try {
     nh->declare_parameter<bool>("prop_at_freq_of_imu", true);
     nh->get_parameter("prop_at_freq_of_imu", prop_at_freq_of_imu);
@@ -223,36 +224,41 @@ void readParameters(std::shared_ptr<rclcpp::Node> & nh)
     nh->declare_parameter<double>("preprocess.blind", 1.0);
     nh->get_parameter("preprocess.blind", p_pre->blind);
 
-    nh->declare_parameter<bool>("preprocess.self_filter_enable", false);
+    rcl_interfaces::msg::ParameterDescriptor self_filter_descriptor;
+    self_filter_descriptor.read_only = true;
+    self_filter_descriptor.description =
+      "LiDAR-frame self filter before voxelization. Restart Point-LIO to change.";
+    nh->declare_parameter<bool>("preprocess.self_filter_enable", false, self_filter_descriptor);
     nh->get_parameter("preprocess.self_filter_enable", self_filter_enable);
 
-    nh->declare_parameter(
-      "preprocess.self_filter_boxes", rclcpp::ParameterValue(std::vector<double>()));
-    const auto self_filter_boxes_param = nh->get_parameter("preprocess.self_filter_boxes");
-    if (
-      self_filter_boxes_param.get_type() ==
-      rclcpp::ParameterType::PARAMETER_DOUBLE_ARRAY) {
-      self_filter_boxes = self_filter_boxes_param.as_double_array();
-    } else if (
-      self_filter_boxes_param.get_type() ==
-      rclcpp::ParameterType::PARAMETER_INTEGER_ARRAY) {
-      const auto int_boxes = self_filter_boxes_param.as_integer_array();
-      self_filter_boxes.reserve(int_boxes.size());
-      for (const auto value : int_boxes) {
-        self_filter_boxes.push_back(static_cast<double>(value));
+    const auto read_self_filter_array = [&](const std::string & name) {
+      // Accept numeric YAML arrays, while preventing parameter services from
+      // reporting a live change that the preprocessing object never applies.
+      auto descriptor = self_filter_descriptor;
+      descriptor.dynamic_typing = true;
+      nh->declare_parameter(name, rclcpp::ParameterValue(std::vector<double>()), descriptor);
+      const auto parameter = nh->get_parameter(name);
+      std::vector<double> values;
+      if (parameter.get_type() == rclcpp::ParameterType::PARAMETER_DOUBLE_ARRAY) {
+        return parameter.as_double_array();
       }
-    } else if (
-      self_filter_boxes_param.get_type() !=
-      rclcpp::ParameterType::PARAMETER_NOT_SET) {
+      if (parameter.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER_ARRAY) {
+        for (const auto value : parameter.as_integer_array()) {
+          values.push_back(static_cast<double>(value));
+        }
+        return values;
+      }
+      if (parameter.get_type() == rclcpp::ParameterType::PARAMETER_NOT_SET) {
+        return values;
+      }
       if (self_filter_enable) {
-        throw std::invalid_argument("启用自点云过滤时，boxes 必须是数值数组");
+        throw std::invalid_argument(name + " 必须是数值数组");
       }
-      RCLCPP_WARN(
-        nh->get_logger(),
-        "preprocess.self_filter_boxes should be a numeric array; got parameter type %d, "
-        "ignoring it",
-        static_cast<int>(self_filter_boxes_param.get_type()));
-    }
+      RCLCPP_WARN(nh->get_logger(), "%s should be a numeric array; ignoring it", name.c_str());
+      return values;
+    };
+    self_filter_boxes = read_self_filter_array("preprocess.self_filter_boxes");
+    self_filter_cylinders = read_self_filter_array("preprocess.self_filter_cylinders");
 
     nh->declare_parameter<int>("preprocess.lidar_type", 1);
     nh->get_parameter("preprocess.lidar_type", lidar_type);
@@ -352,7 +358,8 @@ void readParameters(std::shared_ptr<rclcpp::Node> & nh)
   }
 
   p_pre->det_range = DET_RANGE;
-  p_pre->set_self_filter(self_filter_enable, self_filter_boxes, nh->get_logger());
+  p_pre->set_self_filter(
+    self_filter_enable, self_filter_boxes, self_filter_cylinders, nh->get_logger());
 
   if (ivox_nearby_type == 0) {
     ivox_options_.nearby_type_ = IVoxType::NearbyType::CENTER;

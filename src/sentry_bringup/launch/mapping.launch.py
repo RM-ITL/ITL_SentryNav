@@ -30,6 +30,8 @@ def generate_launch_description() -> LaunchDescription:
         launch_arguments={
             "localization_mode": "lio_only",
             "mid360_tag_filter": LaunchConfiguration("mid360_tag_filter"),
+            "mid360_self_filter": LaunchConfiguration("mid360_self_filter"),
+            "lidar_mount": LaunchConfiguration("lidar_mount"),
         }.items(),
     )
 
@@ -91,6 +93,14 @@ def generate_launch_description() -> LaunchDescription:
     )
 
     return LaunchDescription([
+        DeclareLaunchArgument(
+            "mid360_self_filter", default_value="configured",
+            choices=["configured", "off", "chassis_520"],
+            description="MID360 self filter; chassis_520 requires inverted_520.",
+        ),
+        DeclareLaunchArgument(
+            "lidar_mount", default_value="legacy", choices=["legacy", "inverted_520"],
+        ),
         DeclareLaunchArgument(
             "mid360_tag_filter", default_value="strict",
             choices=["legacy", "reject_adhesion", "strict"],

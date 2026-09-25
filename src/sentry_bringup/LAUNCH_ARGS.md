@@ -55,6 +55,7 @@ NUC 默认不启动本机 RViz；操作手电脑需要显示时用 `./nav.sh loc
 | `use_rviz` | `false` | 是否启动本机 RViz；操作手电脑使用 `./nav.sh local-rviz true` |
 | `localization_mode` | `lio_only` | `lio_only` 发恒等静态 `map->odom`；`relocalization` 走 small_gicp + PCD |
 | `mid360_tag_filter` | `strict` | MID360 CustomMsg 抽样前质量门，建图/导航共用。`strict` 要求 `(tag & 0x3F)==0`；`reject_adhesion` 在旧门上拒绝粘连差；`legacy` 恢复旧门。覆盖 Point-LIO YAML 同名设置，切换须重启；不作用于 PointCloud2 雷达类型 |
+| `mid360_self_filter` | `configured` | 自车过滤：`configured` 沿用 Point-LIO YAML；`off` 强制关闭；`chassis_520` 加载半径 0.361 m、雷达坐标 z=0.310–0.520 m 的底盘圆柱配置，只允许 `inverted_520`。建图/导航共用，切换须重启；新车 `first-trial` 默认选 `chassis_520` |
 | `start_terrain_obstacles` | `true` | 正式障碍链；关闭且没有外部地形来源时，最终许可门拒绝输出速度 |
 | `robot_radius` | `""` | 非空时同时覆盖 local/global 圆半径，并保留至少 0.20 m 软膨胀区；必须来自整车旋转包络加余量，拒绝与多边形 footprint 混用 |
 | `nav2_params_file` | `""` | 显式指定 Nav2 参数文件。留空让 `sisyphus_bringup` 按规则选 profile |

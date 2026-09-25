@@ -1,0 +1,14 @@
+# Current vehicle, inverted_520 only. User-confirmed dimensions (2026-09-13):
+# full outer envelope 520 x 500 mm, axes nominally concentric, chassis top 210 mm.
+# LiDAR origin 520 mm above ground, +Z down: ground..chassis top -> z=0.520..0.310 m.
+# Radius rounds hypot(0.260, 0.250)=0.360694 m up to 0.361 m, with no extra margin.
+# This is a swept envelope: it also removes points in the rectangle's side gaps.
+# It is not a CAD body mesh or a fix for false returns outside the envelope.
+/**:
+  ros__parameters:
+    preprocess:
+      self_filter_enable: true
+      # Unconfigured boxes use the node's empty default. ROS parameter YAML cannot
+      # carry an untyped empty array; any custom boxes in the base YAML are kept.
+      # Repeated [center_x, center_y, radius, min_z, max_z], metres in LiDAR frame.
+      self_filter_cylinders: [0.0, 0.0, 0.361, 0.310, 0.520]

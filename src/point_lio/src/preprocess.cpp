@@ -83,11 +83,22 @@ bool Preprocess::keep_mid360_tag(std::uint8_t tag) const
 void Preprocess::set_self_filter(
   bool enable, const std::vector<double> & boxes_flat, const rclcpp::Logger & logger)
 {
+  set_self_filter(enable, boxes_flat, {}, logger);
+}
+
+void Preprocess::set_self_filter(
+  bool enable, const std::vector<double> & boxes_flat,
+  const std::vector<double> & cylinders_flat, const rclcpp::Logger & logger)
+{
   self_filter_enable = false;
   self_filter_boxes.clear();
+  self_filter_cylinders.clear();
   if (!enable) {return;}
-  if (boxes_flat.empty() || boxes_flat.size() % 6 != 0) {
-    throw std::invalid_argument("启用自点云过滤时，boxes 必须为非空且长度是 6 的倍数的数组");
+  if (boxes_flat.empty() && cylinders_flat.empty()) {
+    throw std::invalid_argument("启用自点云过滤时，boxes 或 cylinders 至少一个非空");
+  }
+  if (boxes_flat.size() % 6 != 0) {
+    throw std::invalid_argument("自点云过滤 boxes 长度必须是 6 的倍数");
   }
   if (!std::all_of(boxes_flat.begin(), boxes_flat.end(), [](double value) {return std::isfinite(value);})) {
     throw std::invalid_argument("自点云过滤 boxes 不允许 NaN 或无穷值");
@@ -110,13 +121,31 @@ void Preprocess::set_self_filter(
     self_filter_boxes.push_back(box);
   }
 
+  if (cylinders_flat.size() % 5 != 0) {
+    throw std::invalid_argument("自点云过滤 cylinders 长度必须是 5 的倍数");
+  }
+  if (!std::all_of(cylinders_flat.begin(), cylinders_flat.end(),
+    [](double value) {return std::isfinite(value);})) {
+    throw std::invalid_argument("自点云过滤 cylinders 不允许 NaN 或无穷值");
+  }
+  self_filter_cylinders.reserve(cylinders_flat.size() / 5);
+  for (size_t i = 0; i < cylinders_flat.size(); i += 5) {
+    if (cylinders_flat[i + 2] <= 0.0 || cylinders_flat[i + 3] >= cylinders_flat[i + 4]) {
+      throw std::invalid_argument("自点云过滤 cylinders 要求 radius > 0 且 min_z < max_z");
+    }
+    self_filter_cylinders.push_back({
+      cylinders_flat[i], cylinders_flat[i + 1], cylinders_flat[i + 2],
+      cylinders_flat[i + 3], cylinders_flat[i + 4]});
+  }
+
   self_filter_enable = true;
-  RCLCPP_INFO(logger, "已启用 %zu 个 LiDAR 坐标系自点云过滤箱体", self_filter_boxes.size());
+  RCLCPP_INFO(logger, "已启用 LiDAR 坐标系自点云过滤：%zu 个箱体，%zu 个有限高度圆柱",
+    self_filter_boxes.size(), self_filter_cylinders.size());
 }
 
 bool Preprocess::should_reject_by_self_filter(const PointType & point) const
 {
-  if (!self_filter_enable || self_filter_boxes.empty()) {
+  if (!self_filter_enable) {
     return false;
   }
 
@@ -124,6 +153,13 @@ bool Preprocess::should_reject_by_self_filter(const PointType & point) const
     if (
       point.x >= box.min_x && point.x <= box.max_x && point.y >= box.min_y &&
       point.y <= box.max_y && point.z >= box.min_z && point.z <= box.max_z) {
+      return true;
+    }
+  }
+
+  for (const auto & cylinder : self_filter_cylinders) {
+    if (point.z >= cylinder.min_z && point.z <= cylinder.max_z &&
+      std::hypot(point.x - cylinder.center_x, point.y - cylinder.center_y) <= cylinder.radius) {
       return true;
     }
   }

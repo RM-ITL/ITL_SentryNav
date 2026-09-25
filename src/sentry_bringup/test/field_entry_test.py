@@ -67,6 +67,31 @@ def test_mid360_quality_cli_default_override_and_typo():
     assert 'invalid choice' in result.stderr
 
 
+@pytest.mark.parametrize('mode', ['mapping', 'navigation'])
+@pytest.mark.parametrize('profile', ['configured', 'off', 'chassis_520'])
+def test_trial_records_and_launches_selected_self_filter(tmp_path, mode, profile):
+    if mode == 'navigation':
+        map_pair(tmp_path)
+    plan = trial.make_plan(mode, 'trial_new', .22, '/dev/gimbal', tmp_path,
+                          mid360_self_filter=profile)
+    assert plan['配置']['mid360_self_filter'] == profile
+    assert 'mid360_self_filter:='+profile in plan['启动']
+    assert plan['配置']['lidar_mount'] == 'inverted_520'
+
+
+def test_self_filter_cli_default_off_and_invalid_value():
+    command = [sys.executable, str(REPO/'scripts/new_sentry_trial.py'), 'mapping',
+               '--world', 'trial_self_filter_cli_test', '--robot-radius', '.22', '--dry-run']
+    for options, expected in [([], 'chassis_520'), (['--mid360-self-filter', 'off'], 'off')]:
+        result = subprocess.run(command+options, text=True, capture_output=True)
+        assert result.returncode == 0, result.stderr
+        plan = json.loads(result.stdout)
+        assert plan['配置']['mid360_self_filter'] == expected
+        assert plan['配置']['robot_radius'] == '0.22'
+    result = subprocess.run(command+['--mid360-self-filter', 'unknown'], text=True, capture_output=True)
+    assert result.returncode == 2
+
+
 def map_pair(root):
     directory = root/'install/sentry_localization/share/sentry_localization/maps/reality'
     directory.mkdir(parents=True)

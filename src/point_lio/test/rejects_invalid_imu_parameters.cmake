@@ -37,6 +37,32 @@ expect_point_lio_startup_rejected(
   --ros-args -p "preprocess.mid360_tag_filter:=typo"
 )
 
+expect_point_lio_startup_rejected(
+  "自车圆柱类型错误"
+  "preprocess.self_filter_cylinders 必须是数值数组"
+  --ros-args -p "preprocess.self_filter_enable:=true"
+  -p "preprocess.self_filter_cylinders:=invalid"
+)
+
+set(valid_self_filter_geometry_args
+  --ros-args -p "preprocess.self_filter_enable:=true"
+  -p "mapping.gravity:=[0.0,0.0,-9.81]"
+  -p "mapping.gravity_init:=[0.0,0.0,-9.81]"
+  -p "mapping.extrinsic_T:=[0.0,0.0,0.0]"
+  -p "mapping.extrinsic_R:=[1.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,1.0]"
+)
+expect_point_lio_startup_rejected(
+  "启用自车过滤但没有几何范围"
+  "boxes 或 cylinders 至少一个非空"
+  ${valid_self_filter_geometry_args}
+)
+expect_point_lio_startup_rejected(
+  "自车圆柱半径为零"
+  "cylinders 要求 radius > 0 且 min_z < max_z"
+  ${valid_self_filter_geometry_args}
+  -p "preprocess.self_filter_cylinders:=[0.0,0.0,0.0,0.310,0.520]"
+)
+
 foreach(
   point_lio_parameter
   IN ITEMS

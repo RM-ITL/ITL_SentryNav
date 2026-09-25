@@ -13,9 +13,11 @@
 """
 # pyright: reportMissingImports=false, reportAttributeAccessIssue=false
 
+from pathlib import Path
+
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.conditions import LaunchConfigurationEquals
 from launch.substitutions import (
     LaunchConfiguration,
@@ -49,6 +51,15 @@ def generate_launch_description() -> LaunchDescription:
         default_value="strict",
         choices=["legacy", "reject_adhesion", "strict"],
         description="MID360 CustomMsg quality gate before stride sampling; restart to switch.",
+    )
+    declare_mid360_self_filter = DeclareLaunchArgument(
+        "mid360_self_filter", default_value="configured",
+        choices=["configured", "off", "chassis_520"],
+        description="configured: follow Point-LIO YAML; off: disable; chassis_520: measured chassis envelope.",
+    )
+    declare_lidar_mount = DeclareLaunchArgument(
+        "lidar_mount", default_value="legacy", choices=["legacy", "inverted_520"],
+        description="Mount preset; chassis_520 self filter requires inverted_520.",
     )
     declare_map_frame = DeclareLaunchArgument("map_frame", default_value="map")
     declare_odom_frame = DeclareLaunchArgument("odom_frame", default_value="odom")
@@ -184,26 +195,37 @@ def generate_launch_description() -> LaunchDescription:
 
     remappings = [("/tf", "tf"), ("/tf_static", "tf_static")]
 
-    point_lio_node = Node(
-        package="point_lio",
-        executable="pointlio_mapping",
-        name="point_lio",
-        output="screen",
-        # dict 放在 yaml 之后：同名参数后者生效，这样不必给每个 profile 都写一份。
-        parameters=[
-            point_lio_cfg,
-            {
-                "use_sim_time": use_sim_time,
-                "preprocess.mid360_tag_filter": ParameterValue(
-                    LaunchConfiguration("mid360_tag_filter"), value_type=str
-                ),
-                "mapping.initialize_gyro_bias": ParameterValue(
-                    initialize_gyro_bias, value_type=bool
-                ),
-            },
-        ],
-        remappings=remappings,
-    )
+    def point_lio_setup(context):
+        # Resolve the optional overlay without copying the full localization YAML.
+        profile = LaunchConfiguration("mid360_self_filter").perform(context)
+        parameters = [point_lio_cfg]
+        if profile == "chassis_520":
+            if LaunchConfiguration("lidar_mount").perform(context) != "inverted_520":
+                raise RuntimeError("chassis_520 自车过滤只适用于 lidar_mount:=inverted_520")
+            profile_file = Path(pkg_share) / "config" / "self_filter_chassis_520.yaml"
+            if not profile_file.is_file():
+                raise RuntimeError(f"自车过滤配置未安装：{profile_file}")
+            parameters.append(str(profile_file))
+        elif profile == "off":
+            parameters.append({"preprocess.self_filter_enable": False})
+        elif profile != "configured":
+            raise RuntimeError("mid360_self_filter 必须是 configured、off 或 chassis_520")
+        # Explicit launch overrides remain last, including the independent quality rule.
+        parameters.append({
+            "use_sim_time": use_sim_time,
+            "preprocess.mid360_tag_filter": ParameterValue(
+                LaunchConfiguration("mid360_tag_filter"), value_type=str
+            ),
+            "mapping.initialize_gyro_bias": ParameterValue(
+                initialize_gyro_bias, value_type=bool
+            ),
+        })
+        return [Node(
+            package="point_lio", executable="pointlio_mapping", name="point_lio",
+            output="screen", parameters=parameters, remappings=remappings,
+        )]
+
+    point_lio_node = OpaqueFunction(function=point_lio_setup)
 
     pose_adapter_node = Node(
         package="sentry_localization",
@@ -295,6 +317,8 @@ def generate_launch_description() -> LaunchDescription:
             declare_initialize_gyro_bias,
             declare_point_lio_cfg,
             declare_mid360_tag_filter,
+            declare_mid360_self_filter,
+            declare_lidar_mount,
             declare_map_frame,
             declare_odom_frame,
             declare_base_frame,
