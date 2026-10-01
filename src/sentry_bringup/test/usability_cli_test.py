@@ -97,6 +97,7 @@ def test_record_forwards_mode_and_exit_code(tmp_path):
     (workspace/'scripts').mkdir(parents=True)
     shutil.copy2(REPO/'nav.sh', workspace/'nav.sh')
     shutil.copy2(REPO/'scripts/nav_options.sh', workspace/'scripts/nav_options.sh')
+    shutil.copytree(REPO/'scripts/nav', workspace/'scripts/nav')
     script(workspace/'scripts/record_real_evidence.sh', '#!/bin/bash\nprintf "%s\\n" "$@"\nexit 37\n')
     result = subprocess.run(['bash', str(workspace/'nav.sh'), 'record', '--mode', 'navigation',
                              '--label', 'session'], capture_output=True, text=True)

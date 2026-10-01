@@ -1424,7 +1424,8 @@ test -L "$FAKE_ROOT/src/sentry_localization/pcd/reality/arena.pcd"
 
 
 def test_nav_script_keeps_remote_validation_and_staging_contracts():
-    text = NAV_SCRIPT.read_text(encoding="utf-8")
+    text = NAV_SCRIPT.read_text(encoding="utf-8") + "\n".join(
+        path.read_text(encoding="utf-8") for path in sorted((REPO/"scripts/nav").glob("*.sh")))
 
     assert 'ssh_base "${NUC}" "bash -s"' in text
     assert "scp -O" in text

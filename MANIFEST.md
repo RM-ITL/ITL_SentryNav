@@ -21,6 +21,20 @@ HEAD/dirty 是未独立核验的来源声明，结果显式报告这一区别。
 冻结与内容核验入口为 `scripts/freeze_workspace.py`，归档实际源码、机器配置、地图和解引用依赖；
 系统 Humble 与 Livox SDK 仍需由环境提供。本地 docs/guide 不进入 Git、冻结清单或代码同步。
 
+## 工程维护与部署输入
+
+`nav.sh` 为入口，CLI 参数解析在 `scripts/nav_options.sh`，远端命令、地图事务、地图操作、
+部署与 RViz 分别在 `scripts/nav/` 的独立模块。源码同步先由 `scripts/stage_deployment.py`
+生成本地暂存副本：仅采用已登记到 Git 索引的工作树文件，保留 tracked dirty 内容并记入身份；
+拒绝未登记的可部署源码与符号链接，不同步缓存；使用同一 0755/0644 模式规则。
+实车 reality 地图/PCD 仍由独立地图事务保护。`deployment_manifest.json` 记录逐文件内容与模式，
+与源码同一次传输，不把 Git HEAD 当成完整部署身份；仍须另验构建及运行状态。
+
+Nav2 参数维护源为 `src/sisyphus_nav/config_sources/`；开发工具合成普通的四个
+`config/nav2_params*.yaml`，不增加运行时 YAML 继承依赖。构建和包测试检查来源/产物语义一致。
+机器配置、几何 xacro、传感器 JSON、算法参数、运行场景各有所有者，不合并成一个全局 YAML。
+`config_inventory.py` 提供源码索引；录包的参数快照和 `runtime_identity.json` 提供现场环境证据。
+
 ## 真源码
 
 - `src/sentry_interfaces/` — 跨包消息接口（新建于 sentry_nav_ws，S1 阶段迁入本仓）

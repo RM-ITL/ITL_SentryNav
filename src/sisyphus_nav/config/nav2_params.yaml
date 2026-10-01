@@ -1,3 +1,4 @@
+# Values managed by ../config_sources; comments retained. Run compose_nav2_params.py --check.
 # Sisyphus Nav2 Parameters
 # Differential-drive sentry robot with Mid360 LiDAR
 # MPPI controller + SmacPlanner2D + pb_nav2_behaviors recovery

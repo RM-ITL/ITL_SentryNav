@@ -338,3 +338,15 @@ cmd_local_rviz false navigation false --dds-peer 192.168.8.117
 '''
     result = subprocess.run(['bash', '-c', script], cwd=REPO, capture_output=True, text=True)
     assert result.returncode == 0, result.stdout+result.stderr
+
+
+def test_overlay_alias_accepts_same_install_but_rejects_other_tree(tmp_path, monkeypatch):
+    actual = tmp_path/'real'
+    installed = actual/'install/sentry_bringup'
+    installed.mkdir(parents=True)
+    alias = tmp_path/'alias'
+    alias.symlink_to(actual, target_is_directory=True)
+    monkeypatch.setattr(trial, 'REPO', actual)
+    trial.verify_install_prefix('sentry_bringup', alias/'install/sentry_bringup')
+    with pytest.raises(RuntimeError, match='overlay'):
+        trial.verify_install_prefix('sentry_bringup', tmp_path/'other/install/sentry_bringup')

@@ -39,6 +39,13 @@ source install/setup.zsh
 启动命令与现场流程见 `docs/guide/README.md`；launch 参数见
 `src/sentry_bringup/LAUNCH_ARGS.md`。
 
+## 参数维护
+
+四个 `config/nav2_params*.yaml` 的值由 `config_sources/` 管理，公共值与场景差异分开。
+开发工具 `scripts/compose_nav2_params.py` 可检查一致性、展开 profile 和显示每个参数来源；
+构建时拒绝过时产物，安装和 ROS 启动仍读取普通完整 YAML。合并规则见 `config_sources/README.md`。
+运行时 launch/CLI 覆盖保持不变，最终参数应以现场录包快照为准。
+
 ## 参数 profile 的选择规则
 
 `sisyphus_bringup._select_params_file` 按下列优先级选择配置：

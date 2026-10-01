@@ -1,3 +1,4 @@
+# Values managed by ../config_sources; comments retained. Run compose_nav2_params.py --check.
 # 整车工作高度不超过 0.60 m，增加 0.05 m 余量；与建图采用同一 0.05–0.65 m 离地窗口。
 # Sisyphus Nav2 Parameters — Ignition Gazebo 仿真 profile
 #

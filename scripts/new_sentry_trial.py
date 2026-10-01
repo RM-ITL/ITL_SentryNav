@@ -90,6 +90,12 @@ def verify_planned_map(plan):
         raise ValueError('地图文件在本次预检期间发生变化，停止本次启动并重新检查地图')
 
 
+def verify_install_prefix(package, prefix):
+    """Compare filesystem identities; aliases of the same isolated install are valid."""
+    if Path(prefix).resolve() != (REPO/'install'/package).resolve():
+        raise RuntimeError(package+' 的 ROS overlay 不是本仓安装前缀，请先按指南重新 source')
+
+
 def ros_guard_and_release(release=False):
     """启动前拒绝重复链；解除保持只更新指定节点的参数，并检查服务确认。"""
     import rclpy
@@ -99,9 +105,7 @@ def ros_guard_and_release(release=False):
     from ament_index_python.packages import get_package_prefix
 
     for package in ('sentry_bringup', 'sentry_localization'):
-        prefix = Path(get_package_prefix(package)).absolute()
-        if prefix != REPO/'install'/package:
-            raise RuntimeError(package+' 的 ROS overlay 不是本仓安装前缀，请先按指南重新 source')
+        verify_install_prefix(package, get_package_prefix(package))
     rclpy.init(args=[], signal_handler_options=SignalHandlerOptions.NO)
     node = rclpy.create_node('new_sentry_trial_guard')
     try:

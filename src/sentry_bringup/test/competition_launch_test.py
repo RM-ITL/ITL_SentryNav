@@ -387,7 +387,9 @@ def test_mapping_to_navigation_map_transaction_contract_is_explicit():
     )
     assert _include_argument_dict(localization_include)["localization_mode"] == "lio_only"
 
-    nav_source = (Path(__file__).parents[3] / "nav.sh").read_text(encoding="utf-8")
+    root = Path(__file__).parents[3]
+    nav_source = (root / "nav.sh").read_text(encoding="utf-8") + "\n".join(
+        p.read_text(encoding="utf-8") for p in sorted((root/"scripts/nav").glob("*.sh")))
     for command in ("cmd_export_map() (", "cmd_deploy_map() (", "cmd_activate_slam() ("):
         assert command in nav_source
 

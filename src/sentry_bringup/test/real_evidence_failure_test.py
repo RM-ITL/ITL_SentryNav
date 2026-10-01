@@ -39,6 +39,7 @@ case=os.environ.get('RECORD_TEST_CASE','normal')
 args=sys.argv[1:]
 if args[:2]==['bag','record']:
     bag=Path(args[args.index('-o')+1]);bag.mkdir()
+    (bag.parent/'recorder_argv.json').write_text(json.dumps(args))
     database=bag/'bag_0.db3'
     with sqlite3.connect(database) as db:
         db.execute('CREATE TABLE topics(id INTEGER PRIMARY KEY,name TEXT,type TEXT)')
@@ -187,3 +188,11 @@ def test_partial_event_line_does_not_block_monitor_or_stop(tmp_path, monkeypatch
             assert time.monotonic()-start < 5
         finally:
             os.close(write_fd)
+
+
+def test_hidden_action_switch_reaches_actual_recorder(tmp_path, monkeypatch):
+    code, report, directory = execute(tmp_path, monkeypatch)
+    assert code == 0
+    argv = json.loads((directory/'recorder_argv.json').read_text())
+    assert '--include-hidden-topics' in argv
+    assert report['record_command'][1:] == argv

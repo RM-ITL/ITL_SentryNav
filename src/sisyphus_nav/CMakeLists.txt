@@ -6,6 +6,15 @@ find_package(rclcpp REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(tf2_ros REQUIRED)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
+# Do not install stale generated profiles, even when tests are disabled.
+add_custom_target(check_nav2_profiles ALL
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/compose_nav2_params.py --check
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+  COMMENT "Checking Nav2 profile sources against runtime YAML"
+)
+
 
 add_executable(odom_bridge src/odom_bridge.cpp)
 target_include_directories(odom_bridge PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -37,6 +46,7 @@ install(FILES
 
 if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
+  ament_add_pytest_test(config_composition test/config_composition_test.py)
   ament_add_pytest_test(sisyphus_bringup_launch test/sisyphus_bringup_launch_test.py)
 endif()
 

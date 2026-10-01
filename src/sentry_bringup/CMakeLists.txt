@@ -44,6 +44,8 @@ if(BUILD_TESTING)
   ament_add_pytest_test(launch_args_doc test/launch_args_doc_test.py)
   ament_add_pytest_test(nav_script test/nav_script_test.py)
   # 实车取证录制脚本契约：原始输入话题、磁盘门禁与 dry-run 不得退化。
+  ament_add_pytest_test(deployment_staging test/deployment_staging_test.py)
+  ament_add_pytest_test(evidence_snapshots test/evidence_snapshots_test.py TIMEOUT 30)
   ament_add_pytest_test(real_evidence_script test/real_evidence_script_test.py)
   ament_add_pytest_test(real_evidence_failure test/real_evidence_failure_test.py TIMEOUT 60)
   ament_add_pytest_test(bag_contents test/bag_contents_test.py)

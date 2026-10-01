@@ -148,11 +148,13 @@ def test_mid360_raw_rviz_profile_uses_driver_topic_and_sensor_frame():
 
 def test_nav_workflow_exposes_local_rviz_without_remote_process_ownership():
     script = Path(__file__).parents[3] / "nav.sh"
-    text = script.read_text(encoding="utf-8")
+    text = script.read_text(encoding="utf-8") + "\n".join(
+        path.read_text(encoding="utf-8") for path in sorted((script.parent/"scripts/nav").glob("*.sh")))
 
     assert "cmd_local_rviz" in text
-    assert 'local-rviz|rviz) cmd_local_rviz "${2:-true}"' in text
-    assert 'raw-rviz)     cmd_local_rviz "${2:-true}" "raw"' in text
+    options = (script.parent/'scripts/nav_options.sh').read_text()
+    assert 'local-rviz|rviz) cmd_local_rviz "${NAV_ARGS[0]:-true}" navigation false' in options
+    assert 'raw-rviz) cmd_local_rviz "${NAV_ARGS[0]:-true}" raw false' in options
     assert "mid360_raw.rviz" in text
     assert "use_local_rviz:=\"${enabled}\"" in text
     assert "ROS_LOCALHOST_ONLY=0" in text

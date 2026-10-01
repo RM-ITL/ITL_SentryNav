@@ -17,6 +17,7 @@ import time
 
 from check_bag_contents import inspect
 from real_evidence_probe import RawInputProbe
+from evidence_snapshots import SnapshotTasks, save_runtime_identity
 
 REPO = Path(__file__).resolve().parents[1]
 COMMON_TOPICS = (
@@ -98,45 +99,6 @@ def command_to_file(command, path, timeout):
             return 124
 
 
-class SnapshotTasks:
-    """录制器启动之后并行取快照，参数节点缺失不会拖住原始数据采集。"""
-
-    def __init__(self, directory, timeout):
-        self.tasks, self.results = [], {}
-        commands = {'node_list': ['ros2', 'node', 'list', '--no-daemon']}
-        for name in ('point_lio', 'pose_adapter', 'mid360_pipeline_node', 'safety_gate',
-                     'cmd_vel_adapter', 'sentry_bridge', 'slam_toolbox'):
-            commands['params_'+name] = ['ros2', 'param', 'dump', '/'+name]
-        for name, command in commands.items():
-            path = directory/(name+('.yaml' if name.startswith('params_') else '.txt'))
-            try:
-                output = path.open('w')
-            except OSError:
-                self.poll(close=True)
-                raise
-            try:
-                process = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT,
-                                           start_new_session=True)
-            except OSError:
-                output.close()
-                self.poll(close=True)
-                raise
-            self.tasks.append((name, process, output, time.monotonic()+timeout))
-
-    def poll(self, close=False):
-        pending = []
-        for name, process, output, deadline in self.tasks:
-            timed_out = process.poll() is None and (close or time.monotonic() >= deadline)
-            if timed_out:
-                signal_group(process, signal.SIGKILL)
-            if timed_out or process.poll() is not None:
-                code = process.wait()
-                self.results[name] = {'退出码': code, '超时或录制已结束': timed_out}
-                output.close()
-            else:
-                pending.append((name, process, output, deadline))
-        self.tasks = pending
-
 
 def save_context(directory):
     for args, name in ((['git', '-C', str(REPO), 'rev-parse', 'HEAD'], 'git_head.txt'),
@@ -146,6 +108,10 @@ def save_context(directory):
     environment = {key: value for key, value in os.environ.items()
                    if key.startswith(('ROS_', 'RMW_', 'FASTRTPS_', 'FASTDDS_', 'CYCLONEDDS_'))}
     write_json(directory/'ros_env.json', environment)
+    try:
+        save_runtime_identity(REPO, directory)
+    except (OSError, ValueError) as error:
+        write_json(directory/'runtime_identity.json', {'error': str(error)})
 
 
 def run(args, probe_factory=None):
@@ -162,6 +128,7 @@ def run(args, probe_factory=None):
     if args.dry_run:
         print(f'mode: {args.mode}\nrun_dir: {directory}\nqos_file: {qos}')
         print(f'min_free_mib: {args.min_free_mib}\nmax_shard_gib: {args.max_shard_gib}（单分片）')
+        print('include_hidden_topics: true')
         print('topics:\n'+'\n'.join('  '+topic for topic in topics))
         return 0
     if not shutil.which('ros2'):
@@ -197,12 +164,13 @@ def run(args, probe_factory=None):
         previous_handlers[sig] = signal.signal(sig, on_signal)
     try:
         command = [
-            'ros2', 'bag', 'record', '--storage', 'sqlite3',
+            'ros2', 'bag', 'record', '--include-hidden-topics', '--storage', 'sqlite3',
             '--qos-profile-overrides-path', str(qos),
             '--max-bag-size', str(args.max_shard_gib*1024**3),
             '-o', str(directory/'bag')]
         if args.use_sim_time:
             command.append('--use-sim-time')
+        report['record_command'] = command+list(topics)
         recorder = subprocess.Popen(command+list(topics), stdin=subprocess.DEVNULL,
             stdout=log, stderr=subprocess.STDOUT,
             start_new_session=True)
@@ -210,7 +178,7 @@ def run(args, probe_factory=None):
         print(f'录制器运行中，尚未取得必要数据：{directory}', flush=True)
         print('输入一行文本并回车记录事件；Ctrl-C 停止并校验。', flush=True)
         write_json(directory/'manifest.json', report)
-        snapshots = SnapshotTasks(directory, args.param_timeout)
+        snapshots = SnapshotTasks(directory, args.param_timeout, args.mode)
         probe = probe_factory() if probe_factory else RawInputProbe(args.use_sim_time)
         save_context(directory)
         start, next_check, next_notice = time.monotonic(), 0.0, 0.0
