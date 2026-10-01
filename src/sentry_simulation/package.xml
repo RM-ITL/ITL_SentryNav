@@ -42,6 +42,7 @@
   <exec_depend>sisyphus_nav</exec_depend>
 
   <test_depend>ament_cmake_pytest</test_depend>
+  <test_depend>xacro</test_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

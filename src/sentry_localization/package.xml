@@ -19,6 +19,13 @@
   <depend>tf2</depend>
   <depend>tf2_ros</depend>
   <depend>tf2_geometry_msgs</depend>
+  <exec_depend>ament_index_python</exec_depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <!-- localization.launch.py 在所有模式下启动 point_lio。small_gicp_relocalization 只在
+       localization_mode:=relocalization 时启动，且构建需固定的 small_gicp 源码，刻意不声明，
+       避免仿真/建图的 packages-up-to 构建被迫拉取该依赖。 -->
+  <exec_depend>point_lio</exec_depend>
   <test_depend>python3-yaml</test_depend>
 
   <test_depend>ament_cmake_gtest</test_depend>
