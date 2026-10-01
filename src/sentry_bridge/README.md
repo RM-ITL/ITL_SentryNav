@@ -49,6 +49,11 @@ bridge 不跨进程拼字段。业务输入超时只让对应帧改发禁用值�
 | `chassis/state` | `geometry_msgs/Twist` | `0xB4`，**底盘系**原始值 |
 | `chassis/feedback_gimbal_frame` | `geometry_msgs/Twist` | `0xB4` 反变换到云台系（⚠ 见下） |
 | `sentry_bridge/status` | `sentry_interfaces/BridgeStatus` | 链路健康 + §9 计数器 |
+| `sentry_bridge/status/state` | `sentry_interfaces/HealthState` | 同一判断的结构化原因位（mock 时置 `MOCK_LINK`） |
+
+现场确认电控故障已消除后，清待确认位：
+`ros2 service call /sentry_bridge/reset_link_status std_srvs/srv/Trigger "{}"`。
+first-trial 与 nav.sh 不会自动调用；条件不满足时返回 `success: false` 并说明原因。
 
 wire v3 不再发布 `sentry_cmd`（mock 也不发布）。裁判状态由未来独立的 `referee_driver`
 提供；不要把旧决策与此 bridge 配成可用组合。

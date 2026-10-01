@@ -350,7 +350,7 @@ cmd_vel_adapter -> /cmd_vel_sim (big_yaw_link 系)    ← 第一级旋转，本�
 
 ### 运动学限制的当前状态（2026-08-28 更新）
 
-MPPI 的 `wz_max/wz_min` 都是 0 —— V1 里底盘转向不归 Nav2、由 `/cmd_spin` 独立拥有。
+MPPI 的 `wz_max` 是 0（Humble 按 ±wz_max 对称限幅）—— V1 里底盘转向不归 Nav2、由 `/cmd_spin` 独立拥有。
 
 - **小陀螺已可验**：`verify_spin_nav` 以 20 Hz 发布 `/cmd_spin`（判据代发刺激源，
   与云台判据代发 `/sim/gimbal_yaw_cmd` 同模式），底盘自旋 + 导航复合工况已有基线
@@ -400,8 +400,14 @@ wall 预算会假超时，脚本内部已用仿真时钟）。
 
 - 仿真的 `gpu_lidar` 出的是规则网格点云，没有 Livox 的非重复扫描图样，也没有逐点
   时间戳。`sim_cloud_adapter` 只补 `1 us` 的伪逐点时间来选择 Point-LIO 的正确解析路径，
-  不复现扫描图样；Point-LIO 在实车订阅 `/livox/lidar` 的 `CustomMsg` 以保留逐点时间，
-  仿真只能喂 `PointCloud2`。这是仿真与实车唯一的接口差异。
+  不复现扫描图样；Point-LIO 在实车订阅 `/sensor/mid360/lidar` 的 `CustomMsg` 以保留逐点时间，
+  仿真只能喂 `PointCloud2`（`lidar_type: 2`，走 `velodyne_handler`）。
+- 该分支**不执行** MID360 tag 筛选和自车过滤（二者只在 Livox CustomMsg 路径调用），所以近身伪点云、
+  strict/legacy、`chassis_520(_near)` 的效果都不能用仿真验证。
+- 仿真不启动 map_server，Nav2 选 `nav2_params_simulation.yaml`（全局 rolling、无 static_layer、
+  `footprint_clearing_enabled: true`、`allow_unknown: true`）；实车 first-trial 是 terrain_static
+  （静态图、footprint clearing 关闭、`allow_unknown: false`、`inflate_around_unknown`）。仿真闭环通过
+  不覆盖“车心格被占后卡死”或未知格策略这类 terrain_static 行为。
 - 因此仿真**不能**用于验证与逐点去畸变、扫描图样相关的行为（高速运动下的畸变补偿、
   稀疏扫描下的特征提取稳定性）。它验的是几何与接线，不是 LIO 精度。
 - IMU 无随机噪声/偏置模型。`force` 通过的是“理想 IMU 与理想刚体运动一致”，

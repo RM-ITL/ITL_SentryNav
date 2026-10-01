@@ -56,12 +56,14 @@ Point-LIO 原生 TF 已关闭。`camera_init/body` 是消息边界标签，不�
 LaserScan 二维切片参数位于 `config/mapping_projection.yaml`。实验室默认值为高度
 `0.05–0.65m`（使用 terrain 的 intensity 离地高度）、角分辨率 `1°`、距离 `0.4–6.0m`。
 整车高度接近且不超过 0.60 m，0.65 m 包含 0.05 m 保守余量。`config/mapping_terrain.yaml`
-独立于导航 terrain 参数，近远场都保留高度 <0.65 m；不能只调整末级窗口。
+是独立的普通参数文件，但取值由 `sisyphus_nav/config_sources/terrain.yaml` 生成，与导航 terrain
+一致；近远场都保留高度 <0.65 m，不能只调整末级窗口。
 SLAM 允许静止扫描按最高 5 Hz 入图，不再要求平移后才增加覆盖。
 转换到 `fake_yaw_base` 后的 z 原点不等于地面，不能把它直接用于地面切片。
-本机和 NUC 都用 `--symlink-install`，
-修改该 YAML 后**无需重新编译**，但必须停止并重新启动建图才能生效。调参对照表见
-`docs/guide/02-真车建图.md` 第 9 节。
+`mapping_projection.yaml` 可直接修改；NUC 用 `--symlink-install` 时无需重编译，本机复制安装需重新
+构建本包，二者都必须停止并重新启动建图才能生效。`mapping_terrain.yaml` 不要手改：改共同来源后执行
+`scripts/config_contracts.py --write-mapping`，构建期 `--mapping-check` 会拒绝漂移（因此本包只能在
+整仓目录结构中构建）。调参对照表见本地文档 guide/02-真车建图.md 第 9 节。
 
 倒置静止初始化已采用稳定的半周旋转参考，避免微小横向 IMU 噪声使重启后的初始 yaw
 改变约 180°；重力仍不提供绝对航向。现场仍须复现起点和朝向，并使用修复后重建的地图。

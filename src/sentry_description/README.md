@@ -21,7 +21,7 @@
 - `chassis_link`：推荐的机械底盘帧。
 - `base_link`：兼容帧，父节点是 `chassis_link`。
 
-`sentry_description` 只提供模型结构；`fake_yaw_base -> big_yaw_link` 的 runtime TF owner 是 `sentry_frame_adapter/frame_publisher_node`，不是本包，也不是 `robot_state_publisher`。
+`sentry_description` 只提供模型结构；`fake_yaw_base -> big_yaw_link` 的 runtime TF owner 在实车/仿真主链中是 `sentry_localization/pose_adapter`（与 `odom -> fake_yaw_base` 同源发布），不是本包，也不是 `robot_state_publisher`。`sentry_frame_adapter/frame_publisher_node` 只用于 `sensor_only`/`sim_nav` 两个历史入口的固定 yaw 接线，不得与主链同时运行。
 
 ## 启动
 

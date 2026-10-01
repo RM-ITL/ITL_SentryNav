@@ -1,7 +1,7 @@
 """Launch sentry_localization: Point-LIO + pose_adapter + optional relocalization.
 
 启动序列：
-1. Point-LIO node（订阅 /livox/lidar + /sensor/mid360/imu，发布 /aft_mapped_to_init；原生 TF 由配置关闭）
+1. Point-LIO node（订阅 /sensor/mid360/lidar + /sensor/mid360/imu，发布 /aft_mapped_to_init；原生 TF 由配置关闭）
 2. pose_adapter node（订阅 /aft_mapped_to_init，同源发布 odom→fake_yaw_base 与 fake_yaw_base→big_yaw_link）
 3. relocalization 模式：small_gicp_relocalization 订阅累积点云 + PCD 先验地图，发布 map→odom TF
 4. lio_only 模式：不启动 small_gicp，发布恒等 map→odom 静态 TF，用于无 PCD 的纯 LIO 闭环验证

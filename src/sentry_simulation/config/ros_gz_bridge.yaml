@@ -4,9 +4,9 @@
 # /livox/imu），这样 sentry_localization / sisyphus_nav 的配置在仿真与实车之间
 # 不需要任何差异——差异只体现在 use_sim_time 和 profile 选择上。
 #
-# Point-LIO 在实车订阅 /livox/lidar 的 CustomMsg 以保留逐点时间戳，仿真出不了
-# CustomMsg，所以仿真 profile 让它订阅 PointCloud2。这是仿真与实车唯一的接口差异，
-# 已在 nav2_params_simulation.yaml 中注明。
+# Point-LIO 在实车订阅 CustomMsg 以保留逐点时间戳，仿真出不了 CustomMsg，所以仿真
+# profile 让它订阅 PointCloud2。这是话题层面的接口差异；Point-LIO 因此走 VELO16 分支，
+# 不执行 MID360 tag 筛选与自车过滤，Nav2 也用 rolling 仿真 profile（见 README 已知限制）。
 
 - ros_topic_name: "/clock"
   gz_topic_name: "/clock"

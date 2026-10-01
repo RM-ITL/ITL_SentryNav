@@ -54,11 +54,15 @@ Nav2 参数维护源为 `src/sisyphus_nav/config_sources/`；开发工具合成�
 `sentry_simulation/model_sources/sentry.sdf.in`。不把待测机械事实自动标为标定值。
 `scripts/config_contracts.py` 从既有 Nav2 terrain 公共片段生成建图普通 YAML，并核对类型、
 单位/上下界、坐标约定及安装内容。运行时不增加新的配置加载层。
+构建约束：`sentry_description`、`sentry_simulation`、`sentry_localization` 的构建期 `--check`
+目标调用仓库根 `scripts/`，因此这三个包只能在整仓目录结构中构建；交付暂存、冻结归档与
+NUC 同步都包含 `scripts/`，单独拷出某个包构建会失败（fail-closed）。
 
-## 真源码
 现场分析入口为 `scripts/analyze_navigation.py` 与 `scripts/evidence/navigation*.py`：
 只读最终化 SQLite bag，分开记录 action 身份与 controller 日志区间；位姿/TF/地图匹配受时间、
 坐标和覆盖边界约束。生成可复算 JSON、时间线与窗口空间图，不给障碍点自动赋予物理真值。
+
+## 真源码
 
 - `src/sentry_interfaces/` — 跨包消息接口（新建于 sentry_nav_ws，S1 阶段迁入本仓）
   第二轮新增并行 `HealthState` 原因位/源状态接口及公共构造头文件；保留既有
@@ -71,7 +75,7 @@ Nav2 参数维护源为 `src/sisyphus_nav/config_sources/`；开发工具合成�
 - `src/sentry_bridge/` — **电控**串口（`/dev/gimbal`，USB CDC）唯一 owner（同上；mock 与真串口双模式，真串口 2026-08-31 起可用）。⚠ 不是"唯一的串口 owner"，裁判系统另有一个，见下方 `referee_driver`
 - `src/sentry_bringup/` — launch 编排入口（同上）
 - `src/sisyphus_nav/` — Nav2 配置（MPPI + SmacPlanner2D + 完整 Recovery BT）+ `odom_bridge`（新建于 sisyphus_nav_ws，S1 阶段迁入本仓）
-- `src/sentry_simulation/` — Ignition Gazebo 仿真（2026-07-26 新建）。仿真 SDF 的雷达安装几何与 `sentry_description` 的 URDF 逐字同源并由测试强制；只提供传感器数据，定位与导航复用实车 launch。用于在无实车时验证感知几何（costmap 高度门等）
+- `src/sentry_simulation/` — Ignition Gazebo 仿真（2026-07-26 新建）。仿真 SDF 的雷达安装几何与 `sentry_description` 的 URDF 由同一份 `geometry.yaml` 经 `compose_geometry.py` 生成，构建期检查漂移，测试另核 IMU 离地高度；只提供传感器数据，定位与导航复用实车 launch。用于在无实车时验证感知几何（costmap 高度门等）
 - `src/small_gicp_relocalization/` — GICP 重定位（S2.B fork 自 ITL_SentryUpstream @ e327af97，加 `tf_publish_with_odom_stamp` 参数修复 P0 时间戳）
 - `src/pb_nav2_plugins/` — Nav2 扩展插件（S2.F.1 fork 自 ITL_SentryUpstream @ e327af97，加 `pb_nav2_costmap_layers` 唯一库名修复，避免与 Nav2 自身 `liblayers.so` 冲突）
 - `src/point_lio/` — Point-LIO 里程计（2026-07-26 fork 自 ITL_SentryUpstream @ e327af97，修 `laserMapping.cpp` 两处 `reserve()` 后下标写入的越界 UB）
@@ -103,6 +107,9 @@ Nav2 参数维护源为 `src/sisyphus_nav/config_sources/`；开发工具合成�
 - `src/sentry_odin_overlay/` — opt-in 真源码；启动外部 `odin_ws/src/odin_ros_driver` 的 Odin1 mode 0/2 入口，保留 `odin1_*` 原始 TF，提供 Odin topic/frame/time 适配与健康监视；不进入默认构建或默认 Mid360 运行链
 
 ## 上游通用符号链接
+
+> 表名沿用历史分类。当前 Git 中这些目录都是实体化目录（不是 120000 符号链接），内容由
+> `SOURCE_LOCK.json` 锁定，来源 HEAD/dirty 只是声明；见本文开头。
 
 | Target | Source | 记录 commit hash | 默认构建 |
 |---|---|---|---|
