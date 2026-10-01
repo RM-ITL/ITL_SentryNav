@@ -54,12 +54,13 @@ def generate_launch_description() -> LaunchDescription:
     )
     declare_mid360_self_filter = DeclareLaunchArgument(
         "mid360_self_filter", default_value="configured",
-        choices=["configured", "off", "chassis_520"],
-        description="configured: follow Point-LIO YAML; off: disable; chassis_520: measured chassis envelope.",
+        choices=["configured", "off", "chassis_520", "chassis_520_near"],
+        description="configured: follow Point-LIO YAML; off: disable; chassis_520: measured chassis envelope; "
+                    "chassis_520_near: opt-in 0.55 m near-ring cylinder, same height band.",
     )
     declare_lidar_mount = DeclareLaunchArgument(
         "lidar_mount", default_value="legacy", choices=["legacy", "inverted_520"],
-        description="Mount preset; chassis_520 self filter requires inverted_520.",
+        description="Mount preset; chassis_520/chassis_520_near self filters require inverted_520.",
     )
     declare_map_frame = DeclareLaunchArgument("map_frame", default_value="map")
     declare_odom_frame = DeclareLaunchArgument("odom_frame", default_value="odom")
@@ -199,17 +200,17 @@ def generate_launch_description() -> LaunchDescription:
         # Resolve the optional overlay without copying the full localization YAML.
         profile = LaunchConfiguration("mid360_self_filter").perform(context)
         parameters = [point_lio_cfg]
-        if profile == "chassis_520":
+        if profile in ("chassis_520", "chassis_520_near"):
             if LaunchConfiguration("lidar_mount").perform(context) != "inverted_520":
-                raise RuntimeError("chassis_520 自车过滤只适用于 lidar_mount:=inverted_520")
-            profile_file = Path(pkg_share) / "config" / "self_filter_chassis_520.yaml"
+                raise RuntimeError(f"{profile} 自车过滤只适用于 lidar_mount:=inverted_520")
+            profile_file = Path(pkg_share) / "config" / f"self_filter_{profile}.yaml"
             if not profile_file.is_file():
                 raise RuntimeError(f"自车过滤配置未安装：{profile_file}")
             parameters.append(str(profile_file))
         elif profile == "off":
             parameters.append({"preprocess.self_filter_enable": False})
         elif profile != "configured":
-            raise RuntimeError("mid360_self_filter 必须是 configured、off 或 chassis_520")
+            raise RuntimeError("mid360_self_filter 必须是 configured、off、chassis_520 或 chassis_520_near")
         # Explicit launch overrides remain last, including the independent quality rule.
         parameters.append({
             "use_sim_time": use_sim_time,

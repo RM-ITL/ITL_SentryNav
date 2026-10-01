@@ -18,7 +18,7 @@ from readiness_summary import failures, format_failures
 
 REPO = Path(__file__).resolve().parents[1]
 MID360_TAG_FILTERS = ('legacy', 'reject_adhesion', 'strict')
-MID360_SELF_FILTERS = ('configured', 'off', 'chassis_520')
+MID360_SELF_FILTERS = ('configured', 'off', 'chassis_520', 'chassis_520_near')
 
 
 def example_commands():
@@ -34,7 +34,7 @@ def make_plan(mode, world, radius, device, root=REPO, mid360_tag_filter='strict'
     if mid360_tag_filter not in MID360_TAG_FILTERS:
         raise ValueError('MID360 质量规则必须为 legacy、reject_adhesion 或 strict')
     if mid360_self_filter not in MID360_SELF_FILTERS:
-        raise ValueError('MID360 自车过滤必须为 configured、off 或 chassis_520')
+        raise ValueError('MID360 自车过滤必须为 configured、off、chassis_520 或 chassis_520_near')
     if not re.fullmatch(r'trial_[A-Za-z0-9][A-Za-z0-9_-]*', world):
         raise ValueError('新车地图必须使用新的 trial_ 前缀名称，不能复用通用默认图')
     if not math.isfinite(radius) or radius <= 0.0:
@@ -245,7 +245,7 @@ def main():
     parser.add_argument('--mid360-tag-filter', choices=MID360_TAG_FILTERS, default='strict',
                         help='MID360 质量规则；默认 strict，legacy 恢复旧规则；切换须重启本次栈')
     parser.add_argument('--mid360-self-filter', choices=MID360_SELF_FILTERS, default='chassis_520',
-                        help='自车过滤；默认 chassis_520（底盘高21cm、半径0.361m），off 关闭；切换须重启')
+                        help='自车过滤；默认 chassis_520（底盘高21cm、半径0.361m）；chassis_520_near 同高度带、半径0.55m（试验用，近身圈内低矮真实物也会被删）；off 关闭；切换须重启')
     parser.add_argument('--startup-timeout', type=float, default=60, help='启动预检超时秒数')
     parser.add_argument('--dry-run', action='store_true', help='只校验和显示配置，不连接设备')
     args = parser.parse_args()

@@ -95,8 +95,8 @@ def generate_launch_description() -> LaunchDescription:
     return LaunchDescription([
         DeclareLaunchArgument(
             "mid360_self_filter", default_value="configured",
-            choices=["configured", "off", "chassis_520"],
-            description="MID360 self filter; chassis_520 requires inverted_520.",
+            choices=["configured", "off", "chassis_520", "chassis_520_near"],
+            description="MID360 self filter; chassis_520/chassis_520_near require inverted_520.",
         ),
         DeclareLaunchArgument(
             "lidar_mount", default_value="legacy", choices=["legacy", "inverted_520"],

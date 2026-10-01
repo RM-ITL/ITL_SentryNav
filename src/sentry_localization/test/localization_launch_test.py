@@ -94,7 +94,7 @@ def test_mid360_quality_rule_default_and_overrides_reach_point_lio():
 
 def test_self_filter_profile_overlay_off_override_and_mount_rejection():
     module = _load_localization_module()
-    for profile in ("configured", "off", "chassis_520"):
+    for profile in ("configured", "off", "chassis_520", "chassis_520_near"):
         context = LaunchContext()
         context.launch_configurations.update(
             mid360_self_filter=profile, lidar_mount="inverted_520")
@@ -102,7 +102,7 @@ def test_self_filter_profile_overlay_off_override_and_mount_rejection():
             module.generate_launch_description().entities, "pointlio_mapping", context)[0]
         parameters = evaluate_parameters(context, node._Node__parameters)
         files = [p for p in parameters if isinstance(p, Path)]
-        assert len(files) == (2 if profile == "chassis_520" else 1)
+        assert len(files) == (2 if profile.startswith("chassis_520") else 1)
         if profile == "off":
             assert any(isinstance(p, dict) and p.get("preprocess.self_filter_enable") is False
                        for p in parameters)
@@ -116,17 +116,30 @@ def test_self_filter_profile_overlay_off_override_and_mount_rejection():
             assert radius < .362
             assert bottom == pytest.approx(.520 - .210)
             assert top == pytest.approx(.520)
-    context = LaunchContext()
-    context.launch_configurations.update(mid360_self_filter="chassis_520", lidar_mount="legacy")
-    with pytest.raises(RuntimeError, match="inverted_520"):
-        _nodes_by_executable(module.generate_launch_description().entities, "pointlio_mapping", context)
+        elif profile == "chassis_520_near":
+            config = yaml.safe_load(files[-1].read_text())["/**"]["ros__parameters"]["preprocess"]
+            assert files[-1].name == "self_filter_chassis_520_near.yaml"
+            assert config["self_filter_enable"] is True
+            assert "self_filter_boxes" not in config
+            x, y, radius, bottom, top = config["self_filter_cylinders"]
+            assert x == y == 0
+            # 锁定本次候选数值；这里验证配置契约，不代表现场效果验收。
+            assert radius == pytest.approx(.55)
+            assert bottom == pytest.approx(.520 - .210)
+            assert top == pytest.approx(.520)
+    for profile in ("chassis_520", "chassis_520_near"):
+        context = LaunchContext()
+        context.launch_configurations.update(mid360_self_filter=profile, lidar_mount="legacy")
+        with pytest.raises(RuntimeError, match="inverted_520"):
+            _nodes_by_executable(module.generate_launch_description().entities, "pointlio_mapping", context)
 
 
-def test_missing_self_filter_profile_fails_instead_of_silently_disabling(monkeypatch, tmp_path):
+@pytest.mark.parametrize("profile", ["chassis_520", "chassis_520_near"])
+def test_missing_self_filter_profile_fails_instead_of_silently_disabling(monkeypatch, tmp_path, profile):
     module = _load_localization_module()
     monkeypatch.setattr(module, "get_package_share_directory", lambda _: str(tmp_path))
     context = LaunchContext()
-    context.launch_configurations.update(mid360_self_filter="chassis_520", lidar_mount="inverted_520")
+    context.launch_configurations.update(mid360_self_filter=profile, lidar_mount="inverted_520")
     with pytest.raises(RuntimeError, match="自车过滤配置未安装"):
         _nodes_by_executable(module.generate_launch_description().entities, "pointlio_mapping", context)
 

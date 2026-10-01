@@ -103,7 +103,7 @@ def test_self_filter_and_mount_reach_both_point_lio_entry_paths():
                     and any(name in _include_path(e)
                             for name in ("localization.launch.py", "/mapping.launch.py"))]
         assert includes
-        for profile in ("configured", "off", "chassis_520"):
+        for profile in ("configured", "off", "chassis_520", "chassis_520_near"):
             context = LaunchContext()
             context.launch_configurations.update(mid360_self_filter=profile, lidar_mount="inverted_520")
             arguments["mid360_self_filter"].execute(context)
