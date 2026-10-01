@@ -15,6 +15,11 @@ endif()
 
 find_package(ament_cmake REQUIRED)
 find_package(ament_cmake_python REQUIRED)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_custom_target(check_simulation_geometry ALL
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../../scripts/compose_geometry.py --check
+  COMMENT "Checking generated SDF geometry and shared model"
+)
 find_package(ignition-gazebo6 REQUIRED)
 
 ament_python_install_package(${PROJECT_NAME})

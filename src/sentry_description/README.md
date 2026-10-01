@@ -1,5 +1,10 @@
 # sentry_description
 
+名义安装常量维护于 `config/geometry.yaml`。仓库 `scripts/compose_geometry.py` 生成
+`urdf/geometry.generated.xacro` 和仿真的两份普通 SDF；构建检查来源/产物一致。
+主 xacro 继续提供 legacy/inverted_520 入口和原 TF 结构，设备 IMU 与落地 frame 的派生坐标
+使用原五位小数约定。名义值与生成一致不代表完成机械标定。
+
 机器人描述与 `robot_state_publisher` 启动包。
 
 ## 作用

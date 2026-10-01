@@ -61,20 +61,13 @@
   </xacro:if>
   <!-- 当前只保留 legacy 与 inverted_520 两个有效安装 preset；旧 inverted_580
        仅存在于历史记录，不再作为可展开的当前几何入口。 -->
-  <xacro:property name="mid360_mount_xyz_legacy" value="0 0.18 0.18" />
-  <xacro:property name="mid360_mount_xyz_520" value="0 0 0.16" />
+  <xacro:include filename="geometry.generated.xacro" />
   <xacro:property name="mid360_mount_xyz" value="${mid360_mount_xyz_legacy if lidar_mount == 'legacy' else mid360_mount_xyz_520}" />
 
-  <xacro:property name="mid360_mount_rpy_legacy" value="-1.013416985 0 0" />
-  <xacro:property name="mid360_mount_rpy_inverted" value="3.141592653589793 0 -1.5707963267948966" />
   <xacro:property name="mid360_mount_rpy" value="${mid360_mount_rpy_legacy if lidar_mount == 'legacy' else mid360_mount_rpy_inverted}" />
 
-  <xacro:property name="imu_level_xyz_legacy" value="0.011 0.15488 0.33690" />
-  <xacro:property name="imu_level_xyz_520" value="-0.02329 -0.011 0.40412" />
   <xacro:property name="imu_level_xyz" value="${imu_level_xyz_legacy if lidar_mount == 'legacy' else imu_level_xyz_520}" />
 
-  <xacro:property name="imu_ground_xyz_legacy" value="0.011 0.15488 -0.16" />
-  <xacro:property name="imu_ground_xyz_inverted" value="-0.02329 -0.011 -0.16" />
   <xacro:property name="imu_ground_xyz" value="${imu_ground_xyz_legacy if lidar_mount == 'legacy' else imu_ground_xyz_inverted}" />
 
   <xacro:box_link name="big_yaw_link" length="0.18" width="0.18" height="0.08" r="0.75" g="0.25" b="0.25" />
@@ -89,7 +82,7 @@
   <joint name="big_yaw_joint" type="continuous">
     <parent link="fake_yaw_base" />
     <child link="big_yaw_link" />
-    <origin xyz="0 0 0.20" rpy="0 0 0" />
+    <origin xyz="${big_yaw_xyz}" rpy="0 0 0" />
     <axis xyz="0 0 1" />
   </joint>
 
@@ -108,7 +101,7 @@
   <joint name="mid360_frame_to_mid360_imu_frame" type="fixed">
     <parent link="mid360_frame" />
     <child link="mid360_imu_frame" />
-    <origin xyz="0.011 0.02329 -0.04412" rpy="0 0 0" />
+    <origin xyz="${imu_xyz}" rpy="${imu_rpy}" />
   </joint>
 
   <joint name="fake_yaw_base_to_chassis_link" type="fixed">
@@ -120,7 +113,7 @@
   <joint name="fake_yaw_base_to_base_footprint" type="fixed">
     <parent link="fake_yaw_base" />
     <child link="base_footprint" />
-    <origin xyz="0 0 -0.16" rpy="0 0 0" />
+    <origin xyz="${base_footprint_xyz}" rpy="0 0 0" />
   </joint>
 
   <!-- mid360_imu_frame 在 fake_yaw_base 下的位置由安装链累乘得出：

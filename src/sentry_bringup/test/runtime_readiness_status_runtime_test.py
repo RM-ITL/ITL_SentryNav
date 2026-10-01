@@ -1,5 +1,6 @@
 """真实 adapter/gate → 生产采集器 → 最终判定；其余系统证据由固定合法快照隔离。"""
 import importlib.util
+import copy
 import json
 import os
 from pathlib import Path
@@ -25,7 +26,7 @@ fixtures = load_file('status_readiness_fixtures', 'runtime_readiness_test.py')
 
 from geometry_msgs.msg import TransformStamped, Twist
 from sensor_msgs.msg import PointCloud2
-from sentry_interfaces.msg import SensorHealth
+from sentry_interfaces.msg import SensorHealth, BridgeStatus, HealthState
 
 
 @pytest.mark.parametrize('case,ready,adapter_ready', [
@@ -33,6 +34,8 @@ from sentry_interfaces.msg import SensorHealth
     ('tf_missing', False, False), ('tf_stale', False, False),
     ('frame_missing', False, True), ('nonfinite', False, True),
     ('terrain_wrong_frame', False, True), ('gate_input_missing', False, True),
+    ('new_state_silent', False, True), ('new_state_stale', False, True),
+    ('new_state_unknown', False, True),
 ])
 def test_actual_status_collection_distinguishes_idle_from_faults(tmp_path, case, ready, adapter_ready):
     os.environ['ROS_DOMAIN_ID'] = '218'
@@ -41,9 +44,14 @@ def test_actual_status_collection_distinguishes_idle_from_faults(tmp_path, case,
     rt = support.Runtime(case)
     health_pubs = [rt.publisher(SensorHealth, topic)
                    for topic in ('/sensor/mid360/health', '/localization/status')]
+    bridge_pub = rt.publisher(BridgeStatus, '/sentry_bridge/status')
     terrain_pubs = [rt.publisher(PointCloud2, topic) for topic in ('/terrain_map', '/terrain_map_ext')]
     cmd_pub = rt.publisher(Twist, '/cmd_vel_nav2_result')
     send_tf = [case != 'tf_missing']
+    companion_case = case.startswith('new_state_')
+    raw_states = rt.subscribe(HealthState, '/readiness/gate_state_raw', 10) if companion_case else []
+    state_pub = rt.publisher(HealthState, '/safety_gate/status/state') if companion_case else None
+    checker_started = [None]
 
     def publish():
         stamp = rt.stamp()
@@ -56,25 +64,36 @@ def test_actual_status_collection_distinguishes_idle_from_faults(tmp_path, case,
             message = SensorHealth()
             message.header.stamp, message.healthy = stamp, True
             publisher.publish(message)
+        bridge = BridgeStatus()
+        bridge.header.stamp, bridge.mode, bridge.online = stamp, BridgeStatus.MODE_SERIAL, True
+        bridge_pub.publish(bridge)
         for publisher in terrain_pubs:
             publisher.publish(rt.cloud([], stamp, frame='camera_init' if case == 'terrain_wrong_frame' else 'odom'))
-        if case in ('healthy', 'nonfinite'):
+        if case in ('healthy', 'nonfinite') or companion_case:
             command = Twist()
             command.linear.x = float('nan') if case == 'nonfinite' else 0.0
             cmd_pub.publish(command)
+        if raw_states and state_pub is not None and case != 'new_state_silent':
+            if case != 'new_state_stale' or checker_started[0] is None or time.monotonic()-checker_started[0] < 1.:
+                state = copy.deepcopy(raw_states[-1])
+                if case == 'new_state_unknown':
+                    state.schema_version = 999
+                state_pub.publish(state)
 
     checker = None
     try:
         rt.start('sentry_frame_adapter', 'cmd_vel_adapter_node', 'cmd_vel_adapter', extra=(
             '-r', 'cmd_vel:=/cmd_vel_gated'))
+        gate_remaps = ('-r', '/safety_gate/status/state:=/readiness/gate_state_raw') if companion_case else ()
         rt.start('sentry_frame_adapter', 'safety_gate_node', 'safety_gate', extra=(
             '-r', 'cmd_vel_in:=' + ('/readiness/no_command' if case == 'gate_input_missing' else '/cmd_vel_gated'),
             '-r', 'cmd_vel_out:=/cmd_vel',
             '-r', 'sensor_health:=/sensor/mid360/health',
             '-r', 'localization_status:=/localization/status',
             '-r', 'frame_status:=' + ('/readiness/no_frame' if case == 'frame_missing' else '/sentry_frame_adapter/status'),
+            '-r', 'bridge_status:=/sentry_bridge/status', '-p', 'require_bridge_status:=true',
             '-p', 'require_terrain:=true', '-p', 'max_planar_speed_mps:=0.35',
-            '-p', 'max_angular_speed_radps:=0.0'))
+            '-p', 'max_angular_speed_radps:=0.0') + gate_remaps)
         rt.pump(1.0, publish)
         if case == 'tf_stale':
             send_tf[0] = False
@@ -85,6 +104,7 @@ def test_actual_status_collection_distinguishes_idle_from_faults(tmp_path, case,
                 sys.executable, str(ROOT / 'src/sentry_bringup/scripts/check_runtime_readiness.py'),
                 '--duration', '3.5', '--required-radius', '.41', '--output', str(evidence)],
                 stdout=log, stderr=log, start_new_session=True)
+            checker_started[0] = time.monotonic()
             end = time.monotonic() + 15
             while checker.poll() is None and time.monotonic() < end:
                 rt.pump(.03, publish)

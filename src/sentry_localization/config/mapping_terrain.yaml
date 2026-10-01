@@ -1,4 +1,5 @@
-# 建图专用 terrain 参数，与导航实时障碍配置独立维护。
+# Generated/checkable from sisyphus_nav/config_sources/terrain.yaml; clock is overridden by launch.
+# 建图保留普通 YAML 入口，loam/terrain 数值与导航共用维护源。
 # 用户确认整车工作高度接近且不超过 0.60 m，保守预留 0.05 m。
 # 两级 terrain 统一保留相对估计地面高度 <0.65 m，末级再排除 <0.05 m 的地面。
 # 机械设计各中心同 Z 轴；继续使用 inverted_520 的名义 xy=0，不擅自补偿装配误差。

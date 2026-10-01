@@ -8,6 +8,7 @@
 #include "geometry_msgs/msg/transform_stamped.hpp"
 #include "nav_msgs/msg/odometry.hpp"
 #include "rclcpp/rclcpp.hpp"
+#include "sentry_interfaces/health_state.hpp"
 #include "sentry_interfaces/msg/sensor_health.hpp"
 #include "sentry_localization/divergence_detector.hpp"
 #include "std_srvs/srv/trigger.hpp"
@@ -31,7 +32,7 @@ private:
   void onOdom(nav_msgs::msg::Odometry::ConstSharedPtr msg);
   bool ensureExtrinsic();
   void onHealthTick();
-  void publishHealth(bool healthy, const std::string & diagnostic);
+  void publishHealth(bool healthy, const std::string & diagnostic, uint32_t flags);
   void resetAfterClockRewind();
   void onResetDivergence(
     const std::shared_ptr<std_srvs::srv::Trigger::Request> request,
@@ -73,6 +74,7 @@ private:
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_pub_;
   rclcpp::Publisher<sentry_interfaces::msg::SensorHealth>::SharedPtr health_pub_;
+  rclcpp::Publisher<sentry_interfaces::msg::HealthState>::SharedPtr health_state_pub_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr reset_divergence_srv_;
   std::unique_ptr<tf2_ros::Buffer> tf_buffer_;
   std::shared_ptr<tf2_ros::TransformListener> tf_listener_;

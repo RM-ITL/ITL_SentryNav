@@ -50,6 +50,8 @@ CmdVelAdapterNode::CmdVelAdapterNode(const rclcpp::NodeOptions & options)
   cmd_vel_pub_ = create_publisher<geometry_msgs::msg::Twist>("cmd_vel", 10);
   status_pub_ = create_publisher<sentry_interfaces::msg::TfContractStatus>(
     "sentry_frame_adapter/status", 10);
+  health_state_pub_ = create_publisher<sentry_interfaces::msg::HealthState>(
+    std::string(status_pub_->get_topic_name()) + "/state", 10);
 
   cmd_vel_sub_ = create_subscription<geometry_msgs::msg::Twist>(
     "cmd_vel_nav2_result", 10,
@@ -165,6 +167,16 @@ void CmdVelAdapterNode::publishStatus(bool tf_available, bool tf_fresh, bool cmd
     status.diagnostic = "fresh";
   }
   status_pub_->publish(status);
+  using State = sentry_interfaces::msg::HealthState;
+  uint32_t flags = 0;
+  if (!tf_available) {flags |= State::TF_MISSING;}
+  if (tf_available && !tf_fresh) {flags |= State::TF_STALE;}
+  if (!cmd_vel_fresh) {flags |= State::COMMAND_STALE;}
+  auto state = sentry_interfaces::makeHealthState(
+    status.header, State::COMPONENT_ADAPTER, status.healthy, !status.healthy, flags, status.diagnostic);
+  state.source_frame = source_frame_;
+  state.target_frame = target_frame_;
+  health_state_pub_->publish(state);
 }
 
 }  // namespace sentry_frame_adapter

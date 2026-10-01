@@ -24,6 +24,8 @@ LIFECYCLE_NODES = frozenset((
     'controller_server', 'planner_server', 'behavior_server', 'bt_navigator',
     'map_server', 'local_costmap/local_costmap', 'global_costmap/global_costmap',
 ))
+IDENTITY_PACKAGES = ('nav2_mppi_controller', 'nav2_controller', 'nav2_costmap_2d',
+                     'sentry_bringup', 'sisyphus_nav', 'point_lio', 'sentry_localization', 'sentry_interfaces')
 
 
 def stop_group(process):
@@ -217,13 +219,15 @@ def save_runtime_identity(repo, directory):
                repo/'scripts/evidence_snapshots.py', repo/'scripts/new_sentry_trial.py',
                repo/'src/sentry_bringup/launch/competition.launch.py',
                repo/'src/sisyphus_nav/launch/sisyphus_bringup.launch.py']
+    sources += [repo/'src/sentry_interfaces/msg/HealthState.msg',
+                repo/'src/sentry_bringup/scripts/health_state_contract.py']
     sources += sorted((repo/'src/sisyphus_nav/config').glob('*.yaml'))
     sources += sorted((repo/'src/sentry_localization/config').glob('*.yaml'))
     def fingerprint(path):
         return {'path': str(path), 'resolved_path': str(path.resolve()),
                 'size_bytes': path.stat().st_size,
                 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
-    result = {'recorded_at': datetime.now().astimezone().isoformat(),
+    result = {'schema_version': 2, 'recorded_at': datetime.now().astimezone().isoformat(),
               'source_files': [], 'installed_packages': {}, 'errors': [],
               'boundary': 'Source hashes do not prove which binary is running; installed hashes '
                           'identify the recorder environment, not a remote machine or process.'}
@@ -236,8 +240,7 @@ def save_runtime_identity(repo, directory):
             shutil.copyfile(repo/name, directory/('captured_'+name))
     try:
         from ament_index_python.packages import get_package_prefix
-        for package in ('nav2_mppi_controller', 'nav2_controller', 'nav2_costmap_2d',
-                        'sentry_bringup', 'sisyphus_nav', 'point_lio', 'sentry_localization'):
+        for package in IDENTITY_PACKAGES:
             try:
                 prefix = Path(get_package_prefix(package))
                 manifest = prefix/'share'/package/'package.xml'
@@ -249,6 +252,9 @@ def save_runtime_identity(repo, directory):
                     candidates = list((prefix/'lib').glob('*controller_server*.so*'))
                 elif package == 'nav2_costmap_2d':
                     candidates = list((prefix/'lib').glob('*costmap*.so*'))
+                elif package == 'sentry_interfaces':
+                    candidates = list((prefix/'share'/package/'msg').glob('*'))
+                    candidates += list((prefix/'lib').glob('*sentry_interfaces*.so*'))
                 else:
                     candidates = list((prefix/'lib'/package).glob('*'))
                     candidates += list((prefix/'share'/package/'config').glob('*.yaml'))

@@ -381,7 +381,9 @@ stop_orphan_recorders {shlex.quote(str(selected_bag.parent))}
 
 
 def test_start_state_is_persisted_before_wait_windows_and_qos_fallback_is_real():
-    source = _script().read_text(encoding="utf-8")
+    source = _script().read_text(encoding="utf-8") + "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in sorted((_script().parent / "recording").glob("*.sh")))
     start = source.index("do_start()")
 
     assert source.index("arm_start_guard", start) < source.index(

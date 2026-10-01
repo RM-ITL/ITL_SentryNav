@@ -168,8 +168,12 @@ nav_main() {
     case "$NAV_COMMAND" in
         first-trial) python3 -B "${NAV_SCRIPT_DIR}/scripts/new_sentry_trial.py" "$@"; return $? ;;
         record) bash "${NAV_SCRIPT_DIR}/scripts/record_real_evidence.sh" "$@"; return $? ;;
+        evidence) python3 -B "${NAV_SCRIPT_DIR}/scripts/evidence_tool.py" "$@"; return $? ;;
+        config-check) python3 -B "${NAV_SCRIPT_DIR}/scripts/config_contracts.py" "$@"; return $? ;;
+        analyze-nav) python3 -B "${NAV_SCRIPT_DIR}/scripts/analyze_navigation.py" "$@"; return $? ;;
         doctor) python3 -B "${NAV_SCRIPT_DIR}/scripts/nav_doctor.py" "$@"; return $? ;;
         verify) bash "${NAV_SCRIPT_DIR}/scripts/verify_new_sentry_nav.sh" "$@"; return $? ;;
+        verify-safety-chain) python3 -B "${NAV_SCRIPT_DIR}/scripts/verify_safety_chain.py" "$@"; return $? ;;
         help|-h|--help)
             (( $# <= 1 )) || { nav_usage_error 'help 只接受一个命令名'; return 2; }
             case "${1:-help}" in

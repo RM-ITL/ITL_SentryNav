@@ -10,6 +10,9 @@ ROS 运行时仍加载 `config/nav2_params*.yaml`。这里是开发时合成来�
 | scan_legacy | common → scan_legacy |
 
 `common` 保存四种配置相同的叶值，`terrain` 保存三种地形配置的共用部分；场景文件只保留差异。
+其中 `terrain` 的 loam_interface、terrain_analysis、terrain_analysis_ext 也是建图的维护源。
+仓库工具 `scripts/config_contracts.py` 生成/核对 localization 的普通 mapping_terrain.yaml；
+建图时钟仍由 launch 显式覆盖，不引入运行时跨文件继承。
 映射递归合并，列表整项替换，标量覆盖；禁止重复键、非字符串键和映射/标量类型切换。YAML 字符串如 `off` 必须加引号。
 
 开发工具为 `scripts/compose_nav2_params.py`：`--check` 比较包括类型在内的参数值；`--write` 仅重写变化的完整输出；`--profile` 展开指定场景，搭配 `--provenance` 显示每个叶值的来源。完整操作流程维护于 E/docs/guide。

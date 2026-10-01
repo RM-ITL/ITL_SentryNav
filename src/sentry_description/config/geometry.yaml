@@ -1,0 +1,18 @@
+# Nominal geometry already used by the two presets; not new mechanical calibration.
+# inverted_520 direction, concentricity and loaded height still require field checks.
+schema_version: 1
+shared:
+  big_yaw_xyz: [0.0, 0.0, 0.20]
+  base_footprint_xyz: [0.0, 0.0, -0.16]
+  imu_xyz: [0.011, 0.02329, -0.04412]
+  imu_rpy: [0.0, 0.0, 0.0]
+  level_rounding_digits: 5
+presets:
+  legacy:
+    model_directory: sentry
+    mount_xyz: [0.0, 0.18, 0.18]
+    mount_rpy: [-1.013416985, 0.0, 0.0]
+  inverted_520:
+    model_directory: sentry_inverted
+    mount_xyz: [0.0, 0.0, 0.16]
+    mount_rpy: [3.141592653589793, 0.0, -1.5707963267948966]

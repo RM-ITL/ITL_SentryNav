@@ -7,6 +7,7 @@
 
 #include "geometry_msgs/msg/twist.hpp"
 #include "rclcpp/rclcpp.hpp"
+#include "sentry_interfaces/health_state.hpp"
 #include "sentry_interfaces/msg/tf_contract_status.hpp"
 #include "std_msgs/msg/float64.hpp"
 #include "tf2_ros/buffer.h"
@@ -46,6 +47,7 @@ private:
   rclcpp::Subscription<std_msgs::msg::Float64>::SharedPtr cmd_spin_sub_;
   rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr cmd_vel_pub_;
   rclcpp::Publisher<sentry_interfaces::msg::TfContractStatus>::SharedPtr status_pub_;
+  rclcpp::Publisher<sentry_interfaces::msg::HealthState>::SharedPtr health_state_pub_;
   rclcpp::TimerBase::SharedPtr timer_;
   std::unique_ptr<tf2_ros::Buffer> tf_buffer_;
   std::shared_ptr<tf2_ros::TransformListener> tf_listener_;

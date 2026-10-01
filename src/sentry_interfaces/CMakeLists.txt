@@ -12,9 +12,12 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/NavGoalCmd.msg"
   "msg/SpeedDiagnostic.msg"
   "msg/TfContractStatus.msg"
+  "msg/HealthState.msg"
   DEPENDENCIES std_msgs geometry_msgs
 )
 
 ament_export_dependencies(rosidl_default_runtime)
+install(DIRECTORY include/ DESTINATION include/${PROJECT_NAME})
+install(FILES HEALTH_STATE.md DESTINATION share/${PROJECT_NAME})
 
 ament_package()

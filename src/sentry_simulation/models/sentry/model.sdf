@@ -1,28 +1,9 @@
 <?xml version="1.0"?>
-<!--
-  ITL_SentryNav 仿真机器人模型。
-
-  ⚠ 几何契约：本文件的 mid360 安装位姿必须与 sentry_description/urdf/sentry.urdf.xacro
-  同源。仿真存在的唯一目的是验证"实车上会发生什么"，若两边几何不同，仿真里验出的
-  costmap 高度门结论就迁移不到实车——而高度门错位恰恰是靠这些数值成立的。
-  由 test/test_sim_geometry_matches_urdf.py 强制两边一致。
-
-  对应关系（SDF 名 -> URDF 名）：
-    base_footprint  -> base_footprint     地面投影，SDF 模型根
-    chassis         -> chassis_link       底盘，半高 0.06，故 base_footprint 上 +0.06
-    big_yaw         -> big_yaw_link       大 yaw 轴心，离地 0.36
-    mid360          -> mid360_frame       雷达测量坐标系，前倾 58.0645°
-    mid360_imu      -> mid360_imu_frame   内置 IMU 原点，离地 0.49690
-
-  与上游 pb2025 的差异（有意为之）：
-    * 上游把 mid360 挂在 gimbal_yaw 上、离地 0.3806 m；本仓实车是 0.49690 m。
-      沿用上游数值会让仿真的 odom 原点高度与配置里的 +0.4969 落地平移不匹配。
-    * 上游用自定义插件 MecanumDrive2 / LightBarController / ProjectileShooter。
-      本仓基础物理使用 Ignition 自带插件，另自带两个有限用途插件：
-      LinkKinematicsPublisher 只发布 IMU link 后求解真值，PlanarForceControl 是可选
-      限幅力控 profile；不依赖上游 rmoss_gz_plugins。执行器取舍见文件末尾。
-    * 不建模云台 pitch、装甲板、发射机构、灯条：导航验证不需要，少一处几何就少一处
-      与 URDF 不同步的风险。
+<!-- Generated from model_sources/sentry.sdf.in and sentry_description/config/geometry.yaml.
+     Preset: legacy; nominal IMU height above ground: 0.4969 m.
+     Shared physical model and sensor/plugin settings are unchanged by preset selection.
+     These are existing nominal geometry values, not new mechanical calibration.
+     inverted_520 direction, offsets and loaded height still require field confirmation.
 -->
 <sdf version="1.7">
   <model name="sentry">
@@ -70,7 +51,7 @@
     <!-- 大 yaw 轴心：URDF big_yaw_joint 在 fake_yaw_base 上 +0.20，
          fake_yaw_base 离地 0.16，故 big_yaw 离地 0.36 -->
     <link name="big_yaw">
-      <pose relative_to="base_footprint">0 0 0.36 0 0 0</pose>
+      <pose relative_to="base_footprint">0.0 0.0 0.36 0.0 0.0 0.0</pose>
       <inertial>
         <mass>2.0</mass>
         <inertia>
@@ -139,10 +120,9 @@
       </axis>
     </joint>
 
-    <!-- ⚠ 与 URDF big_yaw_link_to_mid360_frame 逐字对应：
-         xyz="0 0.18 0.18" rpy="-1.013416985 0 0" -->
+    <!-- Mount pose generated from the same nominal profile as the URDF. -->
     <link name="mid360">
-      <pose relative_to="big_yaw">0 0.18 0.18 -1.013416985 0 0</pose>
+      <pose relative_to="big_yaw">0.0 0.18 0.18 -1.013416985 0.0 0.0</pose>
       <inertial>
         <mass>0.265</mass>
         <inertia>
@@ -212,10 +192,9 @@
       <child>mid360</child>
     </joint>
 
-    <!-- ⚠ 与 URDF mid360_frame_to_mid360_imu_frame 逐字对应：
-         xyz="0.011 0.02329 -0.04412"。IMU 装在这里，离地恰为 0.49690。 -->
+    <!-- Device IMU extrinsic; independent of mounting preset. -->
     <link name="mid360_imu">
-      <pose relative_to="mid360">0.011 0.02329 -0.04412 0 0 0</pose>
+      <pose relative_to="mid360">0.011 0.02329 -0.04412 0.0 0.0 0.0</pose>
       <inertial>
         <mass>0.001</mass>
         <inertia>
@@ -490,8 +469,8 @@
              a_伪 = -( v_求解后 - v_运动学赋值 ) / Δt          （取 IMU 所在点，含 ω×r 项）
 
          车被顶死时退化为 a_伪 = -( v_指令 + ω_指令 × r_IMU ) / Δt。2026-08-12
-         历史探针的三分量与预测吻合到 1.1% 以内（push 段 0.00%），
-         r_IMU 取本文件的 (0.011, 0.15488, 0.49690)：
+         历史探针的三分量与预测吻合到 1.1% 以内（push 段 0.00%）。
+         下表保留历史对照，不代表当前 preset 已完成同等实测：
 
            工况              指令 vs 实际速度        预测      实测
            静止              —                        0        0

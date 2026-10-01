@@ -2,6 +2,10 @@
 
 该包编排 Point-LIO、`pose_adapter` 与可选的 small_gicp 重定位，向 Nav2 提供唯一的定位 TF 主链。
 
+`config/mapping_terrain.yaml` 保留普通 ROS 参数入口，其 loam/terrain 数值由
+`sisyphus_nav/config_sources/terrain.yaml` 共同维护。仓库 `scripts/config_contracts.py`
+核对/生成建图产物，构建拒绝漂移；运行时的时钟覆盖仍由 launch 完成。
+
 ## 当前输入
 
 - Point-LIO 点云：`/sensor/mid360/lidar`（经 pipeline 校验的 `livox_ros_driver2/CustomMsg`）。

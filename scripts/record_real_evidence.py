@@ -15,7 +15,7 @@ import subprocess
 import sys
 import time
 
-from check_bag_contents import inspect
+from check_bag_contents import check_topics, inspect
 from real_evidence_probe import RawInputProbe
 from evidence_snapshots import SnapshotTasks, save_runtime_identity
 
@@ -28,6 +28,8 @@ COMMON_TOPICS = (
     '/sentry_frame_adapter/status', '/safety_gate/status', '/cmd_vel_nav2_result',
     '/cmd_vel_gated', '/cmd_vel', '/cmd_spin', '/sentry_bridge/status',
     '/serial/gimbal_joint_state', '/chassis/state', '/rosout',
+    '/sensor/mid360/health/state', '/localization/status/state',
+    '/sentry_frame_adapter/status/state', '/safety_gate/status/state', '/sentry_bridge/status/state',
 )
 NAV_ONLY_TOPICS = ('/local_costmap/costmap_raw', '/global_costmap/costmap_raw',
                    '/plan', '/navigate_to_pose/_action/status')
@@ -292,6 +294,11 @@ def run(args, probe_factory=None):
                 report['failures'].append('最终 ros2 bag info 失败')
             checked = inspect(directory/'bag', 'raw')
             report['bag_check'] = checked
+            report['verification_scope'] = 'raw'
+            mode_errors = check_topics(checked['消息数'], checked['类型'], args.mode)
+            report['mode_evidence'] = {'mode': args.mode,
+                                       'passed': checked['结构通过'] and not mode_errors,
+                                       'errors': checked['结构错误'] + mode_errors}
             report['bag_shards'] = checked['分片']
             report['total_bag_bytes'] = sum(row['size_bytes'] for row in checked['分片'])
             report['message_counts'] = checked['消息数']

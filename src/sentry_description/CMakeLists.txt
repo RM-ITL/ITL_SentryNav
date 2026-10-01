@@ -2,11 +2,18 @@ cmake_minimum_required(VERSION 3.8)
 project(sentry_description)
 
 find_package(ament_cmake REQUIRED)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
+add_custom_target(check_description_geometry ALL
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../../scripts/compose_geometry.py --check
+  COMMENT "Checking shared nominal geometry outputs"
+)
 
 install(DIRECTORY
   launch
   urdf
   resource
+  config
   DESTINATION share/${PROJECT_NAME}
 )
 

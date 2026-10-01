@@ -22,6 +22,7 @@
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/joint_state.hpp>
 #include <sentry_interfaces/msg/bridge_status.hpp>
+#include <sentry_interfaces/health_state.hpp>
 #include <std_msgs/msg/bool.hpp>
 #include <std_srvs/srv/trigger.hpp>
 
@@ -162,6 +163,8 @@ public:
     // --- 上行输出 ---
     bridge_status_pub_ = create_publisher<sentry_interfaces::msg::BridgeStatus>(
       "sentry_bridge/status", 10);
+    health_state_pub_ = create_publisher<sentry_interfaces::msg::HealthState>(
+      std::string(bridge_status_pub_->get_topic_name()) + "/state", 10);
     joint_state_pub_ = create_publisher<sensor_msgs::msg::JointState>(
       "serial/gimbal_joint_state", 10);
     gimbal_state_pub_ = create_publisher<autoaim_msgs::msg::GimbalState>("gimbal/state", 10);
@@ -644,6 +647,9 @@ private:
       status.degraded = true;
       status.diagnostic = "mock serial active (no physical link)";
       bridge_status_pub_->publish(status);
+      health_state_pub_->publish(sentry_interfaces::makeHealthState(
+        status.header, sentry_interfaces::msg::HealthState::COMPONENT_BRIDGE,
+        false, true, sentry_interfaces::msg::HealthState::MOCK_LINK, status.diagnostic));
       return;
     }
 
@@ -703,6 +709,16 @@ private:
     }
     status.diagnostic = diagnostic;
     bridge_status_pub_->publish(status);
+    using State = sentry_interfaces::msg::HealthState;
+    uint32_t flags = 0;
+    if (!port_.isOpen()) {flags |= State::PORT_CLOSED;}
+    if (proto_version_mismatch_ > 0) {flags |= State::PROTOCOL_MISMATCH;}
+    if (!link_status_fresh) {flags |= State::LINK_TIMEOUT;}
+    if (invalid_timeout_flags_ != 0U) {flags |= State::INPUT_INVALID;}
+    if (timeout_flags_ != 0U) {flags |= State::LOWER_COMMAND_TIMEOUT;}
+    health_state_pub_->publish(sentry_interfaces::makeHealthState(
+      status.header, State::COMPONENT_BRIDGE, status.online && !status.degraded,
+      status.degraded, flags, status.diagnostic));
   }
 
   void publishMockGimbal()
@@ -784,6 +800,7 @@ private:
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr gimbal_permit_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr fire_permit_sub_;
   rclcpp::Publisher<sentry_interfaces::msg::BridgeStatus>::SharedPtr bridge_status_pub_;
+  rclcpp::Publisher<sentry_interfaces::msg::HealthState>::SharedPtr health_state_pub_;
   rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr joint_state_pub_;
   rclcpp::Publisher<autoaim_msgs::msg::GimbalState>::SharedPtr gimbal_state_pub_;
   rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr chassis_state_pub_;

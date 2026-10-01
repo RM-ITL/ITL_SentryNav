@@ -9,6 +9,7 @@
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/point_cloud2.hpp"
 #include "sentry_frame_adapter/safety_gate.hpp"
+#include "sentry_interfaces/health_state.hpp"
 #include "sentry_interfaces/msg/bridge_status.hpp"
 #include "sentry_interfaces/msg/sensor_health.hpp"
 #include "sentry_interfaces/msg/tf_contract_status.hpp"
@@ -83,6 +84,7 @@ private:
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr terrain_extended_sub_;
   rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr cmd_vel_pub_;
   rclcpp::Publisher<sentry_interfaces::msg::SensorHealth>::SharedPtr status_pub_;
+  rclcpp::Publisher<sentry_interfaces::msg::HealthState>::SharedPtr health_state_pub_;
   rclcpp::TimerBase::SharedPtr timer_;
 };
 

@@ -8,6 +8,7 @@
 #include <string>
 
 #include "rclcpp/rclcpp.hpp"
+#include "sentry_interfaces/health_state.hpp"
 #include "sentry_interfaces/msg/sensor_health.hpp"
 #include "sentry_sensor_pipeline/mid360_message_contract.hpp"
 
@@ -25,6 +26,7 @@ private:
     int64_t last_stamp_ns{0};
     int64_t last_end_ns{0};
     std::string error{"尚未收到有效数据"};
+    bool rejected{false};
   };
   void onCustom(livox_ros_driver2::msg::CustomMsg::ConstSharedPtr msg);
   void onCloud(sensor_msgs::msg::PointCloud2::ConstSharedPtr msg);
@@ -50,6 +52,7 @@ private:
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr cloud_pub_;
   rclcpp::Publisher<sensor_msgs::msg::Imu>::SharedPtr imu_pub_;
   rclcpp::Publisher<sentry_interfaces::msg::SensorHealth>::SharedPtr health_pub_;
+  rclcpp::Publisher<sentry_interfaces::msg::HealthState>::SharedPtr health_state_pub_;
   rclcpp::TimerBase::SharedPtr health_timer_;
 };
 }  // namespace sentry_sensor_pipeline

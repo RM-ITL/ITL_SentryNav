@@ -10,6 +10,42 @@
 
 namespace sentry_frame_adapter
 {
+namespace
+{
+
+void addSourceState(
+  sentry_interfaces::msg::HealthState & state, const SafetySource & source, double timeout)
+{
+  using State = sentry_interfaces::msg::HealthState;
+  if (!source.required) {return;}
+  uint8_t mask = 0;
+  if (source.name == "sensor") {mask = State::SOURCE_SENSOR;}
+  else if (source.name == "localization") {mask = State::SOURCE_LOCALIZATION;}
+  else if (source.name == "frame") {mask = State::SOURCE_ADAPTER;}
+  else if (source.name == "bridge") {mask = State::SOURCE_BRIDGE;}
+  else if (source.name == "terrain_map") {mask = State::SOURCE_TERRAIN;}
+  else if (source.name == "terrain_map_ext") {mask = State::SOURCE_TERRAIN_EXT;}
+  else {state.flags |= State::UNKNOWN_FAULT;}
+  state.required_sources |= mask;
+  switch (classifySafetySource(source, timeout)) {
+    case SafetySourceVerdict::NoData:
+      state.missing_sources |= mask;
+      state.flags |= State::SOURCE_MISSING;
+      break;
+    case SafetySourceVerdict::Stale:
+      state.stale_sources |= mask;
+      state.flags |= State::SOURCE_STALE;
+      break;
+    case SafetySourceVerdict::Unhealthy:
+      state.unhealthy_sources |= mask;
+      state.flags |= State::SOURCE_UNHEALTHY;
+      break;
+    default:
+      break;
+  }
+}
+
+}  // namespace
 
 SafetyGateNode::SafetyGateNode(const rclcpp::NodeOptions & options)
 : Node("safety_gate", options)
@@ -113,6 +149,8 @@ SafetyGateNode::SafetyGateNode(const rclcpp::NodeOptions & options)
 
   cmd_vel_pub_ = create_publisher<geometry_msgs::msg::Twist>("cmd_vel_out", 10);
   status_pub_ = create_publisher<sentry_interfaces::msg::SensorHealth>("safety_gate/status", 10);
+  health_state_pub_ = create_publisher<sentry_interfaces::msg::HealthState>(
+    std::string(status_pub_->get_topic_name()) + "/state", 10);
 
   const auto period = std::chrono::duration<double>(1.0 / publish_rate_hz);
   timer_ = create_wall_timer(
@@ -191,6 +229,7 @@ void SafetyGateNode::onTick()
   };
 
   auto decision = evaluateSafetyGate(sources, health_timeout_s_);
+  std::vector<SafetySource> terrain_sources;
   if (require_terrain_) {
     const auto terrain_source = [&stamp_now](const char * name, const TerrainState & terrain) {
       const double received_age = (stamp_now - terrain.source.last_stamp).seconds();
@@ -201,9 +240,9 @@ void SafetyGateNode::onTick()
       return SafetySource{name, true, terrain.source.received_any, age_s,
         terrain.source.reported_healthy};
     };
-    const auto terrain_decision = evaluateSafetyGate(
-      {terrain_source("terrain_map", terrain_local_),
-        terrain_source("terrain_map_ext", terrain_extended_)}, terrain_timeout_s_);
+    terrain_sources = {terrain_source("terrain_map", terrain_local_),
+      terrain_source("terrain_map_ext", terrain_extended_)};
+    const auto terrain_decision = evaluateSafetyGate(terrain_sources, terrain_timeout_s_);
     if (!terrain_decision.allow) {
       decision.diagnostic = decision.allow ? terrain_decision.diagnostic :
         decision.diagnostic + ',' + terrain_decision.diagnostic;
@@ -266,6 +305,21 @@ void SafetyGateNode::onTick()
     status.diagnostic = "startup_inhibit:" + status.diagnostic;
   }
   status_pub_->publish(status);
+  using State = sentry_interfaces::msg::HealthState;
+  auto structured = sentry_interfaces::makeHealthState(
+    status.header, State::COMPONENT_GATE, status.healthy, status.degraded, 0, status.diagnostic);
+  for (const auto & source : sources) {addSourceState(structured, source, health_timeout_s_);}
+  for (const auto & source : terrain_sources) {addSourceState(structured, source, terrain_timeout_s_);}
+  if (std::none_of(sources.begin(), sources.end(), [](const auto & source) {return source.required;})) {
+    structured.flags |= State::NO_REQUIRED_SOURCES;
+  }
+  if (!cmd_vel_finite) {structured.flags |= State::COMMAND_INVALID;}
+  if (!cmd_vel_fresh) {structured.flags |= State::COMMAND_STALE;}
+  if (!enabled_) {structured.flags |= State::BYPASS;}
+  if (healthy_now && !held) {structured.flags |= State::RECOVERY_HOLD;}
+  if (startup_inhibit) {structured.flags |= State::STARTUP_INHIBIT;}
+  if (limited) {structured.flags |= State::SPEED_LIMITED;}
+  health_state_pub_->publish(structured);
 
   if (allow != last_allow_ || !logged_once_) {
     RCLCPP_INFO(

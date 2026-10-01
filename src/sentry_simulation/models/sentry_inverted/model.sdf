@@ -1,32 +1,9 @@
 <?xml version="1.0"?>
-<!--
-  ITL_SentryNav 仿真机器人模型 —— 新哨兵倒置雷达 preset（lidar_mount:=inverted_520）。
-
-  点云原点 O 的高度按 SW 522.1 mm 与带载实车尺量约 519 mm 取工作标称 520 mm；
-  两个数都直接量到 O，不做安装面 47 mm 换算。官方 -Y 朝车前、水平倒置、水平偏置
-  位于云台 yaw 中心仍是当前候选，实际方向、偏置和随动关系须在现场继续确认。
-  云台/底盘结构沿用老车（big_yaw 离地 0.36）。
-
-  几何契约：本文件的 mid360 安装位姿必须与
-  sentry_description/urdf/sentry.urdf.xacro（lidar_mount:=inverted_520）同源，
-  由 test/test_sim_geometry_matches_urdf.py 强制两边一致。
-
-  对应关系（SDF 名 -> URDF 名）：
-    base_footprint  -> base_footprint     地面投影，SDF 模型根
-    chassis         -> chassis_link       底盘，半高 0.06，故 base_footprint 上 +0.06
-    big_yaw         -> big_yaw_link       大 yaw 轴心，离地 0.36（沿用老车结构）
-    mid360          -> mid360_frame       雷达测量坐标系，离地 0.52；倒置：官方 +Z 朝下、
-                                         -Y 朝车前（=> 相对 big_yaw rpy = π, 0, -π/2）
-    mid360_imu      -> mid360_imu_frame   内置 IMU 原点，离地 0.56412（倒置设备里 IMU
-                                         在点云原点**上方** 44.12 mm，与老车相反）
-
-  倒置带来的观测几何（平地、未计车体自遮挡）：
-    - 地面盲扇清零（老车正装+侧倾 58° 有 162° 盲扇）；520 mm 高度下最近地面回波约 0.41 m。
-    - 代价是仰角只有 +7°：3 m 处最高只能看到约 0.89 m 高——洞顶/高墙上半段/对手
-      上半身不在视野内。这是感知/避障问题，不是定位问题。
-
-  除雷达安装位姿及上述派生量外，本文件与 models/sentry/model.sdf 逐字同源
-  （含 DRIVE_PLUGIN 标记与全部插件）；上游 pb2025 差异说明见彼处注释。
+<!-- Generated from model_sources/sentry.sdf.in and sentry_description/config/geometry.yaml.
+     Preset: inverted_520; nominal IMU height above ground: 0.56412 m.
+     Shared physical model and sensor/plugin settings are unchanged by preset selection.
+     These are existing nominal geometry values, not new mechanical calibration.
+     inverted_520 direction, offsets and loaded height still require field confirmation.
 -->
 <sdf version="1.7">
   <model name="sentry">
@@ -74,7 +51,7 @@
     <!-- 大 yaw 轴心：URDF big_yaw_joint 在 fake_yaw_base 上 +0.20，
          fake_yaw_base 离地 0.16，故 big_yaw 离地 0.36 -->
     <link name="big_yaw">
-      <pose relative_to="base_footprint">0 0 0.36 0 0 0</pose>
+      <pose relative_to="base_footprint">0.0 0.0 0.36 0.0 0.0 0.0</pose>
       <inertial>
         <mass>2.0</mass>
         <inertia>
@@ -143,12 +120,9 @@
       </axis>
     </joint>
 
-    <!-- ⚠ 与 URDF big_yaw_link_to_mid360_frame（lidar_mount:=inverted_520）逐字对应：
-         xyz="0 0 0.16" rpy="3.141592653589793 0 -1.5707963267948966"
-         倒置推导：官方 +Z 朝下、-Y 朝车前 => 右手系唯一解 +X 朝车右。
-         水平偏置当前取云台 yaw 中心（x=y=0，待现场实测复核）。 -->
+    <!-- Mount pose generated from the same nominal profile as the URDF. -->
     <link name="mid360">
-      <pose relative_to="big_yaw">0 0 0.16 3.141592653589793 0 -1.5707963267948966</pose>
+      <pose relative_to="big_yaw">0.0 0.0 0.16 3.141592653589793 0.0 -1.5707963267948966</pose>
       <inertial>
         <mass>0.265</mass>
         <inertia>
@@ -218,11 +192,9 @@
       <child>mid360</child>
     </joint>
 
-    <!-- ⚠ 与 URDF mid360_frame_to_mid360_imu_frame 逐字对应（设备内置外参，与安装
-         姿态无关）：xyz="0.011 0.02329 -0.04412"。倒置后 IMU 在点云原点上方
-         44.12 mm，离地 0.56412。 -->
+    <!-- Device IMU extrinsic; independent of mounting preset. -->
     <link name="mid360_imu">
-      <pose relative_to="mid360">0.011 0.02329 -0.04412 0 0 0</pose>
+      <pose relative_to="mid360">0.011 0.02329 -0.04412 0.0 0.0 0.0</pose>
       <inertial>
         <mass>0.001</mass>
         <inertia>
@@ -497,9 +469,8 @@
              a_伪 = -( v_求解后 - v_运动学赋值 ) / Δt          （取 IMU 所在点，含 ω×r 项）
 
          车被顶死时退化为 a_伪 = -( v_指令 + ω_指令 × r_IMU ) / Δt。2026-08-12
-         历史探针的三分量与预测吻合到 1.1% 以内（push 段 0.00%）。该实验发生在
-         旧 inverted_580 模型下，使用当时的 r_IMU=(-0.02329, -0.011, 0.62412)；
-         本文件当前 520 mm 几何不能冒充该历史实验条件：
+         历史探针的三分量与预测吻合到 1.1% 以内（push 段 0.00%）。
+         下表保留历史对照，不代表当前 preset 已完成同等实测：
 
            工况              指令 vs 实际速度        预测      实测
            静止              —                        0        0

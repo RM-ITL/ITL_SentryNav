@@ -7,8 +7,12 @@ import math
 from pathlib import Path
 import signal
 import subprocess
+import sys
 import tempfile
 import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import health_state_contract as health_contract
 
 COMMON_TOPICS = {
     '/sensor/mid360/health': (5.0, 0.3, None),
@@ -42,6 +46,8 @@ def json_safe(value):
 
 def adapter_readiness(data):
     """仅接受结构与诊断一致的健康/无新命令状态，不用文本覆盖故障位。"""
+    if '结构状态' in data:
+        return health_contract.adapter_state(data)
     if (data.get('源坐标系') != 'fake_yaw_base' or data.get('目标坐标系') != 'big_yaw_link' or
             data.get('缺失') is not False or data.get('重复') is not False):
         return None
@@ -54,6 +60,8 @@ def adapter_readiness(data):
 
 def gate_readiness(data, adapter, startup_held=False):
     """门的豁免必须由 adapter 证据解释，混合故障、恢复保持和旁通都不能通过。"""
+    if '结构状态' in data:
+        return health_contract.gate_state(data, adapter, startup_held, adapter_readiness)
     if startup_held:
         diagnostic = data.get('诊断', '')
         if (data.get('健康') is not False or data.get('降级') is not True or
@@ -117,9 +125,22 @@ def evaluate(snapshot, mode='navigation', simulation=False, required_radius=None
         data = snapshot.get('话题', {}).get(topic, {})
         check(topic + ' 连续健康', data.get('健康') is True and data.get('连续健康秒', 0) >= 2.0,
               {'连续健康秒': data.get('连续健康秒'), '诊断': data.get('诊断')})
+    for topic, component in health_contract.COMPANIONS.items():
+        data = snapshot.get('话题', {}).get(topic, {})
+        if '结构状态' in data and (mode == 'navigation' or component in (
+                health_contract.COMPONENT_SENSOR, health_contract.COMPONENT_LOCALIZATION)):
+            valid = health_contract.compatible_state(data, component) is not None
+            check(topic + ' 结构化状态', valid, data['结构状态'])
     if mode == 'navigation':
         adapter = snapshot.get('话题', {}).get('/sentry_frame_adapter/status', {})
         gate = snapshot.get('话题', {}).get('/safety_gate/status', {})
+        if '结构状态' in gate:
+            expected_sources = 55 if simulation else 63
+            structured = gate['结构状态']
+            actual_sources = structured.get('required_sources') if isinstance(structured, dict) else None
+            check('safety_gate 健康源掩码',
+                  actual_sources == expected_sources,
+                  {'实际': actual_sources, '要求': expected_sources})
         for topic, data, state in (
                 ('/sentry_frame_adapter/status', adapter, adapter_readiness(adapter)),
                 ('/safety_gate/status', gate, gate_readiness(gate, adapter, startup_held))):
@@ -263,11 +284,12 @@ def collect(mode, simulation, duration, startup_held=False):
     from nav_msgs.msg import Odometry, OccupancyGrid
     from nav2_msgs.msg import Costmap
     from sensor_msgs.msg import PointCloud2, LaserScan
-    from sentry_interfaces.msg import SensorHealth, BridgeStatus, TfContractStatus
+    from sentry_interfaces.msg import SensorHealth, BridgeStatus, TfContractStatus, HealthState
 
     rclpy.init(args=[])
     node = Node('sentry_readiness_check', parameter_overrides=[Parameter('use_sim_time', value=simulation)])
     samples, subscriptions = {}, []
+    structured_seen = set()
     latched = QoSProfile(depth=100, reliability=ReliabilityPolicy.RELIABLE,
                         durability=DurabilityPolicy.TRANSIENT_LOCAL)
 
@@ -290,7 +312,55 @@ def collect(mode, simulation, duration, startup_held=False):
                     '目标坐标系': message.target_frame, '诊断': message.diagnostic}
         if isinstance(message, SensorHealth):
             return {'健康': message.healthy, '降级': message.degraded, '诊断': message.diagnostic}
+        if isinstance(message, BridgeStatus):
+            return {'串口模式': message.mode == BridgeStatus.MODE_SERIAL, '桥接模式': message.mode,
+                    '在线': message.online, '降级': message.degraded, '诊断': message.diagnostic}
         return {}
+
+    def structured_data(topic, now):
+        companion = topic + '/state'
+        sample = samples.get(companion)
+        publishers = len(node.get_publishers_info_by_topic(companion))
+        if publishers or sample:
+            structured_seen.add(topic)
+        if topic not in structured_seen:
+            return None
+        if not sample:
+            return {'合法': False, '发布者数': publishers, '数量': 0}
+        message, times = sample['latest'], sample['times']
+        data = {name: getattr(message, name) for name in health_contract.FIELDS}
+        data.update({'合法': True, '发布者数': publishers, '数量': len(times),
+                     '频率': (len(times)-1)/(times[-1]-times[0]) if times[-1] > times[0] else 0.0,
+                     '接收年龄': now-times[-1], '测量年龄': now-stamp(message),
+                     '回退次数': sample['回退次数'], 'detail': message.detail})
+        return data
+
+    def enriched_status(topic, now):
+        data = status_data(samples.get(topic, {}).get('latest'))
+        structured = structured_data(topic, now)
+        if structured is not None:
+            data['结构状态'] = structured
+        return data
+
+    def update_continuity(now):
+        structured_data('/sentry_bridge/status', now)
+        for topic in ('/sensor/mid360/health', '/localization/status'):
+            sample = samples.get(topic)
+            data = enriched_status(topic, now)
+            if sample and '结构状态' in data:
+                state = health_contract.compatible_state(data, health_contract.COMPANIONS[topic])
+                if state is None or not state['healthy']:
+                    sample['healthy_since'] = now
+        adapter = samples.get('/sentry_frame_adapter/status', {})
+        gate = samples.get('/safety_gate/status', {})
+        adapter_data = enriched_status('/sentry_frame_adapter/status', now)
+        for current, state in ((adapter, adapter_readiness(adapter_data)),
+                               (gate, gate_readiness(enriched_status('/safety_gate/status', now),
+                                                     adapter_data, startup_held))):
+            if current:
+                current.setdefault('ready_since', now)
+                if state is None:
+                    current['ready_since'] = now
 
     def observe(topic, message):
         now = ros_now()
@@ -307,20 +377,12 @@ def collect(mode, simulation, duration, startup_held=False):
         sample['latest'] = message
         if isinstance(message, SensorHealth) and (not message.healthy or message.degraded):
             sample['healthy_since'] = now
-        if topic in ('/sentry_frame_adapter/status', '/safety_gate/status'):
-            adapter = samples.get('/sentry_frame_adapter/status', {})
-            gate = samples.get('/safety_gate/status', {})
-            adapter_data = status_data(adapter.get('latest'))
-            for current, state in ((adapter, adapter_readiness(adapter_data)),
-                                   (gate, gate_readiness(status_data(gate.get('latest')), adapter_data,
-                                                         startup_held))):
-                if current:
-                    current.setdefault('ready_since', now)
-                    if state is None:
-                        current['ready_since'] = now
+        if isinstance(message, (SensorHealth, TfContractStatus, HealthState)):
+            update_continuity(now)
 
     specifications = [(name, SensorHealth, 10) for name in
                       ('/sensor/mid360/health', '/localization/status', '/safety_gate/status')]
+    specifications += [(name + '/state', HealthState, 10) for name in health_contract.COMPANIONS]
     specifications += [('/odom', Odometry, qos_profile_sensor_data),
                        ('/sentry_frame_adapter/status', TfContractStatus, 10),
                        ('/terrain_map', PointCloud2, qos_profile_sensor_data),
@@ -418,6 +480,7 @@ def collect(mode, simulation, duration, startup_held=False):
                     request['sent_at'] = time.monotonic()
                     request['futures'].append(request['future'])
             rclpy.spin_once(node, timeout_sec=0.02)
+            update_continuity(ros_now())
         stop_probe()
         now = ros_now()
         result = {'话题': {}, 'TF': {}, '参数': {}, '生命周期': {}, '查询未完成': [], '速度发布者': {}}
@@ -435,6 +498,8 @@ def collect(mode, simulation, duration, startup_held=False):
             result['速度发布者'][topic] = sorted(info.node_name for info in node.get_publishers_info_by_topic(topic))
         for topic, sample in samples.items():
             message, times = sample['latest'], sample['times']
+            if isinstance(message, HealthState):
+                continue  # Included beside its legacy topic, with its own timing checks.
             data = {'数量': len(times), '频率': (len(times)-1)/(times[-1]-times[0]) if times[-1] > times[0] else 0.0,
                     '接收年龄': now-times[-1], '测量年龄': now-stamp(message),
                     '发布者数': len(node.get_publishers_info_by_topic(topic)),
@@ -448,8 +513,7 @@ def collect(mode, simulation, duration, startup_held=False):
                 if isinstance(message, SensorHealth):
                     data['健康'] = message.healthy and not message.degraded
             elif isinstance(message, BridgeStatus):
-                data.update({'串口模式': message.mode == BridgeStatus.MODE_SERIAL,
-                             '在线': message.online, '降级': message.degraded, '诊断': message.diagnostic})
+                data.update(status_data(message))
             elif isinstance(message, Odometry):
                 pose = message.pose.pose
                 values = [pose.position.x, pose.position.y, pose.position.z,
@@ -471,6 +535,10 @@ def collect(mode, simulation, duration, startup_held=False):
             elif isinstance(message, LaserScan):
                 data['合法'] = sum(math.isfinite(v) and message.range_min < v < message.range_max
                                    for v in message.ranges) >= 3
+            if topic in health_contract.COMPANIONS:
+                structured = structured_data(topic, now)
+                if structured is not None:
+                    data['结构状态'] = structured
             result['话题'][topic] = data
         for request in requests:
             future = next((future for future in reversed(request.get('futures', []))

@@ -6,6 +6,9 @@ ROS 2 Humble 哨兵导航工作区：MID360 → Point-LIO → terrain → Nav2 �
 - `nav.sh` / `scripts/nav/`：运维入口与远端/地图/部署/RViz 模块；CLI 解析在 `scripts/nav_options.sh`。
 - `config/machines/`：机器连接与构建依赖位置。
 - `src/sisyphus_nav/config_sources/`：Nav2 公共参数与场景差异；运行时仍加载 `config/nav2_params*.yaml`。
+- `src/sentry_description/config/geometry.yaml`：两种现有安装 preset 的名义几何，共同生成 xacro 属性与普通 SDF。
+- `scripts/config_contracts.py`：共享 terrain、参数类型/范围及安装一致性检查。
+- `scripts/analyze_navigation.py`：只读录包的控制区间、路径/代价图/速度分析与图表；保留证据缺口。
 - `SOURCE_LOCK.json`：外部源码内容锁；部署另生成逐文件 `deployment_manifest.json`。
 
 源码契约：

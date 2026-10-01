@@ -63,6 +63,8 @@ Mid360PipelineNode::Mid360PipelineNode(const rclcpp::NodeOptions & options)
   cloud_pub_ = create_publisher<sensor_msgs::msg::PointCloud2>(output_cloud, sensor_qos);
   imu_pub_ = create_publisher<sensor_msgs::msg::Imu>(output_imu, sensor_qos);
   health_pub_ = create_publisher<sentry_interfaces::msg::SensorHealth>(output_health, rclcpp::QoS(10).reliable());
+  health_state_pub_ = create_publisher<sentry_interfaces::msg::HealthState>(
+    std::string(health_pub_->get_topic_name()) + "/state", rclcpp::QoS(10).reliable());
   health_timer_ = create_wall_timer(
     std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::duration<double>(1.0 / health_publish_hz)),
     std::bind(&Mid360PipelineNode::onHealthTick, this));
@@ -86,12 +88,14 @@ bool Mid360PipelineNode::accept(MeasurementCheck check, size_t index, const rclc
   if (!check.valid()) {
     // 无效消息不能刷新有效时间基线或累积健康频率。
     stream.error = check.error;
+    stream.rejected = true;
     stream.arrivals.clear();
     return false;
   }
   stream.last_stamp_ns = check.stamp_ns;
   stream.last_end_ns = check.end_ns;
   stream.error.clear();
+  stream.rejected = false;
   stream.arrivals.push_back(now);
   pruneWindow(stream, now);
   return true;
@@ -130,17 +134,23 @@ void Mid360PipelineNode::onHealthTick()
   observeClock(now);
   const std::array<const char *, 3> names{"CustomMsg", "PointCloud2", "IMU"};
   std::string reason;
+  using State = sentry_interfaces::msg::HealthState;
+  uint32_t flags = 0;
   for (size_t i = require_custom_msg_ ? 0 : 1; i < streams_.size(); ++i) {
     auto & stream = streams_[i];
     pruneWindow(stream, now);
     const double hz = static_cast<double>(stream.arrivals.size()) / window_s_;
     const double age = static_cast<double>(now.nanoseconds() - stream.last_end_ns) * 1e-9;
     std::string error = stream.error;
+    if (stream.last_end_ns == 0) {flags |= State::INPUT_UNAVAILABLE;}
+    if (stream.rejected) {flags |= State::INPUT_INVALID;}
     if (error.empty() && (age > contract_.max_age_s || age < -contract_.max_future_s)) {
       error = "测量已过期或超前";
+      flags |= State::INPUT_STALE;
     }
     if (error.empty() && hz < (i == 2 ? min_imu_hz_ : min_cloud_hz_)) {
       error = "有效消息频率低于阈值";
+      flags |= State::INPUT_STALE;
     }
     if (!error.empty()) {
       if (!reason.empty()) {reason += "; ";}
@@ -154,6 +164,8 @@ void Mid360PipelineNode::onHealthTick()
   health.degraded = !health.healthy;
   health.diagnostic = reason.empty() ? "Mid360 输入语义、测量时间与有效频率正常" : reason;
   health_pub_->publish(health);
+  health_state_pub_->publish(sentry_interfaces::makeHealthState(
+    health.header, State::COMPONENT_SENSOR, health.healthy, health.degraded, flags, health.diagnostic));
 }
 
 void Mid360PipelineNode::observeClock(const rclcpp::Time & now)

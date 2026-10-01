@@ -2,6 +2,7 @@
 """只读核验最终化 SQLite bag 的分片清单、数据库和必要话题实际消息。"""
 
 import argparse
+from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
@@ -22,6 +23,22 @@ NAVIGATION = ('/cmd_vel_nav2_result', '/cmd_vel_gated', '/cmd_vel',
               '/sentry_bridge/status', '/safety_gate/status', '/serial/gimbal_joint_state',
               '/chassis/state', '/local_costmap/costmap_raw', '/global_costmap/costmap_raw',
               '/navigate_to_pose/_action/status')
+TOPIC_TYPES = {
+    **RAW_TYPES,
+    **dict.fromkeys(('/aft_mapped_to_init', '/odom'), 'nav_msgs/msg/Odometry'),
+    **dict.fromkeys(('/terrain_map', '/terrain_map_ext'), 'sensor_msgs/msg/PointCloud2'),
+    '/map': 'nav_msgs/msg/OccupancyGrid',
+    **dict.fromkeys(('/tf', '/tf_static'), 'tf2_msgs/msg/TFMessage'),
+    **dict.fromkeys(('/sensor/mid360/health', '/localization/status', '/safety_gate/status'),
+                   'sentry_interfaces/msg/SensorHealth'),
+    **dict.fromkeys(('/cmd_vel_nav2_result', '/cmd_vel_gated', '/cmd_vel', '/chassis/state'),
+                   'geometry_msgs/msg/Twist'),
+    '/sentry_bridge/status': 'sentry_interfaces/msg/BridgeStatus',
+    '/serial/gimbal_joint_state': 'sensor_msgs/msg/JointState',
+    **dict.fromkeys(('/local_costmap/costmap_raw', '/global_costmap/costmap_raw'), 'nav2_msgs/msg/Costmap'),
+    '/navigate_to_pose/_action/status': 'action_msgs/msg/GoalStatusArray',
+    '/mapping/scan': 'sensor_msgs/msg/LaserScan',
+}
 
 
 def nonnegative_int(value, name):
@@ -90,9 +107,14 @@ def inspect(directory, mode='raw'):
     """只计声明的分片；实际集合有多项或缺项都失败，不混入残留数据。"""
     directory = Path(directory)
     errors, counts, types, rows = [], {}, {}, []
-    actual = {path.name for path in directory.glob('*.db3')}
+    regular_directory = directory.is_dir() and not directory.is_symlink()
+    actual = {path.name for path in directory.glob('*.db3')} if regular_directory else set()
     info, declared = None, set()
     try:
+        if not regular_directory:
+            raise ValueError('bag 必须是普通目录，不能是符号链接')
+        if any(directory.glob('*.db3-*')):
+            errors.append('存在 SQLite 日志/共享内存文件，不能视为最终化分片')
         info = read_metadata(directory)
         declared = set(info['relative_file_paths'])
     except (OSError, ValueError, TypeError, yaml.YAMLError) as error:
@@ -111,7 +133,7 @@ def inspect(directory, mode='raw'):
             if path.is_symlink() or not path.is_file():
                 raise ValueError('分片必须是当前目录内的普通文件，不能是符号链接')
             row['size_bytes'] = path.stat().st_size
-            with sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True) as connection:
+            with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro&immutable=1', uri=True)) as connection:
                 integrity = connection.execute('PRAGMA quick_check').fetchall()
                 row['quick_check'] = [item[0] for item in integrity]
                 if integrity != [('ok',)]:
@@ -146,6 +168,23 @@ def inspect(directory, mode='raw'):
         for row in rows:
             if row['name'] in file_counts and sum(row['message_counts'].values()) != file_counts[row['name']]:
                 errors.append('metadata 分片消息数与数据库不一致：'+row['name'])
+    for name, values in types.items():
+        if len(values) != 1:
+            errors.append('同一话题跨分片类型不一致：' + name)
+    structure_errors = list(errors)
+    topic_errors = check_topics(counts, types, mode)
+    errors.extend(topic_errors)
+    return {'通过': not errors, '模式': mode, '分片数': len(rows), '分片': rows,
+            '实际分片': sorted(actual), '声明分片': sorted(declared),
+            '未声明分片': extra, '缺失分片': missing,
+            '消息数': counts, '类型': {name: sorted(value) for name, value in types.items()},
+            '结构通过': not structure_errors, '结构错误': structure_errors, '话题错误': topic_errors,
+            '错误': errors, '边界': '只证明数据库完整及必要话题有消息；不证明持续采样、数据语义或实车效果。'}
+
+
+def check_topics(counts, types, mode):
+    """Evaluate evidence modes independently using one read of all shards."""
+    errors = []
     required = tuple(RAW_TYPES)
     if mode in ('mapping', 'navigation'):
         required += LOCALIZATION
@@ -158,17 +197,11 @@ def inspect(directory, mode='raw'):
     for name in required:
         if counts.get(name, 0) <= 0:
             errors.append('必要话题没有消息：' + name)
-    for name, expected in RAW_TYPES.items():
-        if types.get(name, set()) != {expected}:
+    for name in required:
+        expected = TOPIC_TYPES[name]
+        if set(types.get(name, ())) != {expected}:
             errors.append('必要话题类型错误：' + name)
-    for name, values in types.items():
-        if len(values) != 1:
-            errors.append('同一话题跨分片类型不一致：' + name)
-    return {'通过': not errors, '模式': mode, '分片数': len(rows), '分片': rows,
-            '实际分片': sorted(actual), '声明分片': sorted(declared),
-            '未声明分片': extra, '缺失分片': missing,
-            '消息数': counts, '类型': {name: sorted(value) for name, value in types.items()},
-            '错误': errors, '边界': '只证明数据库完整及必要话题有消息；不证明持续采样、数据语义或实车效果。'}
+    return errors
 
 
 def main():

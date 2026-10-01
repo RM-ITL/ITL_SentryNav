@@ -69,6 +69,8 @@ PoseAdapterNode::PoseAdapterNode(const rclcpp::NodeOptions & options)
     create_publisher<nav_msgs::msg::Odometry>(output_odom_topic_, rclcpp::SensorDataQoS());
   health_pub_ = create_publisher<sentry_interfaces::msg::SensorHealth>(
     health_topic_, rclcpp::QoS(10).reliable());
+  health_state_pub_ = create_publisher<sentry_interfaces::msg::HealthState>(
+    std::string(health_pub_->get_topic_name()) + "/state", rclcpp::QoS(10).reliable());
 
   // 解锁发散锁存的唯一入口。语义见 sentry_bringup/LAUNCH_ARGS.md：
   // 它**只清检测器的锁存**，不重建 ivox 地图、不恢复位姿可信度。
@@ -234,7 +236,10 @@ void PoseAdapterNode::onHealthTick()
 
   bool healthy = false;
   std::string diag;
+  using State = sentry_interfaces::msg::HealthState;
+  uint32_t flags = 0;
   if (divergence_.diverged()) {
+    flags = State::LOCALIZATION_DIVERGED;
     // 必须排在 received_any_ 之前：回拨会把 received_any_ 清成 false，若让
     // "no lio odom yet" 抢先，跨回拨保留的锁存就会被那句话盖住 —— 运维看到的
     // 是"还没收到里程计"，而真实原因是"上一纪元锁存至今未解除"，方向完全相反。
@@ -244,18 +249,22 @@ void PoseAdapterNode::onHealthTick()
                  divergence_.reason() + ")"
              : divergence_.reason();
   } else if (!received_any_) {
+    flags = State::INPUT_UNAVAILABLE;
     diag = "no lio odom yet";
   } else if (!input_frames_valid_) {
+    flags = State::INPUT_INVALID;
     diag = input_frame_diagnostic_;
   } else if (!extrinsic_ready_) {
+    flags = State::TF_MISSING;
     diag = "waiting static extrinsic";
   } else if (!isFreshAge((stamp_now - last_odom_time_).seconds(), lio_timeout_s_)) {
+    flags = State::INPUT_STALE;
     diag = "lio odom timeout";
   } else {
     healthy = true;
     diag = "ok";
   }
-  publishHealth(healthy, diag);
+  publishHealth(healthy, diag, flags);
 }
 
 void PoseAdapterNode::resetAfterClockRewind()
@@ -322,7 +331,7 @@ void PoseAdapterNode::onResetDivergence(
                       "); this does NOT restore pose trustworthiness";
 }
 
-void PoseAdapterNode::publishHealth(bool healthy, const std::string & diagnostic)
+void PoseAdapterNode::publishHealth(bool healthy, const std::string & diagnostic, uint32_t flags)
 {
   sentry_interfaces::msg::SensorHealth h;
   h.header.stamp = now();  // 节点自身状态心跳，非传感器派生数据，允许 now()。
@@ -332,6 +341,9 @@ void PoseAdapterNode::publishHealth(bool healthy, const std::string & diagnostic
   h.degraded = !healthy;
   h.diagnostic = diagnostic;
   health_pub_->publish(h);
+  health_state_pub_->publish(sentry_interfaces::makeHealthState(
+    h.header, sentry_interfaces::msg::HealthState::COMPONENT_LOCALIZATION,
+    h.healthy, h.degraded, flags, h.diagnostic));
 }
 
 }  // namespace sentry_localization

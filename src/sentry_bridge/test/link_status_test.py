@@ -16,7 +16,7 @@ os.environ["ROS_LOCALHOST_ONLY"] = "1"
 
 import pytest
 import rclpy
-from sentry_interfaces.msg import BridgeStatus
+from sentry_interfaces.msg import BridgeStatus, HealthState
 from std_srvs.srv import Trigger
 
 SPEC = importlib.util.spec_from_file_location(
@@ -32,6 +32,7 @@ class LinkPeer:
         self.master = self.slave = None
         self.proc = self.node = None
         self.status = None
+        self.health_state = None
         self.counts = {0xA1: 0, 0xA2: 0, 0xA3: 0}
         self.parser = fake.Parser()
         self.log = open(root / "bridge.log", "w+")
@@ -53,11 +54,15 @@ class LinkPeer:
             stdout=self.log, stderr=self.log, start_new_session=True)
         self.node = rclpy.create_node("link_status_test")
         self.node.create_subscription(BridgeStatus, "sentry_bridge/status", self.on_status, 10)
+        self.node.create_subscription(HealthState, "sentry_bridge/status/state", self.on_health_state, 10)
         self.reset = self.node.create_client(Trigger, "/sentry_bridge/reset_link_status")
         self.until(lambda: self.status is not None, flags=None)
 
     def on_status(self, msg):
         self.status = msg
+
+    def on_health_state(self, msg):
+        self.health_state = msg
 
     def step(self, flags=0, version=3, legacy=False):
         assert self.proc.poll() is None, "bridge exited unexpectedly"
@@ -132,6 +137,29 @@ def test_startup_needs_b3_and_has_no_legacy_referee_publisher(peer):
     peer.until(lambda: peer.status.online and not peer.status.degraded)
     assert all(count > 0 for count in peer.counts.values())
     assert peer.node.count_publishers("sentry_cmd") == 0
+
+
+def test_structured_bridge_reasons_follow_real_pty_protocol_conditions(peer):
+    peer.until(lambda: peer.health_state is not None and peer.health_state.healthy)
+    assert peer.health_state.schema_version == HealthState.SCHEMA_VERSION
+    assert peer.health_state.component == HealthState.COMPONENT_BRIDGE
+    assert peer.health_state.flags == 0
+    peer.until(lambda: bool(peer.health_state.flags & HealthState.LOWER_COMMAND_TIMEOUT), flags=5)
+    assert not peer.health_state.healthy and peer.health_state.degraded
+    peer.until(lambda: peer.diagnostic_has('current_timeout_flags=0x00'))
+    assert peer.recover().success
+    peer.until(lambda: peer.health_state.flags == 0)
+    peer.until(lambda: bool(peer.health_state.flags & HealthState.LINK_TIMEOUT), flags=None)
+    assert not peer.health_state.healthy
+    peer.until(lambda: bool(peer.health_state.flags & HealthState.INPUT_INVALID), flags=128)
+    assert not peer.health_state.healthy and peer.health_state.degraded
+    peer.until(lambda: peer.diagnostic_has('current_timeout_flags=0x00'))
+    assert peer.recover().success
+    peer.until(lambda: peer.health_state.flags == 0)
+    peer.until(lambda: bool(peer.health_state.flags & HealthState.PROTOCOL_MISMATCH), version=99)
+    assert not peer.health_state.healthy
+    assert not peer.recover().success
+    assert peer.health_state.flags & HealthState.PROTOCOL_MISMATCH
 
 
 def test_current_fault_recovery_retains_history(peer):

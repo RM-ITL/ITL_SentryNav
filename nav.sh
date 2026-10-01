@@ -126,9 +126,16 @@ ITL_SentryNav 工作流
   可选 --dds-peer <IPv4> 或 --dds-profile <持久XML路径>
 
 检查:
+  config-check --check [--installed]  类型、范围、共享参数、几何与安装一致性
+  analyze-nav <实验目录> --output <新目录> [--window 开始:结束]  只读导航时间线与空间分析
+  evidence check <实验目录> [--mode navigation] [--output <新报告>]
+  evidence archive <实验目录> <归档目录>   本地可恢复归档，保留原件
+  evidence fetch <user@host> <远端实验目录> <归档目录>   显式连接取包，保留源端
+  evidence --help                   查看独立的数据、话题、参数和版本检查
   doctor                           只读检查本机环境、来源和安装
   doctor --runtime --mode <mapping|navigation> [预检选项]
   verify --help                    查看静态、包级、mock、主链与仿真验证的覆盖范围
+  verify-safety-chain --output <新目录> [--domain 216]  隔离 DDS/PTY 安全链故障注入
 
 Odin 默认关闭；use_odin 不是启用副链的有效接线，副链需显式使用 sentry_odin_overlay。
 本地完整操作流程: docs/guide/10-录包建图与导航.md

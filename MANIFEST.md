@@ -35,9 +35,35 @@ Nav2 参数维护源为 `src/sisyphus_nav/config_sources/`；开发工具合成�
 机器配置、几何 xacro、传感器 JSON、算法参数、运行场景各有所有者，不合并成一个全局 YAML。
 `config_inventory.py` 提供源码索引；录包的参数快照和 `runtime_identity.json` 提供现场环境证据。
 
+第二轮运维维护：`scripts/nav/map_transactions.sh` 保留兼容加载入口，
+`scripts/nav/map/` 分离路径/内容校验、本地提交与远端事务调度；`map/remote/` 是发送给
+远端 Bash 的普通脚本，不依赖远端预装同版本工具。提交、备份状态、清理和回滚各自维护，
+路径参数仍由调度层引用，事务备份保留到安装后校验完成。
+`scripts/run_with_recording.sh` 保留仿真录制入口，`scripts/recording/` 分离锁/路径、
+进程身份、启动保护、启停和状态持久化；不改变 PID 身份或时间/收尾语义。
+`scripts/evidence_tool.py` 与 `scripts/evidence/` 提供实验包分层检查、可恢复本地归档及
+显式 SSH 取包。归档数据和新检查报告分开，源端始终保留；传输一致、当前内容完整、模式
+必要话题、参数及安装身份分别报告，任何通过标记都不等于实车效果验收或删源许可。
+`scripts/verify_safety_chain.py` 与 `scripts/safety_chain_probe.py` 在独立 localhost ROS 域、
+唯一命名空间和内核 PTY 中验证已安装的 adapter→gate→bridge。复用仓内假下位机的 wire-v3
+编解码；只创建测试 PTY，不接受物理串口路径。记录实际参数、故障事件、状态/速度与 A1
+字节级输出；这是软件安全链验证，不是实车制动距离验收。
+
+第二轮配置共源：`sentry_description/config/geometry.yaml` 持有当前已使用的名义安装常量，
+`scripts/compose_geometry.py` 生成 xacro 属性片段和两份普通 SDF；仿真共有物理模型维护于
+`sentry_simulation/model_sources/sentry.sdf.in`。不把待测机械事实自动标为标定值。
+`scripts/config_contracts.py` 从既有 Nav2 terrain 公共片段生成建图普通 YAML，并核对类型、
+单位/上下界、坐标约定及安装内容。运行时不增加新的配置加载层。
+
 ## 真源码
+现场分析入口为 `scripts/analyze_navigation.py` 与 `scripts/evidence/navigation*.py`：
+只读最终化 SQLite bag，分开记录 action 身份与 controller 日志区间；位姿/TF/地图匹配受时间、
+坐标和覆盖边界约束。生成可复算 JSON、时间线与窗口空间图，不给障碍点自动赋予物理真值。
 
 - `src/sentry_interfaces/` — 跨包消息接口（新建于 sentry_nav_ws，S1 阶段迁入本仓）
+  第二轮新增并行 `HealthState` 原因位/源状态接口及公共构造头文件；保留既有
+  SensorHealth/BridgeStatus/TfContractStatus 的字段和序列化。新状态随原话题追加 `/state`，
+  生产者直接从判断条件生成原因，预检支持旧生产者并在观察到新协议后严格检查它。
 - `src/sentry_description/` — URDF/xacro + robot_state_publisher launch（同上）
 - `src/sentry_frame_adapter/` — `fake_yaw_base ↔ big_yaw_link` TF + 速度旋转 + `cmd_spin` 注入（同上）
 - `src/sentry_sensor_pipeline/` — Mid360 真实驱动边界层（CustomMsg/PointCloud2/IMU 语义与时序校验、拒绝无效输入、IMU frame 规范化、有效频率 health）+ 首次上电静止 bag 的 QoS/离线门禁 + 建图前空扫描过滤；Point-LIO 订阅校验后的流
