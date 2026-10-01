@@ -196,3 +196,25 @@ def test_hidden_action_switch_reaches_actual_recorder(tmp_path, monkeypatch):
     argv = json.loads((directory/'recorder_argv.json').read_text())
     assert '--include-hidden-topics' in argv
     assert report['record_command'][1:] == argv
+
+
+def test_snapshot_promotion_failure_retains_manifest_and_reaps_children(tmp_path, monkeypatch):
+    original_write = Path.write_bytes
+    original_popen = recording.subprocess.Popen
+    processes = []
+    def spawn(*args, **kwargs):
+        process = original_popen(*args, **kwargs)
+        processes.append(process)
+        return process
+    def full(path, data):
+        if path.name == 'node_list.txt.tmp':
+            raise OSError(28, 'snapshot promotion full')
+        return original_write(path, data)
+    monkeypatch.setattr(recording.subprocess, 'Popen', spawn)
+    monkeypatch.setattr(Path, 'write_bytes', full)
+    code, report, _ = execute(tmp_path, monkeypatch)
+    assert code != 0 and report['state'] == 'FAILED'
+    assert 'snapshot promotion full' in report['snapshots']['node_list']['错误']
+    assert not report['snapshots']['node_list']['完成']
+    assert report['recorder_exit_code'] is not None
+    assert all(process.poll() is not None for process in processes)

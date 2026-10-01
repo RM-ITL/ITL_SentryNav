@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import os
+import math
 import re
 import shutil
 import signal
@@ -294,14 +295,18 @@ class SerialLoopbackTest(unittest.TestCase):
 
     def test_07_底盘系与云台系反馈确实不同(self):
         """反证：若二者恒等，说明反变换没生效或 yaw_odom 恒为 0，判据 05 就是假通过。"""
+        self.observer.chassis_raw.clear()
         self._pump(0.8)
         raw = list(self.observer.chassis_raw)
         self.assertGreater(len(raw), 20)
-        # 底盘自旋中，底盘系速度应随 yaw_odom 变化而摆动
-        vx_values = [sample.linear.x for sample in raw[-20:]]
+        # 使用本次窗口内的二维变化；末尾 20 帧的 vx 可能恰好处于正弦峰值，
+        # 即使旋转正常也会几乎不变。恒定 yaw 或直接回传指令仍会失败。
+        first = raw[0].linear
+        changes = [math.hypot(sample.linear.x - first.x, sample.linear.y - first.y)
+                   for sample in raw]
         self.assertGreater(
-            max(vx_values) - min(vx_values), 0.1,
-            "底盘系 vx 没有随自旋摆动 —— yaw_odom 可能恒为 0，判据 05 会假通过")
+            max(changes), 0.1,
+            "底盘系速度没有随自旋变化 —— yaw_odom 可能恒为 0，判据 05 会假通过")
 
     def test_08_无决策节点也持续发送0xA3(self):
         """§7.1.1：帧必须一直发，值可以是 false。

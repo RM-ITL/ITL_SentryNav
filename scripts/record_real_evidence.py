@@ -56,7 +56,8 @@ def parser():
     result.add_argument('--max-shard-gib', '--max-bag-gib', type=positive_int, default=2,
                         help='单个 SQLite 分片上限，GiB；不是录包总量限制')
     result.add_argument('--duration', type=positive_float, help='可选自动停止秒数；默认 Ctrl-C 停止')
-    result.add_argument('--param-timeout', type=positive_float, default=5.0, help='每项参数快照超时秒数')
+    result.add_argument('--param-timeout', type=positive_float, default=5.0,
+                        help='每次参数/生命周期查询超时秒数；生命周期快照包含前查、dump、后查')
     result.add_argument('--stop-timeout', type=positive_float, default=30.0, help='录制器刷盘超时秒数')
     result.add_argument('--command-timeout', type=positive_float, default=30.0, help='bag info/reindex 超时秒数')
     result.add_argument('--dry-run', action='store_true', help='显示清单，不开始录制')
@@ -261,9 +262,11 @@ def run(args, probe_factory=None):
         try:
             if snapshots:
                 snapshots.poll(close=True)
-                report['snapshots'] = snapshots.results
         except Exception as error:
             report['failures'].append('参数快照收尾失败：'+str(error))
+        finally:
+            if snapshots:
+                report['snapshots'] = snapshots.results
         try:
             if probe:
                 probe.close()
