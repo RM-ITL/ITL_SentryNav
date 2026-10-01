@@ -37,7 +37,7 @@ NUC 默认不启动本机 RViz；操作手电脑需要显示时用 `./nav.sh loc
 | `chassis_tx_rate_hz` | `50.0` | `0xA1 ChassisCmd` 下行频率 |
 | `gimbal_tx_rate_hz` | `100.0` | `0xA2 GimbalCmd` 下行频率 |
 | `decision_tx_rate_hz` | `20.0` | `0xA3 DecisionCmd` 下行频率；无决策时仍持续发 false/false |
-| `cmd_vel_timeout_s` | `0.2` | 底盘命令超时后发送零速帧 |
+| `cmd_vel_timeout_s` | `0.2` | 命令超时：同一值显式传给 cmd_vel_adapter、safety_gate 与 sentry_bridge，三段任一超时即输出零速（单独启动 adapter/gate 时其 launch 默认仍为 0.5） |
 | `gimbal_cmd_timeout_s` | `0.2` | 云台命令超时后停用/停火并保持最后有限角度 |
 | `decision_timeout_s` | `0.5` | permit 话题超时后回到 `decision_default_permit` |
 | `uplink_timeout_s` | `0.5` | 有效版本匹配的 B3 心跳超时后 bridge degraded |

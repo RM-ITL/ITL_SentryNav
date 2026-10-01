@@ -193,6 +193,8 @@ def generate_launch_description() -> LaunchDescription:
         ),
         launch_arguments={
             "output_cmd_vel_topic": "/cmd_vel_gated",
+            # 显式传入：不依赖未加作用域的 include 让顶层值覆盖子 launch 的 0.5 默认值。
+            "cmd_vel_timeout_s": LaunchConfiguration("cmd_vel_timeout_s"),
         }.items(),
         condition=UnlessCondition(slam),
     )
@@ -219,6 +221,7 @@ def generate_launch_description() -> LaunchDescription:
             "input_cmd_vel_topic": "/cmd_vel_gated",
             "output_cmd_vel_topic": LaunchConfiguration("cmd_vel_output_topic"),
             "require_bridge_status": LaunchConfiguration("gate_require_bridge"),
+            "cmd_vel_timeout_s": LaunchConfiguration("cmd_vel_timeout_s"),
             # 关闭 terrain 启动不能让正式入口继续无感知行驶。
             "require_terrain": "true",
             # 首轮舵轮低速检查：所有上游平移按模长限制，独立自旋也受末级门约束。

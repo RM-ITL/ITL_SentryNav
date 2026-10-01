@@ -252,6 +252,28 @@ def test_navigation_requires_terrain_and_limits_the_final_command_in_validation(
         assert values == expected
 
 
+def test_adapter_and_gate_receive_the_top_level_command_timeout_explicitly():
+    """adapter、gate、bridge 三段命令超时都取顶层 cmd_vel_timeout_s（默认 0.2 s）。
+
+    09-28 实车参数快照证实 adapter/gate 实际为 0.2；此前它只靠"include 不建作用域、
+    顶层同名参数覆盖子 launch 默认 0.5"的隐式行为成立。以后若把 include 包进
+    GroupAction，会静默退回 0.5。显式传参后由本测试锁定。
+    """
+    module = _load_competition_module()
+    launch_description = module.generate_launch_description()
+    assert _declared_defaults(launch_description)["cmd_vel_timeout_s"] == "0.2"
+    entities = _flatten_entities(launch_description.entities)
+    context = LaunchContext()
+    context.launch_configurations["cmd_vel_timeout_s"] = "0.2"
+    for launch_name in ("cmd_vel_adapter.launch.py", "safety_gate.launch.py", "sentry_bridge.launch.py"):
+        include = next(entity for entity in entities
+                       if isinstance(entity, IncludeLaunchDescription)
+                       and launch_name in _include_path(entity))
+        value = _include_argument_dict(include)["cmd_vel_timeout_s"]
+        resolved = perform_substitutions(context, value if isinstance(value, list) else [value])
+        assert float(resolved) == 0.2, launch_name
+
+
 def test_competition_passes_localization_mode_to_localization_launch():
     module = _load_competition_module()
     launch_description = module.generate_launch_description()
