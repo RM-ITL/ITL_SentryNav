@@ -363,10 +363,11 @@ def test_legacy_validation_profile_is_xy_only_and_low_speed():
     controller = params["FollowPath"]
     assert controller["vx_min"] == -0.35
     assert controller["vx_max"] == 0.35
-    assert controller["vy_min"] == -0.35
+    # Humble MPPI 按 ±vy_max、±wz_max 对称限幅；vy_min/wz_min 不被读取，不应出现。
     assert controller["vy_max"] == 0.35
-    assert controller["wz_min"] == 0.0
     assert controller["wz_max"] == 0.0
+    assert "vy_min" not in controller
+    assert "wz_min" not in controller
 
 
 def test_map_server_use_sim_time_is_converted_to_bool():
@@ -754,7 +755,7 @@ def test_loam_interface_prefix_lands_odom_origin_on_the_ground():
 
 
 def test_goal_checker_does_not_require_unreachable_yaw():
-    # fake_yaw_base 的 yaw 在 pose_adapter 启动时锁定，且 MPPI wz_max/wz_min 均为 0，
+    # fake_yaw_base 的 yaw 在 pose_adapter 启动时锁定，且 MPPI wz_max 为 0（对称限幅），
     # 底盘无法消除任何目标朝向误差。严格 yaw 容差会让位置已到达的 Goal 永远判不了成功。
     for profile in ALL_NAV2_PROFILES:
         controller = _load_profile(profile)["controller_server"]["ros__parameters"]
@@ -770,8 +771,36 @@ def test_mppi_keeps_yaw_out_of_nav2_control():
     # 上一个测试的前提：角速度必须仍然锁死，否则 XY-only 容差就不再是正确修法。
     for profile in ALL_NAV2_PROFILES:
         follow_path = _load_profile(profile)["controller_server"]["ros__parameters"]["FollowPath"]
+        # Humble ControlConstraints 只有 vx_max/vx_min/vy/wz，wz 对称限幅为 ±wz_max。
         assert follow_path["wz_max"] == 0.0, profile
-        assert follow_path["wz_min"] == 0.0, profile
+
+
+# Nav2 1.1.20 不读取的键（依据已安装头文件：mppi ControlConstraints 只有
+# vx_max/vx_min/vy/wz；ObstaclesCritic 无 weight_ 成员；SmacPlanner2D 无 analytic
+# 扩展成员）。写在 YAML 里会被误当成可调参数，调了也不改变行为。
+_NAV2_DEAD_KEYS = {
+    ("controller_server", "FollowPath"): ("lookahead_dist", "vy_min", "wz_min"),
+    ("controller_server", "FollowPath", "ObstaclesCritic"): ("cost_weight",),
+    ("planner_server", "GridBased"): (
+        "analytic_expansion_ratio",
+        "analytic_expansion_max_length",
+        "analytic_expansion_max_cost",
+        "analytic_expansion_max_cost_override",
+    ),
+}
+
+
+def test_nav2_profiles_do_not_carry_keys_humble_ignores():
+    overrides = _load_profile("nav2_legacy_validation_overrides.yaml")
+    documents = {profile: _load_profile(profile) for profile in ALL_NAV2_PROFILES}
+    documents["legacy_validation_overrides"] = overrides
+    for name, document in documents.items():
+        for (node, *path), keys in _NAV2_DEAD_KEYS.items():
+            section = document.get(node, {}).get("ros__parameters", {})
+            for part in path:
+                section = section.get(part, {})
+            for key in keys:
+                assert key not in section, (name, node, *path, key)
 
 
 def test_mppi_has_no_attraction_critic_dead_zone():

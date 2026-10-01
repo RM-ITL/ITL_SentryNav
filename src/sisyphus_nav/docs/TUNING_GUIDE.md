@@ -2,6 +2,12 @@
 
 本指南面向部署和调试 sisyphus_nav 导航系统的工程师，涵盖从首次部署到现场调优的完整流程。
 
+> **适用范围（2026-10-01 补注）**：本指南成文于 scan/AMCL 阶段。当前实车入口是 first-trial
+> 的 lio_only + `nav2_params_terrain_static.yaml`，实际取值以 `config_sources/` 与
+> `sentry_bringup/LAUNCH_ARGS.md` 为准；第 0 章的 odom_bridge、3.1/4.4 的 AMCL 与 `/scan`
+> 不属于当前主链，terrain_static 刻意使用 `allow_unknown: false`。下文 MPPI/Smac 参数已按
+> 已安装 Nav2 1.1.20 头文件核对，删去了该版本不读取的键。
+
 ---
 
 ## 0. 传感器与里程计配置（部署前必读）
@@ -175,7 +181,8 @@ ros2 topic echo /map_metadata --once
 |------|--------|------|
 | MPPI `vx_max` | 1.5 m/s | 最大前进速度 |
 | MPPI `vx_min` | -0.5 m/s | 最大后退速度（允许小幅后退） |
-| MPPI `vy_max` / `vy_min` | ±0.8 m/s | 横向速度（差速底盘设为 0） |
+| MPPI `vy_max` | 0.8 m/s | 横向速度，Humble 按 ±vy_max 对称限幅（没有 `vy_min`）；差速底盘设为 0 |
+| MPPI `wz_max` | 0.0 rad/s | 同样按 ±wz_max 对称限幅；本仓底盘旋转由 `/cmd_spin` 独立拥有 |
 
 > **实车首次测试时，建议全局降速 50%**：将 `vx_max` 降到 0.5-0.8 m/s，确认安全后再逐步提升。
 
@@ -209,7 +216,9 @@ ros2 topic echo /map_metadata --once
 | `cost_travel_multiplier` | 2.0 | 增大 → 更积极绕行高 cost 区域 |
 | `downsample_costmap` | `true` | 开启可降低计算量 |
 | `downsampling_factor` | 2 | 降采样因子 |
-| `analytic_expansion_ratio` | 3.5 | 混合 A* 启发式扩展比例 |
+
+`analytic_expansion_*` 只属于 Hybrid/Lattice 规划器；SmacPlanner2D 不读取，已从配置删除。
+terrain_static 的 `downsample_costmap` 当前为 `false`（见配置注释中的 SIGSEGV 记录）。
 
 **规划失败排查**：
 
@@ -227,19 +236,30 @@ MPPI 是 sisyphus_nav 的核心控制器，以下参数对行为影响最大：
 | `time_steps` | 40 | 预测步数 |
 | `model_dt` | 0.05 s | 预测步长 → 预测窗口 = 40 × 0.05 = 2.0 s |
 | `temperature` | 0.3 | 越低越贪婪（更激进接近最优），越高越探索（更平滑但可能绕路） |
-| `lookahead_dist` | 1.5 m | 前瞻距离 |
+
+MPPI 1.1.20 没有 `lookahead_dist`（那是 RPP 的参数），已从配置删除。
 
 **关键 Critic 权重**：
 
-| Critic | 当前权重 | 说明 |
-|--------|----------|------|
-| `ObstacleCritic.cost_weight` | 100.0 | **最关键参数**，控制避障激进程度 |
+| Critic | 当前值 | 说明 |
+|--------|--------|------|
+| `ObstaclesCritic.repulsion_weight` | 1.5 | 非致命代价区的排斥权重 |
+| `ObstaclesCritic.critical_weight` | 20.0 | 离障距离小于 `collision_margin_distance`（0.1 m）时的加罚权重 |
+| `ObstaclesCritic.collision_cost` | 100000.0 | 轨迹点落在致命格时的代价 |
 | `PathAlignCritic.cost_weight` | 10.0 | 控制路径跟随紧密度 |
+
+`ObstaclesCritic` 在 Humble 1.1.20 中**不读取 `cost_weight`**（该类没有 weight 成员），旧文档
+称其为“最关键参数”是错误的，调它不改变行为。
+
+**critic 与 costmap 膨胀尺度不一致（待现场 A/B，未改默认值）**：ObstaclesCritic 从自身命名空间读取
+`cost_scaling_factor`、`inflation_radius` 来由代价反算离障距离；本仓未配置，取默认 10.0/0.55，
+而 costmap 膨胀层是 2.0/0.45。按 `obstacles_critic.cpp` 的反算式，critic 得到的离障距离约为真实值的
+0.2 倍，整条膨胀带都会落入 critical 加罚区。这是窄路“微调”的代码层候选机理，改默认值前需同场对照。
 
 **调优策略**：
 
-- **机器人撞障碍物**：增大 `ObstacleCritic.cost_weight`（如 150.0-200.0）。
-- **机器人绕路太多**：降低 `ObstacleCritic.cost_weight`（如 50.0-80.0），或降低 `cost_scaling_factor`。
+- **机器人撞障碍物**：先确认障碍确实进入 costmap；再增大 `inflation_radius` 或 `repulsion_weight`。
+- **机器人绕路太多 / 窄路犹豫**：先核对上面的 critic 与 costmap 尺度是否一致，再考虑降低 `cost_scaling_factor`。
 - **路径跟随抖动**：增大 `PathAlignCritic.cost_weight`，或降低 `temperature`。
 - **运动不平滑**：增大 `temperature`（如 0.5），或增大 `batch_size`。
 
@@ -289,7 +309,7 @@ ros2 lifecycle list /planner_server
 
 ### 4.2 机器人撞障碍物
 
-1. **增大避障权重**：`ObstacleCritic.cost_weight` 从 100.0 提升到 150.0-200.0。
+1. **增大避障权重**：调 `ObstaclesCritic.repulsion_weight` / `critical_weight`（`cost_weight` 对该 critic 无效）。
 2. **增大膨胀半径**：`inflation_radius` 从 0.45 提升到 0.55-0.65。
 3. **降低代价衰减**：`cost_scaling_factor` 从 2.0 降到 1.5，让势场更平缓。
 4. **检查 LiDAR 数据**：确认 `/scan` 覆盖了机器人前方和侧方的障碍物。
@@ -326,7 +346,7 @@ ros2 lifecycle list /planner_server
 - [ ] LiDAR 数据正常发布到 `/scan`
 - [ ] AMCL 粒子收敛（rviz2 中粒子云集中在机器人周围）
 - [ ] 导航目标点可在 rviz2 通过 Nav2 Goal 按钮发布
-- [ ] `ObstacleCritic.cost_weight` 已根据场地调整
+- [ ] `ObstaclesCritic` 的 `cost_scaling_factor`/`inflation_radius` 与 costmap 膨胀层一致，或已记录不一致的理由
 - [ ] `inflation_radius` ≥ `robot_radius` + 0.20 m
 - [ ] `cmd_vel_nav2_result` 话题有数据输出
 - [ ] BackUpFreeSpace 行为插件已正确配置（`pb_nav2_behaviors/BackUpFreeSpace`）

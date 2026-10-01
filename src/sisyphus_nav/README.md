@@ -12,8 +12,8 @@
 | 恢复倒车 | 标准 BackUp | **BackUpFreeSpace**（pb 增强插件，注册在 `backup` 槽位） |
 | 代价图 | 基础 ObstacleLayer | **IntensityVoxelLayer**（terrain 点云，默认启用） |
 
-> **V1 已移除 `Spin` 恢复**：底盘 yaw 由 `/cmd_spin` 独立拥有，MPPI 的 `wz_max/wz_min`
-> 均为 0，Nav2 输出的 `angular.z` 在 `cmd_vel_adapter` 里不透传，因此 `Spin` 恢复不可能
+> **V1 已移除 `Spin` 恢复**：底盘 yaw 由 `/cmd_spin` 独立拥有，MPPI 的 `wz_max`
+> 为 0（Humble 按 ±wz_max 对称限幅），Nav2 输出的 `angular.z` 在 `cmd_vel_adapter` 里不透传，因此 `Spin` 恢复不可能
 > 产生任何实际转动（见 `docs/DECISIONS.md` L 维度）。恢复动作挂在 `RoundRobin` 下而不是
 > 平铺在 `ReactiveFallback` 里——后者会因 `ClearEntireCostmap` 每 tick 返回 SUCCESS 而
 > 短路，使 `BackUp`/`Wait` 永不可达（D3）。

@@ -138,7 +138,7 @@ controller_server:
 
     general_goal_checker:
       # V1 架构下底盘 yaw 不由 Nav2 控制：fake_yaw_base 的 yaw 在 pose_adapter 启动时
-      # 锁定，MPPI 的 wz_max/wz_min 均为 0，旋转由 /cmd_spin 独立拥有。因此任何与锁定
+      # 锁定，MPPI 的 wz_max 为 0（Humble 对称限幅），旋转由 /cmd_spin 独立拥有。因此任何与锁定
       # yaw 不一致的目标朝向都物理上无法消除，严格 yaw 容差会让位置已到达的 Goal 永远
       # 判不了成功。语义上应使用 PositionGoalChecker，但 NUC 现场实测其 Humble
       # nav2_controller 未注册该插件（见 nav2_legacy_validation_overrides.yaml 注释），
@@ -151,16 +151,13 @@ controller_server:
     FollowPath:
       plugin: nav2_mppi_controller::MPPIController
       iteration_count: 3
-      lookahead_dist: 1.5
       batch_size: 500
       time_steps: 40
       model_dt: 0.05
       vx_max: 1.5
       vx_min: -0.5
       vy_max: 0.8
-      vy_min: -0.8
       wz_max: 0.0
-      wz_min: 0.0
       temperature: 0.3
       gamma: 0.015
       motion_model: Omni
@@ -183,7 +180,6 @@ controller_server:
         threshold_to_consider: 1.5
       ObstaclesCritic:
         cost_power: 1
-        cost_weight: 100.0
         repulsion_weight: 1.5
         critical_weight: 20.0
         # 必须为 false：本仓 costmap 用 robot_radius 而非 polygon footprint，
@@ -215,10 +211,6 @@ planner_server:
       max_planning_time: 2.0
       cost_travel_multiplier: 2.0
       use_final_approach_orientation: false
-      analytic_expansion_ratio: 3.5
-      analytic_expansion_max_length: 3.0
-      analytic_expansion_max_cost: 200.0
-      analytic_expansion_max_cost_override: true
 
 local_costmap:
   local_costmap:

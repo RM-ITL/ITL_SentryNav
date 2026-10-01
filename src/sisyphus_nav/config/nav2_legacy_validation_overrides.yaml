@@ -15,9 +15,8 @@ controller_server:
       stateful: true
 
     FollowPath:
+      # Humble MPPI 只读 vx_min/vx_max 与对称的 vy_max、wz_max，没有 vy_min/wz_min。
       vx_max: 0.35
       vx_min: -0.35
       vy_max: 0.35
-      vy_min: -0.35
       wz_max: 0.0
-      wz_min: 0.0
