@@ -277,9 +277,9 @@ def generate_launch_description() -> LaunchDescription:
                 "max_dist_sq": 1.0,
                 "map_frame": map_frame,
                 "odom_frame": odom_frame,
-                "base_frame": odom_frame,  # GICP 内部用，与 fake_yaw_base 区分
                 "robot_base_frame": base_frame,
-                "lidar_frame": lidar_frame,
+                # Point-LIO camera_init has odom coordinates but is not a TF-tree frame.
+                "registered_cloud_frame_alias": expected_lio_parent_frame_id,
                 "prior_pcd_file": prior_pcd,
                 "input_cloud_topic": input_cloud_topic,
                 "tf_publish_with_odom_stamp": True,  # S2.B fork P0 修复

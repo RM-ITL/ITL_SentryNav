@@ -37,18 +37,23 @@ cd ..
     colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=release
     ```
 
-## Usage
+## ITL map and frame contract
 
-1. Set prior pointcloud file in [launch file](launch/small_gicp_relocalization_launch.py)
+The prior PCD contains **map-frame XYZ coordinates**. Loading it does not apply the live
+odom-to-lidar pose. Export a bounded PCD and provenance manifest from a stopped mapping
+recording using `scripts/export_registered_pcd.py`; the output is not installed automatically.
+Only pair it with the occupancy map from the same coordinate origin.
 
-2. Adjust the transformation between `base_frame` and `lidar_frame`
+Registered scans must already use odom coordinates. `registered_cloud_frame_alias` is an
+explicit numeric alias (the ITL Point-LIO configuration uses `camera_init`); it does not add a
+TF frame. Unexpected frames, invalid points, stale/future or non-increasing stamps are rejected.
+Legacy `base_frame`/`lidar_frame` parameters no longer transform the prior and produce a warning.
 
-    The `global_pcd_map` output by algorithms such as `pointlio` and `fastlio` is strictly based on the `lidar_odom` frame. However, the initial position of the robot is typically defined by the `base_link` frame within the `odom` coordinate system. To address this discrepancy, the code listens for the coordinate transformation from `base_frame`(velocity_reference_frame) to `lidar_frame`, allowing the `global_pcd_map` to be converted into the `odom` coordinate system.
+Set `robot_base_frame` explicitly (`fake_yaw_base` in ITL). `/initialpose` is a finite pose of
+that base in `map_frame`; the seed uses `T_map_base * T_base_odom`, including the current base
+translation. A seed alone does not certify localization: a subsequent valid GICP result is
+required. Published map-to-odom stamps belong to the successfully registered scan, and expired
+results stop publishing. Empty/invalid prior maps fail startup.
 
-    If not set, empty transformation will be used.
-
-3. Run
-
-    ```zsh
-    ros2 launch small_gicp_relocalization small_gicp_relocalization_launch.py
-    ```
+The default ITL first-trial mode remains `lio_only`. Synthetic and recorded-cloud software
+checks do not establish arbitrary-position relocalization accuracy or field robustness.

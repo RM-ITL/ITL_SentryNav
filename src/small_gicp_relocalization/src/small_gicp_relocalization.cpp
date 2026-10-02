@@ -14,7 +14,11 @@
 
 #include "small_gicp_relocalization/small_gicp_relocalization.hpp"
 
+#include <pcl/common/point_tests.h>
+
+#include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 #include "pcl/common/transforms.h"
 #include "pcl_conversions/pcl_conversions.h"
@@ -27,6 +31,8 @@ namespace small_gicp_relocalization
 
 SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptions & options)
 : Node("small_gicp_relocalization", options),
+  last_scan_time_(0, 0, this->get_clock()->get_clock_type()),
+  last_result_scan_time_(0, 0, this->get_clock()->get_clock_type()),
   last_registration_time_(0, 0, this->get_clock()->get_clock_type()),
   result_t_(Eigen::Isometry3d::Identity()),
   previous_result_t_(Eigen::Isometry3d::Identity())
@@ -38,7 +44,8 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
   this->declare_parameter("max_dist_sq", 1.0);
   this->declare_parameter("map_frame", "map");
   this->declare_parameter("odom_frame", "odom");
-  this->declare_parameter("base_frame", "");
+  this->declare_parameter("base_frame", "");  // Deprecated: prior PCD is already in map.
+  this->declare_parameter("registered_cloud_frame_alias", "");
   this->declare_parameter("robot_base_frame", "");
   this->declare_parameter("lidar_frame", "");
   this->declare_parameter("prior_pcd_file", "");
@@ -59,6 +66,7 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
   this->get_parameter("map_frame", map_frame_);
   this->get_parameter("odom_frame", odom_frame_);
   this->get_parameter("base_frame", base_frame_);
+  this->get_parameter("registered_cloud_frame_alias", registered_cloud_frame_alias_);
   this->get_parameter("robot_base_frame", robot_base_frame_);
   this->get_parameter("lidar_frame", lidar_frame_);
   this->get_parameter("prior_pcd_file", prior_pcd_file_);
@@ -68,6 +76,28 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
   this->get_parameter("max_correction_translation", max_correction_translation_);
   this->get_parameter("max_correction_rotation", max_correction_rotation_);
   this->get_parameter("registration_timeout", registration_timeout_);
+  if (!base_frame_.empty() || !lidar_frame_.empty()) {
+    RCLCPP_WARN(
+      get_logger(),
+      "Legacy base_frame/lidar_frame do not transform the prior: PCD must already use map "
+      "coordinates");
+  }
+
+  if (
+    num_threads_ < 1 || num_neighbors_ < 3 || map_frame_.empty() || odom_frame_.empty() ||
+    map_frame_ == odom_frame_ || robot_base_frame_.empty() || init_pose_.size() != 6 ||
+    (!registered_cloud_frame_alias_.empty() && registered_cloud_frame_alias_ == map_frame_)) {
+    throw std::invalid_argument("Invalid relocalization frames, initialization or neighbor count");
+  }
+  for (double value :
+       {double(global_leaf_size_), double(registered_leaf_size_), double(max_dist_sq_),
+        max_correction_translation_, max_correction_rotation_, registration_timeout_}) {
+    if (!std::isfinite(value) || value <= 0.)
+      throw std::invalid_argument("Relocalization limits must be finite and positive");
+  }
+  for (double value : init_pose_) {
+    if (!std::isfinite(value)) throw std::invalid_argument("Nonfinite initial transform");
+  }
 
   // [x, y, z, roll, pitch, yaw] - init_pose parameters
   if (!init_pose_.empty() && init_pose_.size() >= 6) {
@@ -89,11 +119,16 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
   tf_broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(this);
 
   loadGlobalMap(prior_pcd_file_);
+  if (!global_map_valid_)
+    throw std::runtime_error("Prior PCD must contain finite map-frame points");
 
   // Downsample points and convert them into pcl::PointCloud<pcl::PointCovariance>
   target_ = small_gicp::voxelgrid_sampling_omp<
     pcl::PointCloud<pcl::PointXYZ>, pcl::PointCloud<pcl::PointCovariance>>(
     *global_map_, global_leaf_size_);
+  if (target_->size() < static_cast<size_t>(num_neighbors_)) {
+    throw std::runtime_error("Prior PCD has too few distinct voxels for covariance estimation");
+  }
 
   // Estimate covariances of points
   small_gicp::estimate_covariances_omp(*target_, num_neighbors_, num_threads_);
@@ -137,59 +172,61 @@ void SmallGicpRelocalizationNode::loadGlobalMap(const std::string & file_name)
   global_map_valid_ = true;
   RCLCPP_INFO(this->get_logger(), "Loaded global map with %zu points", global_map_->points.size());
 
-  // NOTE: Transform global pcd_map (based on `lidar_odom` frame) to the `odom` frame
-  //
-  // ITL_SentryNav fork: 上游是 `while (true)` 无限死等 TF，构造函数永远不返回，
-  // 节点既不 spin 也无法被 SIGINT 干净打断。这里限次重试，超时视为初始化失败，
-  // 由 global_map_valid_ 关闭 TF 发布（fail-closed）而不是带着未对齐的地图继续跑。
-  Eigen::Affine3d odom_to_lidar_odom;
-  bool extrinsic_ready = false;
-  for (int attempt = 0; attempt < INITIAL_TF_MAX_ATTEMPTS && rclcpp::ok(); ++attempt) {
-    try {
-      auto tf_stamped = tf_buffer_->lookupTransform(
-        base_frame_, lidar_frame_, this->now(), rclcpp::Duration::from_seconds(1.0));
-      odom_to_lidar_odom = tf2::transformToEigen(tf_stamped.transform);
-      RCLCPP_INFO_STREAM(
-        this->get_logger(), "odom_to_lidar_odom: translation = "
-                              << odom_to_lidar_odom.translation().transpose() << ", rpy = "
-                              << odom_to_lidar_odom.rotation().eulerAngles(0, 1, 2).transpose());
-      extrinsic_ready = true;
-      break;
-    } catch (tf2::TransformException & ex) {
-      RCLCPP_WARN_THROTTLE(
-        this->get_logger(), *this->get_clock(), 1000,
-        "Initial TF %s <- %s unavailable yet: %s. Retrying (%d/%d)...", base_frame_.c_str(),
-        lidar_frame_.c_str(), ex.what(), attempt + 1, INITIAL_TF_MAX_ATTEMPTS);
-      rclcpp::sleep_for(std::chrono::seconds(1));
-    }
-  }
-
-  if (!extrinsic_ready) {
-    RCLCPP_ERROR(
-      this->get_logger(),
-      "Initial TF %s <- %s never became available after %d attempts; relocalization disabled.",
-      base_frame_.c_str(), lidar_frame_.c_str(), INITIAL_TF_MAX_ATTEMPTS);
-    global_map_valid_ = false;
-    return;
-  }
-
-  pcl::transformPointCloud(*global_map_, *global_map_, odom_to_lidar_odom);
+  // PCD coordinates are map coordinates, exported from the mapping session. A live
+  // odom<-lidar transform describes the current sensor pose and must never move this prior.
+  global_map_->erase(
+    std::remove_if(
+      global_map_->begin(), global_map_->end(),
+      [](const pcl::PointXYZ & p) { return !pcl::isFinite(p); }),
+    global_map_->end());
+  global_map_valid_ = global_map_->size() >= static_cast<size_t>(num_neighbors_);
 }
 
 void SmallGicpRelocalizationNode::registeredPcdCallback(
   const sensor_msgs::msg::PointCloud2::SharedPtr msg)
 {
-  last_scan_time_ = msg->header.stamp;
-  current_scan_frame_id_ = msg->header.frame_id;
-
-  pcl::PointCloud<pcl::PointXYZ>::Ptr scan(new pcl::PointCloud<pcl::PointXYZ>());
-  pcl::fromROSMsg(*msg, *scan);
-  *accumulated_cloud_ += *scan;
+  if (msg->header.stamp.sec < 0 || msg->header.stamp.nanosec >= 1000000000U) {
+    registration_valid_ = false;
+    accumulated_cloud_->clear();
+    return;
+  }
+  const rclcpp::Time stamp(msg->header.stamp, get_clock()->get_clock_type());
+  const double age = (now() - stamp).seconds();
+  if (
+    (msg->header.frame_id != odom_frame_ &&
+     (registered_cloud_frame_alias_.empty() ||
+      msg->header.frame_id != registered_cloud_frame_alias_)) ||
+    stamp.nanoseconds() <= 0 || age < -0.05 || age > registration_timeout_ ||
+    (last_scan_time_.nanoseconds() > 0 && stamp <= last_scan_time_)) {
+    registration_valid_ = false;
+    accumulated_cloud_->clear();
+    RCLCPP_WARN_THROTTLE(
+      get_logger(), *get_clock(), 2000,
+      "Rejecting registered cloud: unexpected frame, stale/future or non-increasing measurement "
+      "stamp");
+    return;
+  }
+  pcl::PointCloud<pcl::PointXYZ> scan;
+  pcl::fromROSMsg(*msg, scan);
+  scan.erase(
+    std::remove_if(
+      scan.begin(), scan.end(), [](const pcl::PointXYZ & p) { return !pcl::isFinite(p); }),
+    scan.end());
+  if (
+    scan.size() < static_cast<size_t>(num_neighbors_) ||
+    accumulated_cloud_->size() + scan.size() > 1000000) {
+    registration_valid_ = false;
+    accumulated_cloud_->clear();
+    return;
+  }
+  last_scan_time_ = stamp;
+  current_scan_frame_id_ = odom_frame_;  // Explicit alias has identical numeric coordinates.
+  *accumulated_cloud_ += scan;
 }
 
 void SmallGicpRelocalizationNode::performRegistration()
 {
-  if (accumulated_cloud_->empty()) {
+  if (!global_map_valid_ || accumulated_cloud_->empty()) {
     RCLCPP_WARN(this->get_logger(), "No accumulated points to process.");
     return;
   }
@@ -197,13 +234,20 @@ void SmallGicpRelocalizationNode::performRegistration()
   source_ = small_gicp::voxelgrid_sampling_omp<
     pcl::PointCloud<pcl::PointXYZ>, pcl::PointCloud<pcl::PointCovariance>>(
     *accumulated_cloud_, registered_leaf_size_);
+  if (source_->size() < static_cast<size_t>(num_neighbors_)) {
+    accumulated_cloud_->clear();
+    registration_valid_ = false;
+    return;
+  }
 
   small_gicp::estimate_covariances_omp(*source_, num_neighbors_, num_threads_);
 
   source_tree_ = std::make_shared<small_gicp::KdTree<pcl::PointCloud<pcl::PointCovariance>>>(
     source_, small_gicp::KdTreeBuilderOMP(num_threads_));
 
-  if (!source_ || !source_tree_) {
+  if (!source_ || !source_tree_ || source_->size() < static_cast<size_t>(num_neighbors_)) {
+    accumulated_cloud_->clear();
+    registration_valid_ = false;
     return;
   }
 
@@ -213,7 +257,9 @@ void SmallGicpRelocalizationNode::performRegistration()
 
   auto result = register_->align(*target_, *source_, *target_tree_, previous_result_t_);
 
-  if (result.converged) {
+  if (
+    result.converged && result.T_target_source.matrix().allFinite() &&
+    result.num_inliers >= static_cast<size_t>(num_neighbors_)) {
     // ITL_SentryNav fork: 加位姿跳变门控。GICP 收敛不代表配准正确——错误局部极小值
     // 也会 converged。一次 500ms 周期内 map->odom 不应该跳超过 max_correction_*，
     // 超过则认为是错误吸引子，丢弃本次结果并保留上一帧（fail-closed）。
@@ -233,6 +279,7 @@ void SmallGicpRelocalizationNode::performRegistration()
     } else {
       result_t_ = previous_result_t_ = result.T_target_source;
       last_registration_time_ = this->now();
+      last_result_scan_time_ = last_scan_time_;
       registration_valid_ = true;
       consecutive_rejections_ = 0;
     }
@@ -290,7 +337,10 @@ void SmallGicpRelocalizationNode::publishTransform()
   }
 
   const double registration_age = (this->now() - last_registration_time_).seconds();
-  if (registration_age > registration_timeout_) {
+  const double scan_age = (this->now() - last_result_scan_time_).seconds();
+  if (
+    registration_age > registration_timeout_ || registration_age < 0. ||
+    scan_age > registration_timeout_ || scan_age < -0.05) {
     RCLCPP_WARN_THROTTLE(
       this->get_logger(), *this->get_clock(), 5000,
       "Last GICP result is %.2f s old (> %.2f s); refusing to publish %s -> %s.", registration_age,
@@ -300,10 +350,10 @@ void SmallGicpRelocalizationNode::publishTransform()
 
   geometry_msgs::msg::TransformStamped transform_stamped;
   // ITL_SentryNav S2.B fork: 修复 P0 时间戳红线。
-  // 当 tf_publish_with_odom_stamp_ 为 true 且 last_scan_time_ 已初始化（非 0），
-  // 用最近一次扫描时刻（与 Point-LIO odom 时间基准同源）；否则回退到 this->now()。
-  if (tf_publish_with_odom_stamp_ && last_scan_time_.nanoseconds() > 0) {
-    transform_stamped.header.stamp = last_scan_time_;
+  // 当 tf_publish_with_odom_stamp_ 为 true 且 last_result_scan_time_ 已初始化（非 0），
+  // 用最近一次成功配准的扫描时刻（与 Point-LIO odom 时间基准同源）；否则回退到 this->now()。
+  if (tf_publish_with_odom_stamp_ && last_result_scan_time_.nanoseconds() > 0) {
+    transform_stamped.header.stamp = last_result_scan_time_;
   } else {
     transform_stamped.header.stamp = this->now();
   }
@@ -327,35 +377,43 @@ void SmallGicpRelocalizationNode::publishTransform()
 void SmallGicpRelocalizationNode::initialPoseCallback(
   const geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr msg)
 {
-  RCLCPP_INFO(
-    this->get_logger(), "Received initial pose: [x: %f, y: %f, z: %f]", msg->pose.pose.position.x,
-    msg->pose.pose.position.y, msg->pose.pose.position.z);
-
+  const auto & pose = msg->pose.pose;
+  Eigen::Quaterniond q(
+    pose.orientation.w, pose.orientation.x, pose.orientation.y, pose.orientation.z);
+  Eigen::Vector3d position(pose.position.x, pose.position.y, pose.position.z);
+  if (
+    msg->header.frame_id != map_frame_ || !position.allFinite() || !q.coeffs().allFinite() ||
+    !std::isfinite(q.norm()) || q.norm() < 1e-6) {
+    RCLCPP_WARN(
+      get_logger(), "Initial pose must be a finite, nonzero-quaternion pose in map_frame");
+    return;
+  }
   Eigen::Isometry3d map_to_robot_base = Eigen::Isometry3d::Identity();
-  map_to_robot_base.translation() << msg->pose.pose.position.x, msg->pose.pose.position.y,
-    msg->pose.pose.position.z;
-  map_to_robot_base.linear() = Eigen::Quaterniond(
-                                 msg->pose.pose.orientation.w, msg->pose.pose.orientation.x,
-                                 msg->pose.pose.orientation.y, msg->pose.pose.orientation.z)
-                                 .toRotationMatrix();
-
+  map_to_robot_base.translation() = position;
+  map_to_robot_base.linear() = q.normalized().toRotationMatrix();
   try {
-    auto transform =
-      tf_buffer_->lookupTransform(robot_base_frame_, current_scan_frame_id_, tf2::TimePointZero);
-    Eigen::Isometry3d robot_base_to_odom = tf2::transformToEigen(transform.transform);
-    Eigen::Isometry3d map_to_odom = map_to_robot_base * robot_base_to_odom;
-
-    previous_result_t_ = result_t_ = map_to_odom;
-    // ITL_SentryNav fork: 操作员显式给定初值等价于一次有效重定位，刷新门控状态，
-    // 否则新初值会被 registration_valid_/新鲜度门控挡住而无法生效。
-    last_registration_time_ = this->now();
-    registration_valid_ = true;
-    // 人工干预视为逃生成功，清零计数器，否则下一次偶发拒绝会立刻触发 ERROR 升级。
+    // T_map_odom = T_map_base * T_base_odom. The incoming cloud may use camera_init
+    // as an explicit numeric alias; that alias is not a TF-tree frame.
+    const auto transform =
+      tf_buffer_->lookupTransform(robot_base_frame_, odom_frame_, tf2::TimePointZero);
+    const rclcpp::Time stamp(transform.header.stamp, get_clock()->get_clock_type());
+    if (
+      stamp.nanoseconds() != 0 &&
+      ((now() - stamp).seconds() > registration_timeout_ || (now() - stamp).seconds() < -0.05)) {
+      RCLCPP_WARN(get_logger(), "Initial pose rejected: odom-to-base TF is stale");
+      return;
+    }
+    previous_result_t_ =
+      map_to_robot_base * Eigen::Isometry3d(tf2::transformToEigen(transform.transform));
+    accumulated_cloud_->clear();
+    registration_valid_ = false;  // A user seed is not a successful scan registration.
     consecutive_rejections_ = 0;
+    RCLCPP_INFO(
+      get_logger(), "Initial registration seed updated; awaiting measured cloud confirmation");
   } catch (tf2::TransformException & ex) {
     RCLCPP_WARN(
-      this->get_logger(), "Could not transform initial pose from %s to %s: %s",
-      robot_base_frame_.c_str(), current_scan_frame_id_.c_str(), ex.what());
+      get_logger(), "Initial pose requires %s <- %s TF: %s", robot_base_frame_.c_str(),
+      odom_frame_.c_str(), ex.what());
   }
 }
 

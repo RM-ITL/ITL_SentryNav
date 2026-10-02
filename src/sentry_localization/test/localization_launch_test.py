@@ -375,10 +375,10 @@ def test_relocalization_does_not_block_forever_on_missing_tf():
     code = "\n".join(code_lines)
 
     assert "while (true)" not in code
-    # 常量名 2026-07-30 由 kInitialTfMaxAttempts 改为 INITIAL_TF_MAX_ATTEMPTS，
-    # 以满足该 fork 继承的上游 .clang-tidy（ClassConstantCase = UPPER_CASE）。
-    assert "INITIAL_TF_MAX_ATTEMPTS" in code
-    assert "rclcpp::ok()" in code
+    # Prior PCD is now in map coordinates: loading it must not query a live sensor pose.
+    loader = code.split('void SmallGicpRelocalizationNode::loadGlobalMap', 1)[1].split(
+        'void SmallGicpRelocalizationNode::registeredPcdCallback', 1)[0]
+    assert 'lookupTransform' not in loader
 
 
 def test_localization_launch_passes_gicp_quality_gates():

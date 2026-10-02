@@ -66,23 +66,23 @@ private:
   std::string robot_base_frame_;
   std::string lidar_frame_;
   std::string current_scan_frame_id_;
+  std::string registered_cloud_frame_alias_;
   std::string input_cloud_topic_;
   rclcpp::Time last_scan_time_;
-  // ITL_SentryNav S2.B fork: 当 true，publishTransform 用 last_scan_time_ 给 map→odom TF 打戳，
+  rclcpp::Time last_result_scan_time_;
+  // ITL_SentryNav S2.B fork: 当 true，publishTransform 用成功配准的 last_result_scan_time_ 给 map→odom TF 打戳，
   // 与 Point-LIO odom 时间基准对齐，修复 P0 时间戳红线（继承自 pb2025 审计 2026-03-28）。
   // 当 false，沿用上游 this->now() 行为。
   bool tf_publish_with_odom_stamp_;
 
   // ITL_SentryNav fork: 重定位 fail-closed 门控。上游无任何质量判据，缺 PCD /
   // GICP 不收敛 / 结果过期时仍会广播恒等 map->odom（fail-open 安全缺口）。
-  /// 初始重定位 TF 的最大重试次数；超时视为初始化失败而不是无限死等。
-  /// 单次约 2 s（lookupTransform 1 s 超时 + 失败后 sleep 1 s），故上限约 60 s。
-  static constexpr int INITIAL_TF_MAX_ATTEMPTS = 30;
+
   /// 先验地图是否成功加载且非空；false 时禁止发布 map->odom。
   bool global_map_valid_{false};
   /// 是否已有一次通过跳变门控的成功配准；false 时禁止发布 map->odom。
   bool registration_valid_{false};
-  /// 最近一次有效配准（或操作员 initialpose）的时刻，用于新鲜度门控。
+  /// 最近一次有效配准的完成时刻，用于新鲜度门控。
   rclcpp::Time last_registration_time_;
   /// 单次配准允许的最大平移/旋转修正量，超过视为错误吸引子并丢弃。
   double max_correction_translation_{1.0};
