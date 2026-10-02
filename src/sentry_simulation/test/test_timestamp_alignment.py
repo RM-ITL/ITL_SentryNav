@@ -1,10 +1,12 @@
 """点云/真值时间对齐扫描的纯数学回归。"""
 
 import pytest
+import math
 
 from sentry_simulation.timestamp_alignment import (
     has_material_nonzero_time_shift,
     scan_fixed_baseline_time_shift,
+    interpolate_xy,
 )
 
 
@@ -87,3 +89,48 @@ def test_scan_requires_a_real_static_baseline_and_motion_window():
         window_end_ns=2_000_000_000,
         candidate_shifts_s=[0.0],
     ) is None
+
+
+@pytest.mark.parametrize('frozen', ['both', 'estimate', 'truth'])
+def test_stationary_or_frozen_stream_cannot_pass_time_alignment(frozen):
+    moving = _samples(.1, 0., 4., _truth_position)
+    still = _samples(.1, 0., 4., lambda _: (0., 0.))
+    assert scan_fixed_baseline_time_shift(
+        still if frozen in ('both', 'truth') else moving,
+        still if frozen in ('both', 'estimate') else moving,
+        baseline_start_ns=0, baseline_end_ns=1_000_000_000,
+        window_start_ns=1_000_000_000, window_end_ns=4_000_000_000,
+        candidate_shifts_s=[-.05, 0., .05]) is None
+
+
+@pytest.mark.parametrize('bad', ['duplicate', 'backwards', 'nan'])
+def test_measurement_corruption_is_rejected_without_sorting(bad):
+    gt = _samples(.1, 0., 4., _truth_position)
+    estimate = list(gt)
+    if bad == 'duplicate': estimate[15] = estimate[14]
+    elif bad == 'backwards': estimate[14], estimate[15] = estimate[15], estimate[14]
+    else: estimate[15] = (estimate[15][0], float('nan'), 0.)
+    with pytest.raises(ValueError):
+        scan_fixed_baseline_time_shift(gt, estimate, baseline_start_ns=0,
+            baseline_end_ns=1_000_000_000, window_start_ns=1_000_000_000,
+            window_end_ns=4_000_000_000, candidate_shifts_s=[0.])
+
+
+def test_known_pre_motion_frame_rotation_preserves_time_shift_detection():
+    gt=_samples(.01,0.,4.,_truth_position)
+    estimate=_samples(.1,0.,3.8,lambda t:(-_truth_position(t+.05)[1]+3.,_truth_position(t+.05)[0]-2.))
+    scan=scan_fixed_baseline_time_shift(gt,estimate,baseline_start_ns=0,
+        baseline_end_ns=1_000_000_000,window_start_ns=1_000_000_000,
+        window_end_ns=3_600_000_000,candidate_shifts_s=[0.,.05],estimate_yaw_offset_rad=-math.pi/2)
+    assert scan.best_fixed.shift_s==pytest.approx(.05)
+    assert scan.best_fixed.fixed_rms_m<1e-12
+
+
+def test_truth_gap_is_not_interpolated_but_sparse_estimates_are_valid():
+    assert interpolate_xy([(0,0.,0.),(1_000_000_000,1.,0.)],500_000_000) is None
+    gt=_samples(.01,0.,5.,_truth_position)
+    estimate=_samples(.3,0.,4.8,_truth_position)
+    scan=scan_fixed_baseline_time_shift(gt,estimate,baseline_start_ns=0,
+        baseline_end_ns=1_000_000_000,window_start_ns=1_000_000_000,
+        window_end_ns=4_800_000_000,candidate_shifts_s=[0.])
+    assert scan is not None and scan.zero_shift.fixed_rms_m<1e-12

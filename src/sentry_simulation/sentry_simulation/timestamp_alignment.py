@@ -77,7 +77,7 @@ def interpolate_xy(samples: Sequence[StampedXY], target_ns: int) -> tuple[float,
     before = samples[index - 1]
     after = samples[index]
     span_ns = after[0] - before[0]
-    if span_ns <= 0:
+    if span_ns <= 0 or span_ns > 250_000_000:
         return None
     fraction = (target_ns - before[0]) / span_ns
     return (
@@ -97,10 +97,12 @@ def _median_xy(samples: Iterable[StampedXY]) -> tuple[float, float]:
 
 
 def _validate_samples(samples: Iterable[StampedXY], name: str) -> list[StampedXY]:
-    validated = sorted(samples)
+    validated = list(samples)
     for stamp_ns, x, y in validated:
-        if not isinstance(stamp_ns, int) or not all(math.isfinite(value) for value in (x, y)):
+        if type(stamp_ns) is not int or stamp_ns < 0 or not all(math.isfinite(value) for value in (x, y)):
             raise ValueError(f"{name} 含无效时间戳或非有限坐标")
+    if any(b[0] <= a[0] for a, b in zip(validated, validated[1:])):
+        raise ValueError(f"{name} 测量戳必须严格递增，不能排序掩盖回退或重复")
     return validated
 
 
@@ -114,6 +116,8 @@ def scan_fixed_baseline_time_shift(
     window_end_ns: int,
     candidate_shifts_s: Iterable[float],
     minimum_pairs: int = 8,
+    minimum_motion_m: float = 0.10,
+    estimate_yaw_offset_rad: float = 0.0,
 ) -> TimeShiftScan | None:
     """扫描真值相对估计 header 的时移，返回固定基线下的最优候选。
 
@@ -124,9 +128,15 @@ def scan_fixed_baseline_time_shift(
         raise ValueError("时间窗口必须严格递增")
     if minimum_pairs < 2:
         raise ValueError("minimum_pairs 必须至少为 2")
+    if not math.isfinite(minimum_motion_m) or minimum_motion_m <= 0:
+        raise ValueError("minimum_motion_m 必须为有限正数")
 
     gt = _validate_samples(ground_truth, "真值")
     est = _validate_samples(estimate, "估计")
+    if not math.isfinite(estimate_yaw_offset_rad):
+        raise ValueError('基线坐标旋转必须有限')
+    c, s = math.cos(estimate_yaw_offset_rad), math.sin(estimate_yaw_offset_rad)
+    est = [(stamp, c*x-s*y, s*x+c*y) for stamp,x,y in est]
     gt_baseline = [
         sample for sample in gt if baseline_start_ns <= sample[0] < baseline_end_ns
     ]
@@ -145,6 +155,13 @@ def scan_fixed_baseline_time_shift(
 
     gt_base_x, gt_base_y = _median_xy(gt_baseline)
     est_base_x, est_base_y = _median_xy(est_baseline)
+    # A stationary or frozen trajectory cannot identify a time shift, even with zero RMS.
+    gt_window = [p for p in gt if window_start_ns <= p[0] <= window_end_ns]
+    for window, bx, by in ((gt_window, gt_base_x, gt_base_y), (est_window, est_base_x, est_base_y)):
+        if max((math.hypot(x-bx, y-by) for _, x, y in window), default=0.) < minimum_motion_m:
+            return None
+        # Estimate samples need not be dense: compare each measured stamp independently.
+        # Ground-truth interpolation itself rejects spans over 0.25 s below.
     candidates: list[TimeShiftCandidate] = []
     for shift_s in candidate_shifts_s:
         if not math.isfinite(shift_s):

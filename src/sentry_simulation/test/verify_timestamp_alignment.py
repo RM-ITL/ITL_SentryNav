@@ -113,7 +113,9 @@ class TimestampAlignmentVerifier(Node):
             qos_profile_sensor_data,
         )
         self.create_subscription(Odometry, "/odom", self._on_odom, qos_profile_sensor_data)
-        self.command_pub = self.create_publisher(Twist, "/cmd_vel_sim", 10)
+        # Enter upstream of adapter and gate; publishing at the adapter's output competes
+        # with its zero commands and previously let a stationary run pass the RMS checks.
+        self.command_pub = self.create_publisher(Twist, "/cmd_vel_nav2_result", 10)
 
     def _receipt(self, message) -> dict:
         return {
@@ -152,6 +154,8 @@ class TimestampAlignmentVerifier(Node):
         position = message.pose.pose.position
         record["x"] = position.x
         record["y"] = position.y
+        q = message.pose.pose.orientation
+        record['yaw'] = math.atan2(2*(q.w*q.z+q.x*q.y), 1-2*(q.y*q.y+q.z*q.z))
         return record
 
     def _on_gt(self, message: Odometry) -> None:
@@ -283,6 +287,15 @@ class TimestampAlignmentVerifier(Node):
     def _trajectory_scan(self, stream_name: str):
         if self.command_start_ns is None or self.command_stop_ns is None:
             return None
+        # camera_init/odom axes need not equal Gazebo world axes (notably inverted_520).
+        # Align using only pre-motion body-reference orientations, never fit moving positions.
+        def baseline_yaw(name):
+            values = [r['yaw'] for r in self.records[name]
+                      if self.command_start_ns-1_000_000_000 <= r['stamp_ns'] < self.command_start_ns]
+            if len(values) < 3:
+                raise ValueError('缺少命令前朝向基线')
+            return math.atan2(sum(math.sin(y) for y in values),sum(math.cos(y) for y in values))
+        self.alignment_yaw = baseline_yaw('gt')-baseline_yaw('odom')
         return scan_fixed_baseline_time_shift(
             [
                 (record["stamp_ns"], record["x"], record["y"])
@@ -297,6 +310,7 @@ class TimestampAlignmentVerifier(Node):
             window_start_ns=self.command_start_ns,
             window_end_ns=self.command_stop_ns + round(STOP_CAPTURE_S * 1_000_000_000),
             candidate_shifts_s=[step / 1000.0 for step in range(-250, 151, 5)],
+            estimate_yaw_offset_rad=self.alignment_yaw,
         )
 
     def summarize(self) -> dict:
@@ -344,7 +358,7 @@ def _print_summary(summary: dict, gt_guard: GroundTruthGuard) -> None:
     )
     for name, scan in summary["trajectory"].items():
         if scan is None:
-            print(f"  {name:10s} 轨迹时移：样本不足")
+            print(f"  {name:10s} 轨迹时移：样本不足、覆盖有缺口或有效位移不足 0.10 m")
             continue
         print(
             f"  {name:10s} 轨迹时移：δ=0 RMS={scan.zero_shift.fixed_rms_m:.4f} m；"
@@ -400,7 +414,7 @@ def _check(summary: dict, gt_guard: GroundTruthGuard) -> list[str]:
 
     for name, scan in summary["trajectory"].items():
         if scan is None:
-            failures.append(f"{name} 的轨迹样本不足，无法判定 header 时移")
+            failures.append(f"{name} 的轨迹样本/覆盖不足或有效位移不足 0.10 m，无法判定 header 时移")
             continue
         if has_material_nonzero_time_shift(
             scan,
@@ -435,6 +449,7 @@ def main() -> int:
     try:
         node.run()
         summary = node.summarize()
+        print(f'命令前坐标朝向对齐：{node.alignment_yaw:+.6f} rad（不使用运动轨迹拟合）')
         _print_summary(summary, node.gt_guard)
         failures = _check(summary, node.gt_guard)
         if failures:

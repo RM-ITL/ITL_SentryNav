@@ -45,6 +45,7 @@ from nav_msgs.msg import Odometry
 from rclpy.qos import qos_profile_sensor_data
 from sentry_interfaces.msg import SensorHealth
 from sentry_simulation.ground_truth_guard import GroundTruthGuard
+from sentry_simulation.gate_window import stable_gate_status
 
 READY_TIMEOUT_S = 90.0
 COMMAND_RATE_HZ = 30.0
@@ -62,6 +63,8 @@ class GateVerifier:
         self.gate_status = None
         self.gate_out: list[Twist] = []
         self.capture = False
+        self.drive_statuses = []
+        self.drive_end = 0.
 
         self.gate_in: list[Twist] = []
         self.gt_guard = GroundTruthGuard(node)
@@ -77,9 +80,14 @@ class GateVerifier:
         node.create_subscription(
             SensorHealth,
             "/safety_gate/status",
-            lambda msg: setattr(self, "gate_status", msg),
+            self._on_status,
             10,
         )
+
+    def _on_status(self, msg):
+        self.gate_status = msg
+        if self.capture:
+            self.drive_statuses.append((time.monotonic(), msg.healthy and not msg.degraded, msg.diagnostic))
 
     def _on_gt(self, msg: Odometry) -> None:
         # ⚠ 本判据对陈旧真值**最敏感**：阶段 2 断言"真值位移 = 0"，而 bridge 断开后的
@@ -126,8 +134,10 @@ class GateVerifier:
         start = self.gt
         self.gate_in.clear()
         self.gate_out.clear()
+        self.drive_statuses.clear()
         self.capture = True
         self.spin_for(DRIVE_S, cmd)
+        self.drive_end = time.monotonic()
         self.capture = False
         self.spin_for(SETTLE_S, None)
         end = self.gt
@@ -152,11 +162,14 @@ def main() -> int:
             return 2
 
         verifier.spin_for(GATE_REACT_S, (0.0, 0.0))
-        status = verifier.gate_status
+        moved, peak_in, peak_out = verifier.drive_and_measure((0.4, 0.0))
+        try:
+            status = stable_gate_status(verifier.drive_statuses, verifier.drive_end)
+        except ValueError as error:
+            print(f"INVALID: {error}")
+            return 2
         bypassed = status.diagnostic.startswith("disabled_bypass")
         injected = "bridge:" in status.diagnostic
-
-        moved, peak_in, peak_out = verifier.drive_and_measure((0.4, 0.0))
         print(
             f"gate healthy={status.healthy}  diagnostic={status.diagnostic}\n"
             f"  门输入峰值 = {peak_in:.3f} m/s\n"
