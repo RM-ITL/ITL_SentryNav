@@ -56,7 +56,7 @@ def generate_launch_description() -> LaunchDescription:
         "mid360_self_filter", default_value="configured",
         choices=["configured", "off", "chassis_520", "chassis_520_near"],
         description="configured: follow Point-LIO YAML; off: disable; chassis_520: measured chassis envelope; "
-                    "chassis_520_near: opt-in 0.55 m near-ring cylinder, same height band.",
+                    "chassis_520_near: 0.55 m near-ring cylinder, same height band; first-trial default.",
     )
     declare_lidar_mount = DeclareLaunchArgument(
         "lidar_mount", default_value="legacy", choices=["legacy", "inverted_520"],

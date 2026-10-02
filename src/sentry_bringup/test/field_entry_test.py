@@ -53,6 +53,8 @@ def test_trial_records_and_launches_selected_mid360_quality_rule(tmp_path, mode,
                            mid360_tag_filter=policy)
     assert plan['配置']['mid360_tag_filter'] == policy
     assert 'mid360_tag_filter:='+policy in plan['启动']
+    assert plan['配置']['mid360_self_filter'] == 'chassis_520_near'
+    assert 'mid360_self_filter:=chassis_520_near' in plan['启动']
 
 
 def test_mid360_quality_cli_default_override_and_typo():
@@ -79,15 +81,18 @@ def test_trial_records_and_launches_selected_self_filter(tmp_path, mode, profile
     assert plan['配置']['lidar_mount'] == 'inverted_520'
 
 
-def test_self_filter_cli_default_off_and_invalid_value():
+def test_self_filter_cli_default_overrides_and_invalid_value():
     command = [sys.executable, str(REPO/'scripts/new_sentry_trial.py'), 'mapping',
                '--world', 'trial_self_filter_cli_test', '--robot-radius', '.22', '--dry-run']
-    for options, expected in [([], 'chassis_520'), (['--mid360-self-filter', 'off'], 'off'),
+    for options, expected in [([], 'chassis_520_near'), (['--mid360-self-filter', 'off'], 'off'),
+                              (['--mid360-self-filter', 'chassis_520'], 'chassis_520'),
+                              (['--mid360-self-filter', 'configured'], 'configured'),
                               (['--mid360-self-filter', 'chassis_520_near'], 'chassis_520_near')]:
         result = subprocess.run(command+options, text=True, capture_output=True)
         assert result.returncode == 0, result.stderr
         plan = json.loads(result.stdout)
         assert plan['配置']['mid360_self_filter'] == expected
+        assert 'mid360_self_filter:='+expected in plan['启动']
         assert plan['配置']['robot_radius'] == '0.22'
     result = subprocess.run(command+['--mid360-self-filter', 'unknown'], text=True, capture_output=True)
     assert result.returncode == 2

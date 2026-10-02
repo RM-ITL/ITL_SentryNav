@@ -19,6 +19,7 @@ from readiness_summary import failures, format_failures
 REPO = Path(__file__).resolve().parents[1]
 MID360_TAG_FILTERS = ('legacy', 'reject_adhesion', 'strict')
 MID360_SELF_FILTERS = ('configured', 'off', 'chassis_520', 'chassis_520_near')
+DEFAULT_MID360_SELF_FILTER = 'chassis_520_near'
 
 
 def example_commands():
@@ -28,7 +29,7 @@ def example_commands():
 
 
 def make_plan(mode, world, radius, device, root=REPO, mid360_tag_filter='strict',
-              mid360_self_filter='chassis_520'):
+              mid360_self_filter=DEFAULT_MID360_SELF_FILTER):
     root = Path(root).resolve()
     map_evidence = None
     if mid360_tag_filter not in MID360_TAG_FILTERS:
@@ -244,8 +245,8 @@ def main():
     parser.add_argument('--device', default='/dev/gimbal', help='导航串口设备')
     parser.add_argument('--mid360-tag-filter', choices=MID360_TAG_FILTERS, default='strict',
                         help='MID360 质量规则；默认 strict，legacy 恢复旧规则；切换须重启本次栈')
-    parser.add_argument('--mid360-self-filter', choices=MID360_SELF_FILTERS, default='chassis_520',
-                        help='自车过滤；默认 chassis_520（底盘高21cm、半径0.361m）；chassis_520_near 同高度带、半径0.55m（试验用，近身圈内低矮真实物也会被删）；off 关闭；切换须重启')
+    parser.add_argument('--mid360-self-filter', choices=MID360_SELF_FILTERS, default=DEFAULT_MID360_SELF_FILTER,
+                        help='自车过滤；默认 chassis_520_near（半径0.55m、雷达坐标z=0.310..0.520m，圈内低矮真实物也会被删）；chassis_520 切回同高度带、半径0.361m；off 关闭；切换须重启')
     parser.add_argument('--startup-timeout', type=float, default=60, help='启动预检超时秒数')
     parser.add_argument('--dry-run', action='store_true', help='只校验和显示配置，不连接设备')
     args = parser.parse_args()

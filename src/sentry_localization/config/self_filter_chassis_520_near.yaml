@@ -1,7 +1,9 @@
-# Opt-in near-ring profile for the current vehicle, inverted_520 only. Not a default.
+# Default first-trial near-ring profile for the current vehicle, inverted_520 only.
+# Generic launch keeps configured/YAML behavior; first-trial selects this profile.
 # Same height band as chassis_520 (LiDAR origin 520 mm above ground, +Z down:
 # ground..chassis top 210 mm -> z=0.520..0.310 m), radius widened to 0.55 m.
-# The 2026-09-26/27 Point-LIO -> terrain replays motivated this candidate.
+# The 2026-09-26/27 Point-LIO -> terrain replays motivated this profile.
+# Used in 2026-09-28 field navigation; selected as first-trial default on 2026-10-02.
 # The cube bag also contains a real nearby object; it is not an empty-floor sample.
 # Terrain replay reductions do not establish costmap, navigation or obstacle safety.
 # Offline replay and analysis:
