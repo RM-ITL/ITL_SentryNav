@@ -54,6 +54,45 @@ def test_only_the_active_lifecycle_state_passes_start_gate():
         assert result.returncode == expected, (state, result.stdout, result.stderr)
 
 
+def test_ros_query_kills_a_process_that_ignores_term(tmp_path):
+    """DDS/rclpy 退出卡住时，查询仍须有界返回，并释放输出管道。"""
+    fake_ros2 = tmp_path / "ros2"
+    fake_ros2.write_text(
+        f"#!{sys.executable}\n"
+        "import signal, time\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "print('query entered', flush=True)\n"
+        "time.sleep(60)\n",
+        encoding="utf-8",
+    )
+    fake_ros2.chmod(0o755)
+    start = time.monotonic()
+    result = _run_sourced(
+        f'PATH={shlex.quote(str(tmp_path))}:"$PATH"\n'
+        'ros_query 0.5 lifecycle get --no-daemon /controller_server | cat',
+        timeout=8.0,
+    )
+    assert result.returncode == 137, (result.stdout, result.stderr)
+    assert "query entered" in result.stdout
+    assert time.monotonic() - start < 7.0
+
+
+def test_cleaner_does_not_treat_failed_node_query_as_empty_graph(tmp_path):
+    fake_ros2 = tmp_path / "ros2"
+    fake_ros2.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    fake_ros2.chmod(0o755)
+    result = _run_sourced(
+        f"source {shlex.quote(str(_clean_script()))}\n"
+        f'PATH={shlex.quote(str(tmp_path))}:"$PATH"\n'
+        'SIM_SESSION_SCOPED=false\n'
+        'matching_pids() { :; }\n'
+        'check_sim_clean'
+    )
+    assert result.returncode != 0, (result.stdout, result.stderr)
+    assert "无法确认零残留" in result.stderr
+    assert "PASS" not in result.stdout
+
+
 def test_first_run_creates_recording_root_before_df(tmp_path):
     root = tmp_path / "missing" / "recording_sessions"
     assert not root.exists()
@@ -407,3 +446,21 @@ def test_start_state_is_persisted_before_wait_windows_and_qos_fallback_is_real()
 
     # 默认模式必须明确叫瘦身，不能再次声称“全话题”。
     assert "| bag（全话题 + /rosout）" not in source
+
+
+def test_start_forwards_self_filter_and_rejects_invalid_combinations_before_ros():
+    source = (_script().parent / "recording" / "start.sh").read_text(encoding="utf-8")
+    launch_at = source.index("ros2 launch sentry_simulation simulation_bringup.launch.py")
+    assert '"mid360_self_filter:=${self_filter}"' in source[launch_at:launch_at + 400]
+    assert "mid360_self_filter:=${self_filter}" in source[source.index("SESSION.md"):]
+
+    for args, message in (
+        ("--mid360-self-filter chassis_520_near", "只适用于 --lidar-mount inverted_520"),
+        ("--mid360-self-filter chassis_520 --lidar-mount legacy", "只适用于 --lidar-mount inverted_520"),
+        ("--mid360-self-filter bogus --lidar-mount inverted_520", "只能是 configured"),
+        ("--mid360-self-filter", "缺少参数"),
+    ):
+        # setup_ros 被替换为失败桩：若校验没有先于它执行，返回码会变成 97。
+        result = _run_sourced(f"setup_ros() {{ return 97; }}\ndo_start {args}")
+        assert result.returncode == 2, (args, result.returncode, result.stderr)
+        assert message in result.stdout + result.stderr, (args, result.stderr)

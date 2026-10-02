@@ -32,8 +32,9 @@
   4. LIO 位移与真值位移的偏差有界（排除"Point-LIO 在旋转下漂飞但 Nav2 碰巧到点"）
 
 坐标系说明（2026-08-28 修）：LIO 世界系（odom）与 Gazebo 世界系不一定对齐
-（倒置安装下差约 90°，yaw 不可观）。判据 4 的位移对照与障碍净空先把两侧旋到
-同一坐标系（旋转量取 /odom 的锁定 yaw，即 T_odom<-world）；goal 保持 odom 系
+（倒置安装下差约 90°，yaw 不可观）。判据 4 的位移对照先把两侧旋到同一坐标系
+（旋转量取 /odom 的锁定 yaw，即 T_odom<-world）；接触判据只用 Gazebo 真值包络
+（footprint_clearance），不依赖被测 LIO 轨迹；goal 保持 odom 系
 语义（世界对称，判据不依赖方向）。旧实现跨系直接比，倒置下把正确的 3 m 位移
 判成 ~4.2 m（√2 放大）假红。
 
@@ -61,6 +62,7 @@ from nav2_msgs.action import NavigateToPose
 from nav_msgs.msg import Odometry
 from rclpy.action import ActionClient
 from rclpy.qos import qos_profile_sensor_data
+from sentry_simulation import footprint_clearance
 from sentry_simulation.ground_truth_guard import GroundTruthGuard
 from std_msgs.msg import Float64
 
@@ -99,13 +101,7 @@ RATE_MEASURE_SKIP_S = 2.0
 
 NAV_TIMEOUT_S = 120.0      # 自旋下 MPPI 收敛可能变慢，比 nav_loop 的 90 s 放宽
 SERVER_WAIT_S = 30.0
-
-# 已知障碍（与 verify_nav_loop 一致）。
-OBSTACLES = [
-    ("obstacle_low", 2.0, 1.6, 0.30),
-    ("obstacle_mid", 0.0, 2.0, 0.30),
-    ("obstacle_tall", -2.5, 0.0, 0.30),
-]
+# 世界障碍与车体外包见 sentry_simulation/footprint_clearance.py（与 verify_nav_loop 一致）。
 
 
 def _yaw_from_quaternion(q) -> float:
@@ -165,8 +161,12 @@ class SpinNavVerifier:
     def _on_ground_truth(self, msg: Odometry) -> None:
         self._gt_guard.observe(msg)
         yaw = _yaw_from_quaternion(msg.pose.pose.orientation)
-        now_s = self._node.get_clock().now().nanoseconds * 1e-9
-        if self._last_gt_yaw is not None:
+        # 角速度和轨迹覆盖必须使用测量戳；一批延迟消息快速到达不能掩盖真值断档。
+        stamp_s = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+        if self._last_gt_yaw is None:
+            # 展开后的 yaw 仍须保留世界系初始方向：相对零角只能用于角增量，不能画车体外包。
+            self._gt_yaw_accum = yaw
+        else:
             delta = yaw - self._last_gt_yaw
             # 解缠绕：相邻样本角速度远小于 π（20 Hz 采样、目标 2 rad/s → 每步 ~0.1 rad）。
             while delta > math.pi:
@@ -176,7 +176,7 @@ class SpinNavVerifier:
             self._gt_yaw_accum += delta
         self._last_gt_yaw = yaw
         pos = msg.pose.pose.position
-        self._gt_samples.append((now_s, pos.x, pos.y, self._gt_yaw_accum))
+        self._gt_samples.append((stamp_s, pos.x, pos.y, self._gt_yaw_accum))
 
     def _on_odom(self, msg: Odometry) -> None:
         self._odom_yaw = _yaw_from_quaternion(msg.pose.pose.orientation)
@@ -277,17 +277,6 @@ class SpinNavVerifier:
 
     def ground_truth_check(self) -> tuple[bool, str]:
         return self._gt_guard.check()
-
-    def min_obstacle_clearance(self, poses: list) -> tuple:
-        worst = (None, float("inf"))
-        for name, ox, oy, _ in OBSTACLES:
-            closest = min(
-                (math.hypot(x - ox, y - oy) for x, y in poses),
-                default=float("inf"),
-            )
-            if closest < worst[1]:
-                worst = (name, closest)
-        return worst
 
 
 def main() -> int:
@@ -416,21 +405,13 @@ def main() -> int:
     deviation = verifier.displacement_deviation()
     chassis_wz = verifier.chassis_angular_median()
     nonzero, total = verifier.cmd_vel_stats
-    # TF 轨迹在 odom 系，障碍在世界系：先把轨迹旋到世界系再比净空（倒置下两系
-    # 差约 90°，跨系直接比无意义；legacy 下旋转量为 0，行为不变）。
+    # 接触用 Gazebo 真值（世界系，含底盘 yaw）判定：不能拿被测 LIO 的 TF 轨迹证明
+    # "没撞"，旧实现那样做还丢了 odom 原点的平移。底盘在转，包络朝向随真值 yaw 变。
     odom_yaw = verifier.odom_world_yaw()
-    if odom_yaw is not None:
-        cos_w, sin_w = math.cos(-odom_yaw), math.sin(-odom_yaw)
-        poses = [
-            (cos_w * x - sin_w * y, sin_w * x + cos_w * y)
-            for _, x, y in verifier.tf_samples
-        ]
-    else:
-        poses = [(x, y) for _, x, y in verifier.tf_samples]
-    worst_name, worst_clearance = verifier.min_obstacle_clearance(poses)
-    required_clearance = next(
-        (r for n, _, _, r in OBSTACLES if n == worst_name), 0.30
-    )
+    worst_name, sampled_gap, interpolated_gap = footprint_clearance.min_clearance(
+        [(x, y, yaw) for _, x, y, yaw in verifier.gt_samples])
+    gt_sample_gap_s = footprint_clearance.max_sample_gap_s(
+        [stamp for stamp, _, _, _ in verifier.gt_samples])
 
     gt_final = verifier.gt_samples[-1] if verifier.gt_samples else None
     total_yaw = verifier.gt_samples[-1][3] - verifier.gt_samples[0][3] if verifier.gt_samples else 0.0
@@ -452,7 +433,7 @@ def main() -> int:
     if odom_yaw is not None:
         print(
             f"T_odom<-world yaw    = {math.degrees(odom_yaw):+.1f} deg"
-            "（位移/净空对照已统一坐标系）"
+            "（位移对照已统一坐标系；接触只用真值）"
         )
     print(f"distance to goal      = {goal_dist:.3f} m  (tolerance {GOAL_XY_TOLERANCE})")
     if deviation is not None:
@@ -469,8 +450,17 @@ def main() -> int:
             f"TF failure kinds       = {verifier.tf_failure_kinds} "
             f"(其中首次成功之后 {verifier.tf_failure_after_first_ok()} 次)"
         )
-    print(f"closest obstacle      = {worst_name} at {worst_clearance:.3f} m (min {required_clearance})")
+    if worst_name is None:
+        print("footprint gap         = 无真值样本，无法计算")
+    else:
+        print(
+            f"footprint gap         = {worst_name}：采样最小 {sampled_gap:.3f} m，"
+            f"插值下界 {interpolated_gap:.3f} m（须 > 0）"
+        )
+    print(f"gt sample gap         = {gt_sample_gap_s:.3f} s（上限 {footprint_clearance.MAX_SAMPLE_GAP_S}）")
     print(f"action status         = {action_status if action_status is not None else 'timeout'}")
+
+    print("接触范围：仅真值采样及线性插值轨迹；不证明采样之间的真实物理运动无碰撞。")
 
     failures = []
 
@@ -526,11 +516,19 @@ def main() -> int:
     elif nonzero == 0:
         failures.append("cmd_vel_sim 全程零速：TF 在旋转下不可用会让 adapter 按失效语义归零。")
 
-    # 障碍净空（与 verify_nav_loop 同判据）。
-    if worst_clearance < required_clearance:
+    # 接触（与 verify_nav_loop 同判据）：真值包络到世界箱体的插值最小间隙必须 > 0。
+    # 真值缺失或有缺口时同样不能通过（本判据沿用"真值不可用即失败"的约定）。
+    if worst_name is None:
+        failures.append("没有真值样本，接触判据无法判定。")
+    elif gt_sample_gap_s > footprint_clearance.MAX_SAMPLE_GAP_S:
         failures.append(
-            f"与 {worst_name} 的最近距离 {worst_clearance:.3f} m 小于安全阈值"
-            f" {required_clearance}。"
+            f"真值样本最大间隔 {gt_sample_gap_s:.3f} s > {footprint_clearance.MAX_SAMPLE_GAP_S} s，"
+            "中间轨迹未被观测，接触判据无法判定。"
+        )
+    elif interpolated_gap <= 0.0:
+        failures.append(
+            f"车体外包与 {worst_name} 的插值最小间隙 {interpolated_gap:.3f} m <= 0"
+            f"（采样最小 {sampled_gap:.3f} m）。"
         )
 
     node.destroy_node()

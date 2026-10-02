@@ -1,4 +1,6 @@
 #include <gtest/gtest.h>
+#include <array>
+#include <utility>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -165,6 +167,94 @@ TEST(SelfFilter, FiniteCylindersRespectHeightBoundariesAndUnionWithBoxes)
   EXPECT_FLOAT_EQ(result->points[0].intensity, 3);
   EXPECT_FLOAT_EQ(result->points[1].intensity, 4);
   EXPECT_FLOAT_EQ(result->points[2].intensity, 7);
+}
+
+namespace
+{
+std::vector<std::array<float, 3>> chassis_probe_points()
+{
+  // 8 个方位 × 半径 {0.33, 0.40, 0.50, 0.60} × LiDAR 系 z {0.42, 0.51, 0.58}，
+  // 全部在 0.5 m 球形盲区之外（最小斜距 hypot(0.33, 0.42) = 0.534），只由自车过滤决定去留。
+  // 期望删除：0.361 圆柱删 r=0.33 且 z 在带内的 8×1×2=16 点；0.55 圆柱删 r<=0.50 的 8×3×2=48 点。
+  std::vector<std::array<float, 3>> points{{3.0F, 0.0F, 0.0F}};
+  for (int step = 0; step < 8; ++step) {
+    const double yaw = step * 2 * std::acos(-1) / 8;
+    for (const double radius : {.33, .40, .50, .60}) {
+      for (const double z : {.42, .51, .58}) {
+        points.push_back({static_cast<float>(radius * std::cos(yaw)),
+          static_cast<float>(radius * std::sin(yaw)), static_cast<float>(z)});
+      }
+    }
+  }
+  return points;
+}
+
+sensor_msgs::msg::PointCloud2::SharedPtr make_velodyne_cloud(
+  const std::vector<std::array<float, 3>> & xyz)
+{
+  pcl::PointCloud<velodyne_ros::Point> cloud;
+  for (size_t i = 0; i < xyz.size(); ++i) {
+    velodyne_ros::Point point;
+    point.x = xyz[i][0];
+    point.y = xyz[i][1];
+    point.z = xyz[i][2];
+    point.intensity = static_cast<float>(i);
+    point.time = static_cast<float>(1e-6 * (i + 1));  // 与 sim_cloud_adapter 一样给出逐点时间
+    point.ring = 0;
+    cloud.push_back(point);
+  }
+  auto msg = std::make_shared<sensor_msgs::msg::PointCloud2>();
+  pcl::toROSMsg(cloud, *msg);
+  return msg;
+}
+
+std::vector<std::array<float, 3>> xyz_of(const PointCloudXYZI & cloud)
+{
+  std::vector<std::array<float, 3>> out;
+  for (const auto & point : cloud.points) {out.push_back({point.x, point.y, point.z});}
+  return out;
+}
+}  // namespace
+
+TEST(SelfFilter, VelodynePathRejectsTheSamePointsAsCustomMsgForBothChassisPresets)
+{
+  // 仿真 Point-LIO 走 VELO16 PointCloud2 分支，实车走 CustomMsg。同一几何输入下两条路径
+  // 删掉的点必须一致，否则仿真里对 chassis_520 / chassis_520_near 的任何 A/B 都无效。
+  const auto xyz = chassis_probe_points();
+  auto custom = make_self_filter_cloud();
+  append_point(custom, 9, 0, 0);  // CustomMsg 路径历史上跳过第 0 点；占位保持输入对齐。
+  for (const auto & p : xyz) {append_point(custom, p[0], p[1], p[2]);}
+  const auto velodyne = make_velodyne_cloud(xyz);
+
+  // 两个预设的数值见 sentry_localization/config/self_filter_chassis_520{,_near}.yaml。
+  const std::vector<std::pair<std::vector<double>, size_t>> presets{
+    {{0, 0, .361, .310, .520}, 16}, {{0, 0, .55, .310, .520}, 48}};
+  for (const auto & [cylinder, expected_rejected] : presets) {
+    Preprocess avia;
+    avia.set(false, AVIA, .5, 1);
+    avia.N_SCANS = 4;
+    Preprocess velo;
+    velo.set(false, VELO16, .5, 1);
+    velo.N_SCANS = 32;
+    velo.time_unit = SEC;
+
+    PointCloudXYZI::Ptr unfiltered(new PointCloudXYZI);
+    velo.process(velodyne, unfiltered);
+    avia.set_self_filter(true, {}, cylinder, rclcpp::get_logger("test"));
+    velo.set_self_filter(true, {}, cylinder, rclcpp::get_logger("test"));
+    PointCloudXYZI::Ptr from_custom(new PointCloudXYZI);
+    PointCloudXYZI::Ptr from_velodyne(new PointCloudXYZI);
+    avia.process(custom, from_custom);
+    velo.process(velodyne, from_velodyne);
+
+    ASSERT_EQ(unfiltered->size(), xyz.size()) << "probe points must all pass the blind gate";
+    ASSERT_EQ(xyz_of(*from_velodyne), xyz_of(*from_custom)) << "radius " << cylinder[2];
+    EXPECT_EQ(from_velodyne->size(), xyz.size() - expected_rejected) << "radius " << cylinder[2];
+    for (const auto & point : from_velodyne->points) {
+      const bool in_band = point.z >= cylinder[3] && point.z <= cylinder[4];
+      EXPECT_FALSE(in_band && std::hypot(point.x, point.y) <= cylinder[2]);
+    }
+  }
 }
 
 TEST(SelfFilter, GeometryAfterStrideDoesNotReselectPointsAndFullyRejectedScanIsEmpty)

@@ -8,6 +8,7 @@
 # 用法：
 #   ./scripts/run_with_recording.sh start [--rviz] [--gui] [--note TEXT]
 #       [--world WORLD] [--profile PROFILE] [--full] [--lidar-mount MOUNT]
+#       [--mid360-self-filter configured|off|chassis_520|chassis_520_near]
 #   ./scripts/run_with_recording.sh status
 #   ./scripts/run_with_recording.sh stop
 #
@@ -65,6 +66,14 @@ c_err() { printf '\033[1;31m[rec]\033[0m %s\n' "$*" >&2; }
 is_nav2_active_state() {
   # inactive 也包含 active，不能用子串判断生命周期是否已经激活。
   [[ "$1" =~ ^[[:space:]]*active[[:space:]]+\[3\][[:space:]]*$ ]]
+}
+
+ros_query() {
+  # rclpy/DDS 退出也可能卡住；只发 TERM 的 timeout 并不保证返回。
+  # 仅用于只读查询，录制器仍由 stop_managed_pid 先 INT/flush。
+  local duration="$1"
+  shift
+  timeout --kill-after=2s "${duration}" ros2 "$@"
 }
 
 setup_ros() {

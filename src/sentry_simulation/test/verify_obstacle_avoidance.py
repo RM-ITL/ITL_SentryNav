@@ -16,14 +16,17 @@ VelocityControl 后横移可用，绕障才有意义。
     起点 ≈ (0, -0.15)          障碍 obstacle_mid (0, 2.0)，0.4×0.4×0.9
     目标   (0, 4.0)            —— 起点到目标的直线正穿障碍中心
 
-    车 robot_radius 0.25，障碍半宽 0.2 => 几何上至少要横向让开 0.45 m。
+    仿真车外包 0.44×0.36（footprint_clearance），障碍半宽 0.2 => 侧向让开不接触至少 0.42 m。
 
 四条判据缺一不可，每条都对应一种"看起来成功其实没绕"的假通过：
 
   1. 到达目标            —— 撞停在障碍前会失败
   2. 横向绕行量下限      —— 直穿过去（障碍没进 costmap）会失败
-  3. 全程净空下限        —— 贴着障碍蹭过去会失败
+  3. 采样及插值轨迹未接触 —— 真值车体包络到世界箱体的插值最小间隙 > 0；侧擦、擦角都会失败
+                            （旧"车心到障碍中心 >= 0.40"只抓得到迎面撞）
   4. 路程超过直线一定量  —— 与 2 互补：捕捉"直线走 + 终点凑巧偏了"的情形
+
+退出码：0 通过；1 业务失败；2 试验无效（真值缺失、断流或样本缺口）。
 
 判据 2 是核心：没有它，"车到了目标"可以由"障碍根本没被看见、车直接开过去"满足
 （Ignition 里车会撞停，但若障碍恰好被高度门滤掉、又恰好碰撞体没挡住，就会假通过）。
@@ -53,6 +56,7 @@ from nav2_msgs.action import NavigateToPose
 from nav_msgs.msg import Odometry, Path
 from rclpy.action import ActionClient
 from rclpy.qos import qos_profile_sensor_data
+from sentry_simulation import footprint_clearance
 from sentry_simulation.ground_truth_guard import GroundTruthGuard
 from sentry_simulation.odom_world_transform import (
     derive_odom_from_world,
@@ -73,14 +77,10 @@ START_TOLERANCE_M = 0.5
 OBSTACLE_X = 0.0
 OBSTACLE_Y = 2.0
 OBSTACLE_HALF = 0.20
-ROBOT_RADIUS = 0.25
 
 GOAL_TOLERANCE_M = 0.35
-# 几何下限是 OBSTACLE_HALF + ROBOT_RADIUS = 0.45；取 0.30 作判据下限，留出
-# 定位误差与 MPPI 允许的贴近余量，但仍明显大于"直穿"时的 0。
+# 只区分"绕了"与"直穿"（直穿时为 0）；是否接触由判据 3 的包络间隙单独判定。
 MIN_LATERAL_DETOUR_M = 0.30
-# 车心到障碍中心的最小距离。低于 OBSTACLE_HALF + ROBOT_RADIUS 说明已经压到障碍上。
-MIN_CLEARANCE_M = 0.40
 SERVER_WAIT_S = 30.0
 NAV_TIMEOUT_S = 120.0
 
@@ -89,6 +89,9 @@ class AvoidanceVerifier:
     def __init__(self, node) -> None:
         self.node = node
         self.gt_poses: list[tuple[float, float]] = []
+        # 与 gt_poses 逐条对应：真值 yaw（包络朝向）与 header 戳（样本缺口检查）。
+        self.gt_yaws: list[float] = []
+        self.gt_stamps: list[float] = []
         self.latest_gt: Odometry | None = None
         self.latest_odom: Odometry | None = None
         self.plan: list[tuple[float, float]] | None = None
@@ -112,6 +115,15 @@ class AvoidanceVerifier:
         self.gt_guard.observe(msg)
         self.latest_gt = msg
         self.gt_poses.append((msg.pose.pose.position.x, msg.pose.pose.position.y))
+        q = msg.pose.pose.orientation
+        self.gt_yaws.append(yaw_from_quaternion(q.x, q.y, q.z, q.w))
+        self.gt_stamps.append(msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9)
+
+    def restart_track(self) -> None:
+        """只保留最后一条真值作为运动段起点。"""
+        self.gt_poses = self.gt_poses[-1:]
+        self.gt_yaws = self.gt_yaws[-1:]
+        self.gt_stamps = self.gt_stamps[-1:]
 
     def _on_odom(self, msg: Odometry) -> None:
         self.latest_odom = msg
@@ -185,10 +197,11 @@ def _max_lateral_offset(
     return worst
 
 
-def _min_clearance(poses: list[tuple[float, float]]) -> float:
+def _min_center_distance(poses: list[tuple[float, float]]) -> float | None:
+    """车心到障碍中心的最小距离：只作诊断打印，不参与判定。"""
     return min(
         (math.hypot(x - OBSTACLE_X, y - OBSTACLE_Y) for x, y in poses),
-        default=float("inf"),
+        default=None,
     )
 
 
@@ -220,8 +233,7 @@ def main() -> int:
                 "先重启 simulation_bringup 再跑。"
             )
             return 1
-        verifier.gt_poses.clear()
-        verifier.gt_poses.append(start)
+        verifier.restart_track()
 
         # 世界系目标 -> odom 系。LIO 世界系 yaw 不可观（倒置安装下当前 Rx(π) gauge
         # 与安装外参组合后实测差
@@ -249,7 +261,8 @@ def main() -> int:
         )
         print(
             f"障碍 obstacle_mid   = ({OBSTACLE_X:+.2f}, {OBSTACLE_Y:+.2f})"
-            f"  半宽 {OBSTACLE_HALF}，车半径 {ROBOT_RADIUS}"
+            f"  半宽 {OBSTACLE_HALF}，仿真车外包 "
+            f"{2 * footprint_clearance.ROBOT_HALF_X:.2f}×{2 * footprint_clearance.ROBOT_HALF_Y:.2f}"
         )
         print("起点->目标的直线正穿障碍中心，必须绕行。\n")
 
@@ -289,7 +302,10 @@ def main() -> int:
         straight = math.hypot(GOAL_X - start[0], GOAL_Y - start[1])
         travelled = _path_length(poses)
         detour = _max_lateral_offset(poses, start, (GOAL_X, GOAL_Y))
-        clearance = _min_clearance(poses)
+        center_distance = _min_center_distance(poses)
+        worst_box, sampled_gap, interpolated_gap = footprint_clearance.min_clearance(
+            [(x, y, yaw) for (x, y), yaw in zip(poses, verifier.gt_yaws)])
+        sample_gap_s = footprint_clearance.max_sample_gap_s(verifier.gt_stamps)
 
         print(f"final pose        = ({final[0]:+.3f}, {final[1]:+.3f})")
         print(f"distance to goal  = {distance:.3f} m  (tolerance {GOAL_TOLERANCE_M})")
@@ -298,52 +314,83 @@ def main() -> int:
         print(
             f"障碍段最大横向绕行= {detour:.3f} m  (min {MIN_LATERAL_DETOUR_M})"
         )
-        print(f"最小净空(车心-障碍)= {clearance:.3f} m  (min {MIN_CLEARANCE_M})")
+        print(
+            f"车心-障碍中心最小距离= {center_distance:.3f} m  （仅诊断）"
+            if center_distance is not None else "车心-障碍中心最小距离= 无样本"
+        )
+        print(
+            f"包络最小间隙      = {worst_box}：采样 {sampled_gap:.3f} m，插值下界 "
+            f"{interpolated_gap:.3f} m（须 > 0）"
+            if worst_box is not None else "包络最小间隙      = 无真值样本"
+        )
+        print(f"真值样本最大间隔  = {sample_gap_s:.3f} s（上限 {footprint_clearance.MAX_SAMPLE_GAP_S}）")
         print(f"action status     = {status if status is not None else 'timeout'}")
         if verifier.plan:
             print(f"首条全局路径点数  = {len(verifier.plan)}")
 
         print(f"ground truth      = {verifier.gt_guard.describe()}")
 
-        # 判据 0：真值必须仍在更新。下面四条全部基于真值轨迹，bridge 断开会让轨迹
-        # 停在断开那一刻，绕行量/净空按残缺轨迹算，可能反而更"漂亮"。
+        print("接触范围：仅真值采样及线性插值轨迹；不证明采样之间的真实物理运动无碰撞。")
+
+        # 判据 0：真值必须整段可信。下面四条全部基于真值轨迹，bridge 断开会让轨迹
+        # 停在断开那一刻，绕行量/净空按残缺轨迹算，可能反而更"漂亮"；这是试验无效，
+        # 不是业务失败，也绝不能是通过。
+        invalid: list[str] = []
         gt_ok, gt_why = verifier.gt_guard.check()
         if not gt_ok:
-            failures.append(gt_why)
+            invalid.append(gt_why)
+        if any(b < a for a, b in zip(verifier.gt_stamps, verifier.gt_stamps[1:])):
+            invalid.append("真值 header 戳回退，运动段轨迹不可比")
+        if sample_gap_s > footprint_clearance.MAX_SAMPLE_GAP_S:
+            invalid.append(
+                f"真值样本最大间隔 {sample_gap_s:.3f} s > {footprint_clearance.MAX_SAMPLE_GAP_S} s，"
+                "中间轨迹未被观测"
+            )
 
-        # 判据 1：到达目标。撞停在障碍前会失败。
+        # 判据 1a：Nav2 的结论不依赖真值，真值无效时仍按业务失败报告。
         if status != GoalStatus.STATUS_SUCCEEDED:
             failures.append(f"NavigateToPose 未成功（status={status}）")
-        if distance > GOAL_TOLERANCE_M:
-            failures.append(f"未到达目标（距 {distance:.3f} m > {GOAL_TOLERANCE_M}）")
 
-        # 判据 2（核心）：真的横向绕行过。没有这条，"直穿过去"也能满足判据 1。
-        if detour < MIN_LATERAL_DETOUR_M:
-            failures.append(
-                f"障碍附近横向只让开 {detour:.3f} m < {MIN_LATERAL_DETOUR_M} —— "
-                "车基本是直穿，说明障碍没进 costmap（先跑 verify_height_gate）"
-            )
+        # 以下判据都按真值轨迹计算；真值无效时一律跳过，交给 INVALID。
+        if not invalid:
+            # 判据 1b：到达目标。撞停在障碍前会失败。
+            if distance > GOAL_TOLERANCE_M:
+                failures.append(f"未到达目标（距 {distance:.3f} m > {GOAL_TOLERANCE_M}）")
 
-        # 判据 3：没有蹭到障碍。
-        if clearance < MIN_CLEARANCE_M:
-            failures.append(
-                f"车心一度距障碍中心仅 {clearance:.3f} m < {MIN_CLEARANCE_M}，"
-                "已压到障碍体上"
-            )
+            # 判据 2（核心）：真的横向绕行过。没有这条，"直穿过去"也能满足判据 1。
+            if detour < MIN_LATERAL_DETOUR_M:
+                failures.append(
+                    f"障碍附近横向只让开 {detour:.3f} m < {MIN_LATERAL_DETOUR_M} —— "
+                    "车基本是直穿，说明障碍没进 costmap（先跑 verify_height_gate）"
+                )
 
-        # 判据 4：绕行必然多走路。与判据 2 互补，捕捉"直线走 + 终点凑巧偏"的情形。
-        if travelled < straight * 1.03:
-            failures.append(
-                f"路程 {travelled:.3f} m 几乎等于直线 {straight:.3f} m，不像绕行"
-            )
+            # 判据 3：车体包络采样及插值轨迹未接触任何世界箱体（侧擦、擦角都算）。
+            if interpolated_gap is not None and interpolated_gap <= 0.0:
+                failures.append(
+                    f"车体外包与 {worst_box} 的插值最小间隙 {interpolated_gap:.3f} m <= 0"
+                    f"（采样最小 {sampled_gap:.3f} m），采样与插值轨迹无接触判据未通过"
+                )
+
+            # 判据 4：绕行必然多走路。与判据 2 互补，捕捉"直线走 + 终点凑巧偏"的情形。
+            if travelled < straight * 1.03:
+                failures.append(
+                    f"路程 {travelled:.3f} m 几乎等于直线 {straight:.3f} m，不像绕行"
+                )
 
         if failures:
             print("\nFAIL: 绕障判据未通过：")
             for failure in failures:
                 print(f"  - {failure}")
+            for item in invalid:
+                print(f"  - INVALID: {item}")
             return 1
+        if invalid:
+            print("\nINVALID: 真值不可信，绕行量/接触无法判定：")
+            for item in invalid:
+                print(f"  - {item}")
+            return 2
 
-        print("\nPASS: 车绕过了正挡在目标前的障碍，全程保持净空并到达目标")
+        print("\nPASS: 车绕过了正挡在目标前的障碍，真值包络采样及插值轨迹未接触世界箱体并到达目标")
         return 0
     finally:
         node.destroy_node()

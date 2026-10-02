@@ -624,7 +624,11 @@ void Preprocess::velodyne_handler(const sensor_msgs::msg::PointCloud2::SharedPtr
     // if (i % point_filter_num == 0 && !std::isnan(added_pt.x) && !std::isnan(added_pt.y) && !std::isnan(added_pt.z))
     double dist = added_pt.x * added_pt.x + added_pt.y * added_pt.y + added_pt.z * added_pt.z;
     {
-      if (dist > (blind * blind) && dist < (det_range * det_range)) {
+      // 与 avia_handler 同序：步长与盲区之后、体素之前做 LiDAR 系自车过滤。仿真点云走本
+      // 分支，此前不调用过滤，chassis_520/chassis_520_near 在仿真里形同虚设。
+      if (
+        dist > (blind * blind) && dist < (det_range * det_range) &&
+        !should_reject_by_self_filter(added_pt)) {
         pl_surf.points.push_back(added_pt);
       }
     }

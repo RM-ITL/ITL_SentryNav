@@ -236,7 +236,7 @@ print_matching_processes() {
 stop_ros_daemon() {
   # scoped stop 不能重置共享 ROS daemon，避免扰动另一会话的发现缓存。
   [[ "${SIM_SESSION_SCOPED}" == true ]] && return 0
-  timeout 10s ros2 daemon stop >/dev/null 2>&1 || true
+  timeout --kill-after=2s 10s ros2 daemon stop >/dev/null 2>&1 || true
 }
 
 node_list() {
@@ -246,7 +246,10 @@ node_list() {
   # 把旧节点返回给 ros2 node list；等待有限时间避免把正常清理误报为残留。
   local attempt
   for attempt in {1..10}; do
-    output="$(timeout 10s ros2 node list 2>/dev/null || true)"
+    if ! output="$(timeout --kill-after=2s 10s ros2 node list --no-daemon 2>/dev/null)"; then
+      printf 'FAIL: ROS 节点查询失败或超时，无法确认零残留。\n' >&2
+      return 1
+    fi
     output="$(printf '%s\n' "${output}" | sed '/^[[:space:]]*$/d')"
     if [[ -z "${output}" ]]; then
       return 0
@@ -273,7 +276,7 @@ check_sim_clean() {
   fi
 
   local nodes
-  nodes="$(node_list)"
+  nodes="$(node_list)" || return 1
   if [[ -n "${nodes}" ]]; then
     printf 'FAIL: 当前 ROS_DOMAIN_ID 下仍有节点：\n%s\n' "${nodes}" >&2
     return 1

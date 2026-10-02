@@ -5,6 +5,7 @@
 让仿真结论失去迁移价值。
 """
 
+import ast
 from pathlib import Path
 import runpy
 import xml.etree.ElementTree as ET
@@ -626,3 +627,51 @@ def test_gimbal_probe_reuses_motion_chain_and_real_cmd_vel_adapter():
     assert '"cmd_vel_adapter.launch.py"' in source
     assert '"output_cmd_vel_topic": "/cmd_vel_sim"' in source
     assert "TimerAction(period=14.0, actions=[cmd_vel_adapter])" in source
+
+
+def _declared_choices(source: str, name: str) -> tuple:
+    """返回 DeclareLaunchArgument(name, default_value=..., choices=[...]) 的 (default, choices)。"""
+    for node in ast.walk(ast.parse(source)):
+        if (isinstance(node, ast.Call) and getattr(node.func, "id", None) == "DeclareLaunchArgument"
+                and node.args and isinstance(node.args[0], ast.Constant)
+                and node.args[0].value == name):
+            keywords = {keyword.arg: keyword.value for keyword in node.keywords}
+            return (ast.literal_eval(keywords["default_value"]),
+                    ast.literal_eval(keywords["choices"]))
+    raise AssertionError(f"未声明 launch 参数 {name}")
+
+
+def _include_arguments(source: str, launch_file: str) -> dict:
+    """返回 include 某个 launch 文件时 launch_arguments 字典的 {键: 值源码}。"""
+    for node in ast.walk(ast.parse(source)):
+        if not (isinstance(node, ast.Call)
+                and getattr(node.func, "id", None) == "IncludeLaunchDescription"):
+            continue
+        if launch_file not in ast.unparse(node.args[0]):
+            continue
+        for keyword in node.keywords:
+            if keyword.arg == "launch_arguments":
+                mapping = keyword.value.func.value  # {...}.items()
+                return {ast.literal_eval(k): ast.unparse(v)
+                        for k, v in zip(mapping.keys, mapping.values)}
+    raise AssertionError(f"没有 include {launch_file}")
+
+
+def test_bringup_forwards_mount_and_self_filter_to_localization():
+    """仿真自车过滤必须走实车同一套 localization 预设与安装校验。
+
+    此前 simulation_bringup 既不声明 mid360_self_filter，也不把 lidar_mount 传给
+    localization：chassis_520/chassis_520_near 在仿真里无从开启，倒置车即使开了也会被
+    localization 以 legacy 默认挡下。
+    """
+    source = _bringup_source()
+    arguments = _include_arguments(source, "localization.launch.py")
+    assert arguments["lidar_mount"] == "lidar_mount"
+    assert arguments["mid360_self_filter"] == "LaunchConfiguration('mid360_self_filter')"
+
+    localization = (
+        _pkg_dir().parent / "sentry_localization" / "launch" / "localization.launch.py"
+    ).read_text(encoding="utf-8")
+    default, choices = _declared_choices(source, "mid360_self_filter")
+    assert default == "configured"
+    assert choices == _declared_choices(localization, "mid360_self_filter")[1]

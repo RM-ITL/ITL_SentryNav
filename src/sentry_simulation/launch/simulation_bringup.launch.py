@@ -9,8 +9,10 @@
   4. sisyphus_nav.sisyphus_bringup    —— terrain 障碍链 + Nav2
 
 刻意复用实车 launch 而不为仿真另写一套：仿真的价值全在于"跑的是实车那条链"。
-唯一的仿真专属件是 gazebo.launch.py 与 point_lio_mid360_simulation.yaml，后者只改
-输入接口（CustomMsg -> PointCloud2），状态估计参数与实车一致。
+仿真专属件是 gazebo.launch.py 与 point_lio_mid360_simulation.yaml。后者把输入接口改成
+PointCloud2（VELO16 分支：没有 MID360 tag 字段，tag 筛选不适用），并按仿真 IMU 物理量
+改了 satu_acc/acc_norm 等单位相关项，不是"只改接口"。自车过滤与实车同一套圆柱判定，
+由 mid360_self_filter 透传给 localization。
 
     ros2 launch sentry_simulation simulation_bringup.launch.py
     ros2 launch sentry_simulation simulation_bringup.launch.py headless:=false use_rviz:=true
@@ -75,6 +77,10 @@ def generate_launch_description() -> LaunchDescription:
             "use_sim_time": "true",
             # 仿真没有先验 PCD，用 lio_only 发恒等 map->odom。
             "localization_mode": "lio_only",
+            # 显式透传，不依赖 include 作用域泄漏：chassis_520/chassis_520_near 的
+            # 安装校验与圆柱参数都在 localization.launch.py 里，与实车同一实现。
+            "lidar_mount": lidar_mount,
+            "mid360_self_filter": LaunchConfiguration("mid360_self_filter"),
             "point_lio_cfg": PathJoinSubstitution(
                 [
                     FindPackageShare("sentry_localization"),
@@ -245,6 +251,15 @@ def generate_launch_description() -> LaunchDescription:
                     " legacy=老哨兵；inverted_520=新哨兵当前倒置标称（点云原点离地"
                     " 520 mm、IMU 离地 0.56412）。高度有 SW 与带载尺量依据；方向、"
                     "水平偏置与随动关系仍待现场确认。"
+                ),
+            ),
+            DeclareLaunchArgument(
+                "mid360_self_filter",
+                default_value="configured",
+                choices=["configured", "off", "chassis_520", "chassis_520_near"],
+                description=(
+                    "透传给 localization 的 Point-LIO 自车过滤预设；configured 跟随仿真 YAML"
+                    "（默认关闭）。chassis_520/chassis_520_near 只允许 lidar_mount:=inverted_520。"
                 ),
             ),
             DeclareLaunchArgument("sim_point_time_span_s", default_value="0.000001"),

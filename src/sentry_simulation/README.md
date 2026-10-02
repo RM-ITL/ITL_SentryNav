@@ -99,6 +99,12 @@ Mid360 扫描。历史默认的 `0.1 s` 会把 LIO 输出人为推到快照之�
 完整启动、分终端调试、录制会话、零残留门禁和所有判据命令只维护在
 `docs/guide/01-仿真验证.md`；本文只记录包的设计与证据，避免命令副本漂移。
 
+本机出现输入点云/IMU 持续发布而 Point-LIO 不初始化时，可显式选用
+`config/fastdds_udp_loopback.xml` 排查 Fast DDS 共享内存传输路径。它仅允许回环 UDP，
+需同时设 `ROS_LOCALHOST_ONLY=0`，否则 Humble 的 localhost-only 设置会补回共享内存传输。
+配置不默认加载，不适用于与实车跨机通信；具体环境与恢复步骤见上述指南。
+录制管理器的只读 ROS 查询在 TERM 后最多再等 2 秒便强制退出；节点查询失败不能当作零残留。
+
 全链入口是 `simulation_bringup.launch.py`。它把 `lidar_mount` 同时传给 Gazebo SDF 与
 RSP URDF；独立 `sisyphus_bringup.launch.py` 也支持该参数，但只在其内部 RSP 开启时生效。
 默认 `drive_profile=force`；`velocity` 只用于历史兼容/非物理负例。调试 `inverted_520` 时，
@@ -383,6 +389,14 @@ wall 预算会假超时，脚本内部已用仿真时钟）。
 （撞停/直穿/贴蹭/终点凑巧偏移）。实测绕行 0.758 m、净空 0.738 m、
 路程 4.437 vs 直线 4.000。使用说明见 `docs/guide/01-仿真验证.md` 判据四。
 
+2026-10-01 起，`verify_nav_loop`/`verify_obstacle_avoidance`/`verify_spin_nav` 的"没撞"改为
+**真值车体外包到世界箱体的采样间隙与线性插值下界**（`footprint_clearance.py`，须 > 0），
+替代车心到障碍中心距离（0.40/0.30 阈值只抓得到迎面撞，侧擦/擦角/长墙都漏）。
+下界只约束首末样本之间的线性位置/匀速转角插值，不能证明未观测的真实物理轨迹无碰撞。
+真值缺失、断流、测量戳非有限/不严格递增或样本间隔 > 0.2 s 时 nav_loop/obstacle 退出码为 2
+（试验无效），不再 WARN 后 PASS。spin 使用测量戳检查覆盖，并保留初始世界朝向绘制外包。
+上面 0.738 m 是旧口径的车心距，不是包络间隙。
+
 ### 其余健壮性/一致性判据
 
 `verify_safety_gate`（两个独立启动，分别验证健康放行与启动即缺 bridge 时不运动）、
@@ -402,8 +416,13 @@ wall 预算会假超时，脚本内部已用仿真时钟）。
   时间戳。`sim_cloud_adapter` 只补 `1 us` 的伪逐点时间来选择 Point-LIO 的正确解析路径，
   不复现扫描图样；Point-LIO 在实车订阅 `/sensor/mid360/lidar` 的 `CustomMsg` 以保留逐点时间，
   仿真只能喂 `PointCloud2`（`lidar_type: 2`，走 `velodyne_handler`）。
-- 该分支**不执行** MID360 tag 筛选和自车过滤（二者只在 Livox CustomMsg 路径调用），所以近身伪点云、
-  strict/legacy、`chassis_520(_near)` 的效果都不能用仿真验证。
+- 该分支没有 MID360 tag 字段，**tag 筛选（strict/legacy）不适用**，tag=0x20 删真点、tag=0 鬼影
+  这类效应不能用仿真验证。自车过滤 2026-10-01 起在该分支与 CustomMsg 路径同一判定
+  （`self_filter_test` 钉住两路删点一致），`simulation_bringup`/`run_with_recording.sh start
+  --mid360-self-filter` 透传 `chassis_520(_near)`；仿真能验它的**几何删除**（圈内低物/细杆被删、
+  体素回落），不能验实车近场光学（混合回波、罩体挡光、鬼影统计）。
+- 仿真车体仍是 0.42×0.30 旧底盘（外包 0.44×0.36），不是实车 520×500；雷达 52° 下沿看不到车身，
+  仿真近场比实车干净。接触判据用 `sentry_simulation/footprint_clearance.py` 的仿真外包。
 - 仿真不启动 map_server，Nav2 选 `nav2_params_simulation.yaml`（全局 rolling、无 static_layer、
   `footprint_clearing_enabled: true`、`allow_unknown: true`）；实车 first-trial 是 terrain_static
   （静态图、footprint clearing 关闭、`allow_unknown: false`、`inflate_around_unknown`）。仿真闭环通过

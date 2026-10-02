@@ -208,10 +208,10 @@ do_status() {
   fi
   setup_ros
   local n_nodes="" state n
-  n_nodes=$(timeout 10 ros2 node list 2>/dev/null | wc -l) || true
+  n_nodes=$(ros_query 10 node list --no-daemon 2>/dev/null | wc -l) || n_nodes="查询失败"
   c_info "  当前 ROS 节点数: ${n_nodes}"
   for n in "${NAV2_NODES[@]}"; do
-    state=$(timeout 5 ros2 lifecycle get "/${n}" 2>/dev/null | tail -1) || state="(查询失败)"
+    state=$(ros_query 5 lifecycle get --no-daemon "/${n}" 2>/dev/null | tail -1) || state="(查询失败)"
     c_info "  /${n}: ${state:-未起}"
   done
 }

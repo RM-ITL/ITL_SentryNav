@@ -2,7 +2,7 @@
 # -------------------------------------------------------------- start ------
 do_start() {
   local use_rviz=false headless=true world="height_gate_test" profile="force" note=""
-  local full=false lidar_mount="legacy"
+  local full=false lidar_mount="legacy" self_filter="configured"
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --rviz) use_rviz=true ;;
@@ -12,10 +12,20 @@ do_start() {
       --note) [[ $# -ge 2 ]] || { c_err "--note 缺少参数"; return 2; }; note="$2"; shift ;;
       --full) full=true ;;
       --lidar-mount) [[ $# -ge 2 ]] || { c_err "--lidar-mount 缺少参数"; return 2; }; lidar_mount="$2"; shift ;;
+      --mid360-self-filter) [[ $# -ge 2 ]] || { c_err "--mid360-self-filter 缺少参数"; return 2; }; self_filter="$2"; shift ;;
       *) c_err "未知参数: $1"; return 2 ;;
     esac
     shift
   done
+
+  # 与 localization.launch.py 的校验同义；提前失败，不必等 Nav2 等待窗口超时才发现。
+  case "${self_filter}" in
+    configured|off) ;;
+    chassis_520|chassis_520_near)
+      [[ "${lidar_mount}" == inverted_520 ]] || {
+        c_err "--mid360-self-filter ${self_filter} 只适用于 --lidar-mount inverted_520"; return 2; } ;;
+    *) c_err "--mid360-self-filter 只能是 configured、off、chassis_520 或 chassis_520_near"; return 2 ;;
+  esac
 
   setup_ros
   if ! read_state; then
@@ -52,7 +62,7 @@ do_start() {
   clean_sim_runtime --clean
 
   local launch_pid launch_start
-  c_info "后台启动 simulation_bringup（world=${world}, profile=${profile}, lidar_mount=${lidar_mount}, rviz=${use_rviz}, gui=$([[ ${headless} == false ]] && echo true || echo false)）..."
+  c_info "后台启动 simulation_bringup（world=${world}, profile=${profile}, lidar_mount=${lidar_mount}, mid360_self_filter=${self_filter}, rviz=${use_rviz}, gui=$([[ ${headless} == false ]] && echo true || echo false)）..."
   (
     close_runtime_lock_for_child
     cd "${WS_ROOT}"
@@ -62,6 +72,7 @@ do_start() {
       "ITL_SENTRYNAV_SESSION_DIR=${session_dir}" \
       ros2 launch sentry_simulation simulation_bringup.launch.py \
       "world:=${world}" "drive_profile:=${profile}" "lidar_mount:=${lidar_mount}" \
+      "mid360_self_filter:=${self_filter}" \
       "headless:=${headless}" "use_rviz:=${use_rviz}" \
       >"${session_dir}/sim.log" 2>&1 &
     write_atomic_line "${session_dir}/launch.pid" "$!"
@@ -75,11 +86,16 @@ do_start() {
   c_info "仿真 PID ${launch_pid}，日志: ${session_dir}/sim.log"
 
   c_info "等待 Nav2 lifecycle active（最长 ${NAV2_WAIT_S}s）..."
-  local deadline=$((SECONDS + NAV2_WAIT_S)) all_active=false n state ok
+  local deadline=$((SECONDS + NAV2_WAIT_S)) all_active=false n state ok remaining query_s
   while (( SECONDS < deadline )); do
     ok=1
     for n in "${NAV2_NODES[@]}"; do
-      state=$(timeout 5 ros2 lifecycle get "/${n}" 2>/dev/null | tail -1) || state=""
+      # 每次查询也受剩余预算约束，给 ros_query 的 KILL 宽限预留 2 秒。
+      remaining=$((deadline - SECONDS - 2))
+      if (( remaining <= 0 )); then ok=0; break; fi
+      query_s=5
+      (( remaining >= query_s )) || query_s="${remaining}"
+      state=$(ros_query "${query_s}" lifecycle get --no-daemon "/${n}" 2>/dev/null | tail -1) || state=""
       is_nav2_active_state "${state}" || ok=0
     done
     if (( ok )); then all_active=true; break; fi
@@ -92,7 +108,9 @@ do_start() {
       tail -30 "${session_dir}/sim.log" >&2 || true
       return 1
     fi
-    sleep 5
+    remaining=$((deadline - SECONDS))
+    (( remaining > 0 )) || break
+    if (( remaining < 5 )); then sleep "${remaining}"; else sleep 5; fi
   done
   if [[ "${all_active}" != true ]]; then
     c_err "超时：Nav2 未全部 active。日志保留，但 start guard 会自动清场："
@@ -105,9 +123,11 @@ do_start() {
   local overrides="${session_dir}/qos_overrides.yaml"
   local topics=() detected_best_effort=() override_topics=() t info
   local -A override_seen=()
-  mapfile -t topics < <(timeout 15 ros2 topic list 2>/dev/null) || true
+  # 启动前 cleaner 已重置本域 daemon；QoS 批量查询复用发现缓存，避免为每个
+  # topic 都重新等待 DDS 发现。仍由 ros_query 保证卡住时有界返回。
+  mapfile -t topics < <(ros_query 15 topic list 2>/dev/null) || true
   for t in "${topics[@]}"; do
-    info=$(timeout 5 ros2 topic info -v "${t}" 2>/dev/null) || continue
+    info=$(ros_query 5 topic info -v "${t}" 2>/dev/null) || continue
     if grep -q "Reliability: BEST_EFFORT" <<<"${info}"; then
       detected_best_effort+=("${t}")
       override_seen["${t}"]=1
@@ -176,7 +196,7 @@ do_start() {
 
 - 时间: $(date -Is)
 - 代码版本: ${git_branch} @ ${git_head} ${git_dirty}
-- launch: simulation_bringup.launch.py world:=${world} drive_profile:=${profile} lidar_mount:=${lidar_mount} use_rviz:=${use_rviz} headless:=${headless}
+- launch: simulation_bringup.launch.py world:=${world} drive_profile:=${profile} lidar_mount:=${lidar_mount} mid360_self_filter:=${self_filter} use_rviz:=${use_rviz} headless:=${headless}
 - 录制模式: $([[ ${full} == true ]] && echo 全量 || echo "瘦身（排除 ${DEFAULT_EXCLUDE_REGEX}）")
 - 环境: ROS_DOMAIN_ID=${ROS_DOMAIN_ID} RMW=${RMW_IMPLEMENTATION}
 - 备注: ${note:-（无）}

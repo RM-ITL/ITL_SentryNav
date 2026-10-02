@@ -13,9 +13,11 @@
   * goal checker 能否判成功——`yaw_goal_tolerance: 6.30` 这个绕道方案（因为 NUC 上
     PositionGoalChecker 未注册）在静止下永远验不到
   * TF 在运动中是否还成立（时间容差、外推）
-  * 避障是否真的避（障碍进了 costmap ≠ 路径会绕开）
   * progress_checker 的 required_movement_radius 会不会误判卡死
-  * cmd_vel_adapter 的 TF 旋转方向对不对（方向错会表现为走偏/绕圈而不是走直）
+
+本判据**不**证明：绕障（这条 +x 路线上没有障碍，绕障由 verify_obstacle_avoidance
+覆盖）；cmd_vel_adapter 的旋转方向（默认套件云台恒 0，adapter 只走恒等分支，非零角
+由 verify_gimbal_decoupling / verify_spin_nav 覆盖）。
 
 闭环路径（没有独立的"反馈话题"，环是通过物理世界闭合的）：
 
@@ -28,8 +30,11 @@
 判据（全部通过才退出 0）：
   1. 位姿真的变化了（排除"命令发了但车没动"）
   2. 到达目标 XY 容差内（排除"能动但到不了"）
-  3. 全程与已知障碍保持安全距离（排除"到了但穿过障碍"）
+  3. 车体外包采样及插值轨迹未接触世界箱体（真值包络最小间隙，见 footprint_clearance）
   4. 全程 cmd_vel 非零过（排除"靠物理漂移蹭过去"）
+
+退出码：0 通过；1 业务失败；2 试验无效（含真值缺失/断流/缺口——第 3 条依赖真值，
+无真值时不能把"没算出接触"当作"没接触"）。
 """
 
 import math
@@ -43,24 +48,20 @@ from nav_msgs.msg import Odometry, Path
 from rclpy.action import ActionClient
 from rclpy.qos import qos_profile_sensor_data
 from action_msgs.msg import GoalStatus
+from sentry_simulation import footprint_clearance
 from sentry_simulation.ground_truth_guard import GroundTruthGuard
+from sentry_simulation.odom_world_transform import yaw_from_quaternion
 
 # 目标取 map +x 方向 3 m；倒置安装时不能把 map +x 直接解释为车头前方。V1 不允许 Nav2 控制底盘 yaw，但 2026-08-05 换成
 # VelocityControl 后已经支持 chassis 局部系的 vx/vy，旧版“仿真不能横移”的限制已失效。
-# obstacle_low 位于 (2.0, 1.6)，+x 直线路径无障碍。
-# 避障能力由 verify_height_gate（障碍是否进 costmap）与本脚本的 clearance 判据覆盖。
+# obstacle_low 位于 (2.0, 1.6)，+x 直线路径无障碍；本脚本的接触判据在这条路线上不构成约束，
+# 绕障由 verify_obstacle_avoidance 覆盖。
 GOAL_X = 3.0
 GOAL_Y = 0.0
 
-# 与 nav2_params_simulation.yaml 的 xy_goal_tolerance 一致，留一点余量。
+# 比 nav2_params_simulation.yaml 的 xy_goal_tolerance（0.15）宽：本判据只验"能到"，
+# 不验到点精度。
 GOAL_XY_TOLERANCE = 0.35
-
-# 已知障碍中心与安全半径（障碍半宽 0.2 + 车 robot_radius 0.25 - 允许贴近的余量）。
-OBSTACLES = [
-    ("obstacle_low", 2.0, 1.6, 0.30),
-    ("obstacle_mid", 0.0, 2.0, 0.30),
-    ("obstacle_tall", -2.5, 0.0, 0.30),
-]
 
 MIN_POSE_TRAVEL = 0.5      # 位姿至少要变化这么多米，才算"真的动了"
 NAV_TIMEOUT_S = 90.0       # 3 m 路程在 vx_max=1.5 下极宽裕
@@ -73,7 +74,9 @@ class NavLoopVerifier:
         self._poses: list = []
         self._max_cmd_speed = 0.0
         self._cmd_vel_seen = 0
+        # 真值样本 (x, y, yaw) 与其 header 戳（秒）；发 goal 时只保留最后一条作为起点锚。
         self._ground_truth_poses: list = []
+        self._ground_truth_stamps: list = []
         self._odom_poses: list = []
         self._commands = {
             "Nav2": [],
@@ -131,9 +134,20 @@ class NavLoopVerifier:
         # 真值在本判据里用于诊断对照（真值路程 vs LIO 路程）。bridge 断开后会拿到
         # transient_local 陈旧缓存，对照结论会失真，所以照样过守卫。
         self._gt_guard.observe(msg)
-        self._ground_truth_poses.append(
-            (msg.pose.pose.position.x, msg.pose.pose.position.y)
+        q = msg.pose.pose.orientation
+        self._ground_truth_poses.append((
+            msg.pose.pose.position.x,
+            msg.pose.pose.position.y,
+            yaw_from_quaternion(q.x, q.y, q.z, q.w),
+        ))
+        self._ground_truth_stamps.append(
+            msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
         )
+
+    def begin_motion_window(self) -> None:
+        """发 goal 前调用：之前的静止样本只留最后一条，作为运动段起点。"""
+        self._ground_truth_poses = self._ground_truth_poses[-1:]
+        self._ground_truth_stamps = self._ground_truth_stamps[-1:]
 
     def _on_odom(self, msg: Odometry) -> None:
         self._odom_poses.append((msg.pose.pose.position.x, msg.pose.pose.position.y))
@@ -179,12 +193,27 @@ class NavLoopVerifier:
     @staticmethod
     def path_length(poses: list) -> float:
         return sum(
-            math.hypot(x1 - x0, y1 - y0)
-            for (x0, y0), (x1, y1) in zip(poses, poses[1:])
+            math.hypot(b[0] - a[0], b[1] - a[1])
+            for a, b in zip(poses, poses[1:])
         )
 
     def ground_truth_check(self) -> tuple[bool, str]:
         return self._gt_guard.check()
+
+    def ground_truth_coverage(self) -> tuple[bool, str]:
+        """接触判据需要整段真值，不只是结束时还新鲜：样本数、戳单调与最大间隔。"""
+        stamps = self._ground_truth_stamps
+        if len(stamps) < 2:
+            return False, f"运动段只有 {len(stamps)} 条真值，无法覆盖轨迹"
+        if any(b < a for a, b in zip(stamps, stamps[1:])):
+            return False, "真值 header 戳回退，运动段轨迹不可比"
+        gap = footprint_clearance.max_sample_gap_s(stamps)
+        if gap > footprint_clearance.MAX_SAMPLE_GAP_S:
+            return False, (
+                f"真值样本最大间隔 {gap:.3f} s > {footprint_clearance.MAX_SAMPLE_GAP_S} s，"
+                "中间轨迹未被观测"
+            )
+        return True, ""
 
     def print_chain_diagnostics(self) -> None:
         print("\n链路诊断：")
@@ -239,16 +268,11 @@ class NavLoopVerifier:
             )
 
     def min_obstacle_clearance(self) -> tuple:
-        """世界坐标障碍与 Gazebo 真值比较；不能混入可能旋转 90° 的 map/odom 轨迹。"""
-        worst = (None, float("inf"))
-        for name, ox, oy, _ in OBSTACLES:
-            closest = min(
-                (math.hypot(x - ox, y - oy) for x, y in self._ground_truth_poses),
-                default=float("inf"),
-            )
-            if closest < worst[1]:
-                worst = (name, closest)
-        return worst
+        """(最近箱体, 采样最小间隙, 插值最小间隙)；无真值样本时全为 None。
+
+        世界系箱体只能与 Gazebo 真值比较，不能混入可能旋转 90° 的 map/odom 轨迹。
+        """
+        return footprint_clearance.min_clearance(self._ground_truth_poses)
 
 
 def main() -> int:
@@ -296,6 +320,7 @@ def main() -> int:
     goal.pose.pose.orientation.w = 1.0
     print(f"sending goal = ({GOAL_X:.2f}, {GOAL_Y:.2f})")
 
+    verifier.begin_motion_window()
     send_future = client.send_goal_async(goal)
     rclpy.spin_until_future_complete(node, send_future, timeout_sec=15.0)
     handle = send_future.result()
@@ -333,10 +358,7 @@ def main() -> int:
     final = verifier.poses[-1]
     goal_dist = math.hypot(final[0] - GOAL_X, final[1] - GOAL_Y)
     travelled = verifier.travelled()
-    worst_name, worst_clearance = verifier.min_obstacle_clearance()
-    required_clearance = next(
-        (r for n, _, _, r in OBSTACLES if n == worst_name), 0.30
-    )
+    worst_name, sampled_gap, interpolated_gap = verifier.min_obstacle_clearance()
 
     print()
     print(f"final pose        = ({final[0]:.3f}, {final[1]:.3f})")
@@ -344,17 +366,34 @@ def main() -> int:
     print(f"path length       = {travelled:.3f} m  (min {MIN_POSE_TRAVEL})")
     print(f"pose samples      = {len(verifier.poses)}")
     print(f"cmd_vel messages  = {verifier.cmd_vel_count}, max speed = {verifier.max_cmd_speed:.3f} m/s")
-    print(f"closest obstacle  = {worst_name} at {worst_clearance:.3f} m (min {required_clearance})")
+    if worst_name is None:
+        print("footprint gap     = 无真值样本，无法计算")
+    else:
+        print(
+            f"footprint gap     = {worst_name}：采样最小 {sampled_gap:.3f} m，"
+            f"插值下界 {interpolated_gap:.3f} m（须 > 0）"
+        )
+    print(
+        "gt sample gap     = "
+        f"{footprint_clearance.max_sample_gap_s(verifier._ground_truth_stamps):.3f} s"
+        f"（上限 {footprint_clearance.MAX_SAMPLE_GAP_S}）"
+    )
     print(f"action status     = {action_status if action_status is not None else 'timeout'}")
     verifier.print_chain_diagnostics()
 
-    failures = []
+    print("接触范围：仅真值采样及线性插值轨迹；不证明采样之间的真实物理运动无碰撞。")
 
-    # 真值只用于诊断对照，不参与到点判定，所以这里不是硬失败 —— 但必须显式提示，
-    # 否则"真值路程 vs LIO 路程"这组对照会被静默地拿陈旧缓存算。
+    failures = []
+    invalid = []
+
+    # 第 3 条接触判据完全依赖真值：真值不可用、断流或有缺口时，"没算出接触"不等于
+    # "没接触"，本轮只能判无效，不能 PASS。
     gt_ok, gt_why = verifier.ground_truth_check()
     if not gt_ok:
-        print(f"\nWARN: 真值对照不可用 —— {gt_why}")
+        invalid.append(gt_why)
+    coverage_ok, coverage_why = verifier.ground_truth_coverage()
+    if not coverage_ok:
+        invalid.append(coverage_why)
 
     if timed_out:
         failures.append("NavigateToPose 超时，已主动取消 goal。")
@@ -386,12 +425,11 @@ def main() -> int:
             " progress_checker 是否误判、以及 cmd_vel 旋转方向是否正确。"
         )
 
-    # 判据 4：没撞障碍。障碍进 costmap ≠ 路径会绕开。
-    if worst_clearance < required_clearance:
+    # 判据 4：车体外包未接触世界箱体。插值下界只约束线性插值轨迹，不证明未观测的真实运动。
+    if not invalid and interpolated_gap is not None and interpolated_gap <= 0.0:
         failures.append(
-            f"与 {worst_name} 的最近距离 {worst_clearance:.3f} m 小于安全阈值"
-            f" {required_clearance}。避障未生效——先跑 verify_height_gate 确认障碍"
-            " 是否进了 costmap。"
+            f"车体外包与 {worst_name} 的插值最小间隙 {interpolated_gap:.3f} m <= 0"
+            f"（采样最小 {sampled_gap:.3f} m），采样与插值轨迹无接触判据未通过。"
         )
 
     node.destroy_node()
@@ -401,10 +439,21 @@ def main() -> int:
         print()
         for item in failures:
             print(f"FAIL: {item}")
+        for item in invalid:
+            print(f"INVALID: {item}")
         return 1
+    if invalid:
+        print()
+        for item in invalid:
+            print(f"INVALID: {item}")
+        print("INVALID: 真值不可信，接触判据无法判定；本轮既不是 PASS 也不是业务 FAIL。")
+        return 2
 
     print()
-    print("PASS: 导航闭环成立——车被指令驱动、走到了目标、且全程避开障碍。")
+    print(
+        "PASS: 导航闭环成立——车被指令驱动、Nav2 报 SUCCEEDED、走到了目标，"
+        "且真值包络采样及插值轨迹未接触世界箱体（本路线不检验绕障）。"
+    )
     return 0
 
 
