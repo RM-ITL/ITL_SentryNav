@@ -72,6 +72,8 @@ def generate_launch_description() -> LaunchDescription:
         executable="mapping_scan_gate",
         name="mapping_scan_gate",
         output="screen",
+        parameters=[PathJoinSubstitution([
+            FindPackageShare('sentry_sensor_pipeline'), 'config', 'mapping_scan_gate.yaml'])],
         remappings=[("scan_in", "/mapping/scan_raw"), ("scan_out", "/mapping/scan")],
     )
 

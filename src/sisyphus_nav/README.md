@@ -41,10 +41,13 @@ source install/setup.zsh
 
 ## 参数维护
 
-四个 `config/nav2_params*.yaml` 的值由 `config_sources/` 管理，公共值与场景差异分开。
-开发工具 `scripts/compose_nav2_params.py` 可检查一致性、展开 profile 和显示每个参数来源；
-构建时拒绝过时产物，安装和 ROS 启动仍读取普通完整 YAML。合并规则见 `config_sources/README.md`。
-运行时 launch/CLI 覆盖保持不变，最终参数应以现场录包快照为准。
+四个 `config/nav2_params*.yaml` 是生成物。唯一维护源在仓库根 `config/`：
+MPPI/checker 与恢复行为在 `control/`，costmap/terrain 在 `perception/`，planner/导航管理/BT
+在 `planning/`，AMCL 在 `localization/`，场景差异在 `profiles/nav2/`。
+`config/resources.yaml` 显式登记片段，`common` 由六个功能文件合成，原覆盖顺序不变。
+开发工具 `scripts/compose_nav2_params.py` 检查/展开 profile 和显示来源；根 `nav.sh params generate`
+统一准备全部产物。构建拒绝漂移，ROS 仍读取普通完整 YAML。完整维护规则见根 `config/README.md`。
+运行时 clock/radius/首轮覆盖保持；配置检查不等于现场实际参数或安全许可。
 
 ## 参数 profile 的选择规则
 
@@ -93,24 +96,21 @@ sisyphus_nav/
 │   ├── nav2_params_simulation.yaml       # use_sim_time:=true；由实车配置派生，测试逐键断言
 │   ├── nav2_params.yaml                  # /scan 回退 profile，文件头带"无障碍输入"警告
 │   └── nav2_legacy_validation_overrides.yaml  # 旧 C 板临时验证：XY-only + 0.35 m/s + wz=0
-├── behavior_trees/
-│   ├── navigate_w_recovery.xml                 # NavigateToPose，读 {goal}
-│   └── navigate_through_poses_w_recovery.xml   # NavigateThroughPoses，读 {goals} 数组
+├── config_sources/README.md          # 旧维护路径的说明指针，不再存人工参数
 ├── launch/
 │   ├── sisyphus_bringup.launch.py   # 主入口，含 profile 选择与缺图 fail-fast
 │   ├── navigation.launch.py         # Nav2 生命周期节点
 │   ├── localization.launch.py       # AMCL + map_server（competition 下不启动）
 │   └── local_rviz.launch.py         # 操作手电脑上的独立 RViz 入口
-├── rviz/
-│   ├── remote_navigation.rviz       # 远程导航与 Goal 配置
-│   └── mid360_raw.rviz              # 只看原始点云，Fixed Frame=mid360_frame
 ├── src/odom_bridge.cpp              # legacy 回退 TF 路径，competition 下禁用
-├── scripts/verify_params.sh         # 参数验证脚本
-└── docs/TUNING_GUIDE.md             # 参数调优指南
+└── scripts/                         # 参数验证与生成工具
 ```
 
-> 改 `rviz/*.rviz` 后务必 `git diff` 检查：`--symlink-install` 会让运行中的 RViz 把勾选
-> 状态写回源码，已经因此导致过一次测试失败。
+BT 和 RViz 的维护文件分别在根 `config/planning/behavior_trees/` 与
+`config/profiles/visualization/`，安装仍提供 `share/sisyphus_nav/behavior_trees/`、`rviz/`。
+RViz 保存界面设置时应另存实验副本；不要依赖 symlink-install 回写来维护默认。
+发布工厂副本时核对 diff、重建本包与 sentry_config 并检查安装。日常计划式入口改所选 YAML 后
+自动生成独立 bundle，再冷启动；首次代码升级仍须构建，直接叶子 launch 保留安装工厂读取路径。
 
 ## 对外接口
 

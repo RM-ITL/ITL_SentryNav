@@ -56,3 +56,34 @@ def test_incomplete_or_wrong_safety_evidence_cannot_pass(fault):
             if fault == 'no_hold' and row['t'] >= 2.:
                 row.update(vx=.2, wz=.3)
     assert not analyze(records, event)['passed'], fault
+
+
+@pytest.mark.parametrize('bypass', [True, False])
+def test_actual_mode_must_match_scenario_through_entire_window(bypass):
+    records, event = evidence()
+    if bypass:
+        event['scenario'] = 'nonfinite_bypass'
+    else:
+        for row in records['gate_state']:
+            row['flags'] |= 512
+    assert not analyze(records, event)['passed']
+    for row in records['gate_state']:
+        row['flags'] = (row['flags'] | 512) if bypass else (row['flags'] & ~512)
+    assert analyze(records, event)['passed']
+    records['gate_state'][100]['flags'] ^= 512
+    assert not analyze(records, event)['passed']
+
+
+def test_bypass_health_fault_must_preserve_motion_and_expose_mode():
+    records, event = evidence()
+    event.update(scenario='sensor_dropout_bypass', minimum_hold=0.)
+    for channel in ('gate', 'wire'):
+        for row in records[channel]:
+            row.update(vx=.2, wz=.3)
+    for row in records['gate_state']:
+        row['flags'] |= 512
+    assert analyze(records, event)['passed']
+    for row in records['wire']:
+        if 1.6 <= row['t'] <= 2.:
+            row.update(vx=0., wz=0.)
+    assert not analyze(records, event)['passed']

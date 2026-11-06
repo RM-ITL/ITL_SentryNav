@@ -47,6 +47,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--runtime', action='store_true', help='执行只读运行预检，其余参数原样传给 check_runtime_readiness')
     parser.add_argument('--json', action='store_true', help='本机检查输出 JSON')
+    parser.add_argument('--bundle', type=Path, help='本次冻结计划，--runtime 必需；不重新读取活动配置')
     parser.add_argument('--mode', choices=('mapping', 'navigation'))
     parser.add_argument('--required-radius', type=float)
     parser.add_argument('--lidar-mount', choices=('legacy', 'inverted_520'))
@@ -55,10 +56,12 @@ def main():
     parser.add_argument('--simulation', action='store_true')
     parser.add_argument('--output', type=Path, help='运行预检 JSON 证据路径，需 --runtime')
     args = parser.parse_args()
-    runtime_options = ('mode', 'required_radius', 'lidar_mount', 'duration', 'startup_held', 'simulation', 'output')
+    runtime_options = ('bundle', 'mode', 'required_radius', 'lidar_mount', 'duration', 'startup_held', 'simulation', 'output')
     if not args.runtime and any(getattr(args, key) is not None and getattr(args, key) is not False for key in runtime_options):
         parser.error('运行参数需要显式 --runtime')
     if args.runtime:
+        if args.bundle is None:
+            parser.error('--runtime requires --bundle from the observed run; no implicit config/budget fallback')
         if args.json:
             parser.error('运行预检使用 --output 保存 JSON')
         command = ['ros2', 'run', 'sentry_bringup', 'check_runtime_readiness']

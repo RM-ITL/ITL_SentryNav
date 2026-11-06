@@ -10,16 +10,22 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <exception>
 #include <limits>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #include <autoaim_msgs/msg/gimbal_cmd.hpp>
 #include <autoaim_msgs/msg/gimbal_state.hpp>
 #include <geometry_msgs/msg/twist.hpp>
 #include <rclcpp/rclcpp.hpp>
+#include <rcl_interfaces/msg/parameter_descriptor.hpp>
 #include <sensor_msgs/msg/joint_state.hpp>
 #include <sentry_interfaces/msg/bridge_status.hpp>
 #include <sentry_interfaces/health_state.hpp>
@@ -31,6 +37,7 @@
 #include "sentry_bridge/frame_parser.hpp"
 #include "sentry_bridge/protocol.hpp"
 #include "sentry_bridge/serial_port.hpp"
+#include <csignal>
 
 namespace sentry_bridge
 {
@@ -72,33 +79,56 @@ std::string hexByte(uint8_t value)
 
 class SentryBridgeNode final : public rclcpp::Node
 {
+  using SteadyClock = std::chrono::steady_clock;
+  using ReceiptTime = SteadyClock::time_point;
+
+  enum class LogSlot : std::size_t
+  {
+    Open, Session, Reopen, WriteError, WriteStall, ReadError, ReadBudget,
+    Protocol, InvalidFlags, PeerReset, Recovery, Count
+  };
+  static constexpr std::size_t kLogSlots = static_cast<std::size_t>(LogSlot::Count);
+  struct DeferredLog
+  {
+    int severity;
+    std::string message;
+  };
+  struct ChassisSample
+  {
+    protocol::ChassisState state;
+    rclcpp::Time stamp;
+  };
+
 public:
   explicit SentryBridgeNode(const rclcpp::NodeOptions & options)
   : Node("sentry_bridge", options)
   {
-    use_serial_ = declare_parameter<bool>("use_serial", false);
-    mock_serial_ = declare_parameter<bool>("mock_serial", true);
-    device_name_ = declare_parameter<std::string>("device_name", "/dev/gimbal");
-    baudrate_ = declare_parameter<int>("baudrate", 115200);
-    status_rate_hz_ = declare_parameter<double>("status_rate_hz", 20.0);
-    gimbal_rate_hz_ = declare_parameter<double>("gimbal_rate_hz", 100.0);
+    rcl_interfaces::msg::ParameterDescriptor startup_descriptor;
+    startup_descriptor.read_only = true;
+    startup_descriptor.description = "Read once at construction; restart the bridge to change it.";
+    use_serial_ = declare_parameter<bool>("use_serial", false, startup_descriptor);
+    mock_serial_ = declare_parameter<bool>("mock_serial", true, startup_descriptor);
+    device_name_ = declare_parameter<std::string>("device_name", "/dev/gimbal", startup_descriptor);
+    baudrate_ = declare_parameter<int>("baudrate", 115200, startup_descriptor);
+    status_rate_hz_ = declare_parameter<double>("status_rate_hz", 20.0, startup_descriptor);
+    gimbal_rate_hz_ = declare_parameter<double>("gimbal_rate_hz", 100.0, startup_descriptor);
 
     // 下行频率，与协议 §5.1 一致
-    chassis_tx_rate_hz_ = declare_parameter<double>("chassis_tx_rate_hz", 50.0);
-    gimbal_tx_rate_hz_ = declare_parameter<double>("gimbal_tx_rate_hz", 100.0);
-    decision_tx_rate_hz_ = declare_parameter<double>("decision_tx_rate_hz", 20.0);
+    chassis_tx_rate_hz_ = declare_parameter<double>("chassis_tx_rate_hz", 50.0, startup_descriptor);
+    gimbal_tx_rate_hz_ = declare_parameter<double>("gimbal_tx_rate_hz", 100.0, startup_descriptor);
+    decision_tx_rate_hz_ = declare_parameter<double>("decision_tx_rate_hz", 20.0, startup_descriptor);
 
-    cmd_vel_timeout_s_ = declare_parameter<double>("cmd_vel_timeout_s", 0.2);
-    gimbal_cmd_timeout_s_ = declare_parameter<double>("gimbal_cmd_timeout_s", 0.2);
-    decision_timeout_s_ = declare_parameter<double>("decision_timeout_s", 0.5);
-    uplink_timeout_s_ = declare_parameter<double>("uplink_timeout_s", 0.5);
-    shoot_state_timeout_s_ = declare_parameter<double>("shoot_state_timeout_s", 0.5);
+    cmd_vel_timeout_s_ = declare_parameter<double>("cmd_vel_timeout_s", 0.2, startup_descriptor);
+    gimbal_cmd_timeout_s_ = declare_parameter<double>("gimbal_cmd_timeout_s", 0.2, startup_descriptor);
+    decision_timeout_s_ = declare_parameter<double>("decision_timeout_s", 0.5, startup_descriptor);
+    uplink_timeout_s_ = declare_parameter<double>("uplink_timeout_s", 0.5, startup_descriptor);
+    shoot_state_timeout_s_ = declare_parameter<double>("shoot_state_timeout_s", 0.5, startup_descriptor);
 
     // fail-closed 传统：没有决策发布者时许可位取 false（协议 §7.1.1）
-    decision_default_permit_ = declare_parameter<bool>("decision_default_permit", false);
+    decision_default_permit_ = declare_parameter<bool>("decision_default_permit", false, startup_descriptor);
     // 反变换结果发布开关。默认开，但只进诊断话题（协议 §6.6.1 ③）
     publish_gimbal_frame_feedback_ =
-      declare_parameter<bool>("publish_gimbal_frame_feedback", true);
+      declare_parameter<bool>("publish_gimbal_frame_feedback", true, startup_descriptor);
 
     if (device_name_.empty()) {
       throw std::invalid_argument("device_name 不能为空");
@@ -134,30 +164,40 @@ public:
     require_timeout(uplink_timeout_s_, "uplink_timeout_s");
     require_timeout(shoot_state_timeout_s_, "shoot_state_timeout_s");
 
+    // The serial group is explicitly attached to its own executor/thread in main.
+    // Publications (including rosout) share a separate mutually-exclusive group;
+    // the default group can keep accepting commands while a publication is waiting.
+    serial_group_ = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive, false);
+    publishing_group_ = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+
     // --- 下行输入（三个 owner，互不相干）---
     cmd_vel_sub_ = create_subscription<geometry_msgs::msg::Twist>(
       "cmd_vel", 10,
       [this](geometry_msgs::msg::Twist::SharedPtr msg) {
+        std::lock_guard<std::mutex> lock(state_mutex_);
         last_cmd_vel_ = *msg;
-        last_cmd_vel_time_ = now();
+        last_cmd_vel_time_ = SteadyClock::now();
       });
     gimbal_cmd_sub_ = create_subscription<autoaim_msgs::msg::GimbalCmd>(
       "gimbal/cmd", 10,
       [this](autoaim_msgs::msg::GimbalCmd::SharedPtr msg) {
+        std::lock_guard<std::mutex> lock(state_mutex_);
         last_gimbal_cmd_ = *msg;
-        last_gimbal_cmd_time_ = now();
+        last_gimbal_cmd_time_ = SteadyClock::now();
       });
     gimbal_permit_sub_ = create_subscription<std_msgs::msg::Bool>(
       "decision/gimbal_permit", 10,
       [this](std_msgs::msg::Bool::SharedPtr msg) {
+        std::lock_guard<std::mutex> lock(state_mutex_);
         gimbal_permit_ = msg->data;
-        last_gimbal_permit_time_ = now();
+        last_gimbal_permit_time_ = SteadyClock::now();
       });
     fire_permit_sub_ = create_subscription<std_msgs::msg::Bool>(
       "decision/fire_permit", 10,
       [this](std_msgs::msg::Bool::SharedPtr msg) {
+        std::lock_guard<std::mutex> lock(state_mutex_);
         fire_permit_ = msg->data;
-        last_fire_permit_time_ = now();
+        last_fire_permit_time_ = SteadyClock::now();
       });
 
     // --- 上行输出 ---
@@ -174,6 +214,7 @@ public:
         const std::shared_ptr<rmw_request_id_t> /*request_header*/,
         const std::shared_ptr<std_srvs::srv::Trigger::Request> /*request*/,
         std::shared_ptr<std_srvs::srv::Trigger::Response> response) {
+        std::lock_guard<std::mutex> lock(state_mutex_);
         if (!realSerialRequested() || !port_.isOpen() || proto_version_mismatch_ != 0 ||
           !isFresh(ageSeconds(last_link_status_time_), uplink_timeout_s_) ||
           current_timeout_flags_ != 0U)
@@ -190,10 +231,10 @@ public:
         response->message = "cleared host timeout_flags=" + hexByte(previous) +
           " invalid_timeout_flags=" + hexByte(previous_invalid) +
           "; history_timeout_flags=" + hexByte(history_timeout_flags_) + " retained";
-        RCLCPP_WARN(
-          get_logger(), "Host LinkStatus recovery acknowledged (previous=%s invalid=%s history=%s)",
-          hexByte(previous).c_str(), hexByte(previous_invalid).c_str(),
-          hexByte(history_timeout_flags_).c_str());
+        deferLog(LogSlot::Recovery, RCUTILS_LOG_SEVERITY_WARN,
+          "Host LinkStatus recovery acknowledged (previous=" + hexByte(previous) +
+          " invalid=" + hexByte(previous_invalid) +
+          " history=" + hexByte(history_timeout_flags_) + ")");
       });
     // 底盘系原始反馈：给决策与诊断（协议 §6.6.1）
     chassis_state_pub_ = create_publisher<geometry_msgs::msg::Twist>("chassis/state", 10);
@@ -207,16 +248,20 @@ public:
     };
 
     status_timer_ = create_wall_timer(
-      to_period(status_rate_hz_), [this]() { publishStatus(); });
+      to_period(status_rate_hz_), [this]() { publishStatus(); }, publishing_group_);
 
     if (realSerialRequested()) {
       startSerialMode(to_period);
+      publish_timer_ = create_wall_timer(
+        std::chrono::milliseconds(2), [this]() { publishPendingUplink(); }, publishing_group_);
     } else {
       gimbal_timer_ = create_wall_timer(
-        to_period(gimbal_rate_hz_), [this]() { publishMockGimbal(); });
+        to_period(gimbal_rate_hz_), [this]() { publishMockGimbal(); }, publishing_group_);
       RCLCPP_INFO(get_logger(), "Mock serial bridge active; no serial port will be opened");
     }
   }
+
+  rclcpp::CallbackGroup::SharedPtr serialCallbackGroup() const { return serial_group_; }
 
 private:
   bool realSerialRequested() const { return use_serial_ && !mock_serial_; }
@@ -229,31 +274,43 @@ private:
       // 打不开就周期报错并保持 degraded。不 throw：safety_gate 是 fail-closed
       // （gate_require_bridge 默认 true），degraded 已经足够阻止车动，而进程活着
       // 才能在设备恢复后自愈。
-      RCLCPP_ERROR(get_logger(), "Failed to open %s: %s", device_name_.c_str(), error.c_str());
+      deferLog(LogSlot::Open, RCUTILS_LOG_SEVERITY_ERROR,
+        "Failed to open " + device_name_ + ": " + error);
       scheduleReopen();
     } else {
       resetLinkSession("initial open");
-      RCLCPP_INFO(
-        get_logger(), "Serial opened: %s (proto v%u)", device_name_.c_str(),
-        static_cast<unsigned>(protocol::kProtoVersion));
+      deferLog(LogSlot::Open, RCUTILS_LOG_SEVERITY_INFO,
+        "Serial opened: " + device_name_ + " (proto v" +
+        std::to_string(protocol::kProtoVersion) + ")");
     }
 
-    // 读循环跑得比最高上行频率（0xB1 ≥200 Hz）快，避免内核缓冲堆积
-    read_timer_ = create_wall_timer(std::chrono::milliseconds(2), [this]() { pumpRead(); });
-
-    // 三条下行独立定时器：一路停发不影响另外两路（协议 §2 拆帧的直接收益）
-    chassis_tx_timer_ = create_wall_timer(
-      to_period(chassis_tx_rate_hz_), [this]() { sendChassisCmd(); });
-    gimbal_tx_timer_ = create_wall_timer(
-      to_period(gimbal_tx_rate_hz_), [this]() { sendGimbalCmd(); });
-    decision_tx_timer_ = create_wall_timer(
-      to_period(decision_tx_rate_hz_), [this]() { sendDecisionCmd(); });
+    // Serial callbacks never publish or log to ROS. Their executor has a
+    // dedicated worker, independent of the ROS callback worker pool.
+    read_timer_ = create_wall_timer(std::chrono::milliseconds(2), [this]() {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        pumpRead();
+      }, serial_group_);
+    chassis_tx_timer_ = create_wall_timer(to_period(chassis_tx_rate_hz_), [this]() {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        sendChassisCmd();
+      }, serial_group_);
+    gimbal_tx_timer_ = create_wall_timer(to_period(gimbal_tx_rate_hz_), [this]() {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        sendGimbalCmd();
+      }, serial_group_);
+    decision_tx_timer_ = create_wall_timer(to_period(decision_tx_rate_hz_), [this]() {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        sendDecisionCmd();
+      }, serial_group_);
   }
 
   void scheduleReopen()
   {
     if (!reopen_timer_) {
-      reopen_timer_ = create_wall_timer(std::chrono::seconds(2), [this]() { tryReopen(); });
+      reopen_timer_ = create_wall_timer(std::chrono::seconds(2), [this]() {
+          std::lock_guard<std::mutex> lock(state_mutex_);
+          tryReopen();
+        }, serial_group_);
     }
   }
 
@@ -268,20 +325,22 @@ private:
     // 重连不能代替人工恢复；仅丢弃当前快照，保留进程级历史和待确认位。
     current_timeout_flags_ = 0;
     power_limited_ = false;
-    last_link_status_time_ = rclcpp::Time(0, 0, get_clock()->get_clock_type());
+    last_link_status_time_ = ReceiptTime{};
 
     last_cmd_vel_ = geometry_msgs::msg::Twist{};
     last_gimbal_cmd_ = autoaim_msgs::msg::GimbalCmd{};
     gimbal_permit_ = false;
     fire_permit_ = false;
-    last_cmd_vel_time_ = rclcpp::Time(0, 0, get_clock()->get_clock_type());
-    last_gimbal_cmd_time_ = rclcpp::Time(0, 0, get_clock()->get_clock_type());
-    last_gimbal_permit_time_ = rclcpp::Time(0, 0, get_clock()->get_clock_type());
-    last_fire_permit_time_ = rclcpp::Time(0, 0, get_clock()->get_clock_type());
+    last_cmd_vel_time_ = ReceiptTime{};
+    last_gimbal_cmd_time_ = ReceiptTime{};
+    last_gimbal_permit_time_ = ReceiptTime{};
+    last_fire_permit_time_ = ReceiptTime{};
 
     last_shoot_state_ = protocol::ShootState{};
     has_shoot_state_ = false;
-    last_shoot_state_time_ = rclcpp::Time(0, 0, get_clock()->get_clock_type());
+    last_shoot_state_time_ = ReceiptTime{};
+    pending_gimbal_state_.reset();
+    pending_chassis_state_.reset();
   }
 
   /// 建立新的一次链路会话。旧会话的计数、反馈和命令缓存不能跨 USB 重枚举复用：
@@ -292,9 +351,9 @@ private:
   {
     clearLinkSessionState();
     ++link_sessions_;
-    RCLCPP_INFO(
-      get_logger(), "Link session %lu (%s): counters, command and feedback caches cleared",
-      static_cast<unsigned long>(link_sessions_), reason);
+    deferLog(LogSlot::Session, RCUTILS_LOG_SEVERITY_INFO,
+      "Link session " + std::to_string(link_sessions_) + " (" + reason +
+      "): counters, command and feedback caches cleared");
   }
 
   void tryReopen()
@@ -306,20 +365,21 @@ private:
     if (port_.open(device_name_, baudrate_, error)) {
       parser_.reset();
       resetLinkSession("reopen");
-      RCLCPP_INFO(get_logger(), "Serial reopened: %s", device_name_.c_str());
+      deferLog(LogSlot::Reopen, RCUTILS_LOG_SEVERITY_INFO, "Serial reopened: " + device_name_);
     } else {
-      RCLCPP_ERROR_THROTTLE(
-        get_logger(), *get_clock(), 5000, "Serial still unavailable (%s): %s",
-        device_name_.c_str(), error.c_str());
+      deferLog(LogSlot::Reopen, RCUTILS_LOG_SEVERITY_ERROR,
+        "Serial still unavailable (" + device_name_ + "): " + error, 5.0);
     }
   }
 
-  double ageSeconds(const rclcpp::Time & stamp) const
+  // Hardware-facing watchdogs must still expire if ROS time pauses or jumps.
+  // ROS headers remain receive-time stamps in the node's clock domain.
+  double ageSeconds(const ReceiptTime & stamp) const
   {
-    if (stamp.nanoseconds() == 0) {
+    if (stamp == ReceiptTime{}) {
       return std::numeric_limits<double>::infinity();
     }
-    return (now() - stamp).seconds();
+    return std::chrono::duration<double>(SteadyClock::now() - stamp).count();
   }
 
   bool shootStateFresh() const
@@ -349,8 +409,8 @@ private:
     tx_frames_[header] += outcome.frames_written;
 
     if (outcome.port_error) {
-      RCLCPP_ERROR_THROTTLE(
-        get_logger(), *get_clock(), 2000, "Serial write failed: %s", error.c_str());
+      deferLog(LogSlot::WriteError, RCUTILS_LOG_SEVERITY_ERROR,
+        "Serial write failed: " + error, 2.0);
       port_.close();
       parser_.reset();
       clearLinkSessionState();
@@ -362,12 +422,11 @@ private:
       // 真正判定"电控死了"的是上行超时：它卡死时 0xB1 也停，degraded 走那条路。
       ++tx_stalled_;
       tx_bytes_dropped_ += outcome.bytes_dropped;
-      RCLCPP_WARN_THROTTLE(
-        get_logger(), *get_clock(), 1000,
-        "Serial write stalled on 0x%02X: 对端 %d ms 内未取走数据，丢弃 %zu B（累计 %lu 次）。"
-        "端口保持打开，链路死活由上行超时判定。",
-        header, SerialPort::kWriteBudgetMs, outcome.bytes_dropped,
-        static_cast<unsigned long>(tx_stalled_));
+      deferLog(LogSlot::WriteStall, RCUTILS_LOG_SEVERITY_WARN,
+        "Serial write stalled on " + hexByte(header) + ": peer did not drain within " +
+        std::to_string(SerialPort::kWriteBudgetMs) + " ms; dropped " +
+        std::to_string(outcome.bytes_dropped) + " B (total stalls=" +
+        std::to_string(tx_stalled_) + "). Port stays open; B3 freshness determines health.", 1.0);
     }
   }
 
@@ -429,8 +488,8 @@ private:
     if (!port_.isOpen()) {
       return;
     }
-    // 读泵运行在与所有 timer 共用的 executor 上。持续满 buffer 的输入必须被限制，
-    // 否则噪声流或异常回环会长期占住线程，阻塞状态发布和三路下行。
+    // 读泵与三路 TX 共用专用串口 executor。持续满 buffer 的输入仍必须有界，
+    // 避免噪声流或异常回环占住串口线程；ROS 发布在另一组，不在读泵内执行。
     constexpr std::size_t kMaxReadCallsPerPump = 8;
     constexpr std::size_t kMaxReadBytesPerPump = 4096;
     std::array<uint8_t, 512> buffer{};
@@ -442,9 +501,8 @@ private:
       const std::size_t capacity = std::min(buffer.size(), kMaxReadBytesPerPump - read_bytes);
       const ssize_t count = port_.read(buffer.data(), capacity);
       if (count < 0) {
-        RCLCPP_ERROR_THROTTLE(
-          get_logger(), *get_clock(), 2000, "Serial read failed on %s; will reopen",
-          device_name_.c_str());
+        deferLog(LogSlot::ReadError, RCUTILS_LOG_SEVERITY_ERROR,
+          "Serial read failed on " + device_name_ + "; will reopen", 2.0);
         port_.close();
         parser_.reset();
         clearLinkSessionState();
@@ -462,10 +520,10 @@ private:
     }
 
     if (read_calls >= kMaxReadCallsPerPump || read_bytes >= kMaxReadBytesPerPump) {
-      RCLCPP_WARN_THROTTLE(
-        get_logger(), *get_clock(), 2000,
-        "Serial read budget reached on %s (%zu calls, %zu B); deferring remaining input",
-        device_name_.c_str(), read_calls, read_bytes);
+      deferLog(LogSlot::ReadBudget, RCUTILS_LOG_SEVERITY_WARN,
+        "Serial read budget reached on " + device_name_ + " (" +
+        std::to_string(read_calls) + " calls, " + std::to_string(read_bytes) +
+        " B); deferring remaining input", 2.0);
     }
 
     for (const auto & frame : parser_.parse()) {
@@ -480,21 +538,24 @@ private:
     switch (frame.header) {
       case protocol::toByte(Header::kGimbalState): {
         const auto state = protocol::decodeGimbalState(frame.payload.data());
-        publishGimbal(state, stamp);
+        queueGimbal(state, stamp);
         break;
       }
       case protocol::toByte(Header::kShootState): {
         last_shoot_state_ = protocol::decodeShootState(frame.payload.data());
-        last_shoot_state_time_ = stamp;
+        last_shoot_state_time_ = SteadyClock::now();
         has_shoot_state_ = true;
         break;
       }
       case protocol::toByte(Header::kLinkStatus): {
-        handleLinkStatus(protocol::decodeLinkStatus(frame.payload.data()), stamp);
+        handleLinkStatus(protocol::decodeLinkStatus(frame.payload.data()), SteadyClock::now());
         break;
       }
       case protocol::toByte(Header::kChassisState): {
-        publishChassisState(protocol::decodeChassisState(frame.payload.data()), stamp);
+        const auto state = protocol::decodeChassisState(frame.payload.data());
+        power_limited_ = (state.flags & 0x01U) != 0U;
+        if (pending_chassis_state_) {++ros_overwrite_b4_;}
+        pending_chassis_state_ = ChassisSample{state, stamp};
         break;
       }
       default:
@@ -503,7 +564,7 @@ private:
     }
   }
 
-  void publishGimbal(const protocol::GimbalState & state, const rclcpp::Time & stamp)
+  void queueGimbal(const protocol::GimbalState & state, const rclcpp::Time & stamp)
   {
     // B1 只负责姿态/角度状态。serial/gimbal_joint_state 的 yaw 来源是 B4，
     // 因此不能在 B1 到达时重复发布一个可能已经过期的 B4 值。
@@ -534,15 +595,14 @@ private:
       gimbal_state.bullet_speed = shootStateFresh() ? last_shoot_state_.bullet_speed : 0.0F;
       gimbal_state.bullet_count = last_shoot_state_.bullet_count;
     }
-    gimbal_state_pub_->publish(gimbal_state);
+    if (pending_gimbal_state_) {++ros_overwrite_b1_;}
+    pending_gimbal_state_ = std::move(gimbal_state);
   }
 
   void publishChassisState(const protocol::ChassisState & state, const rclcpp::Time & stamp)
   {
-    power_limited_ = (state.flags & 0x01U) != 0U;
-
-    // B4 是 serial/gimbal_joint_state 的唯一来源。按 B4 到达频率发布，避免 B1 高频
-    // 重发陈旧 yaw_odom 让下游误以为反馈仍然新鲜。
+    // B4 是 serial/gimbal_joint_state 的唯一来源。缓存只保留最新未发布 B4，
+    // 使用串口接收戳，不因发布排队或 B1 高频到达而刷新旧 yaw 的年龄。
     auto joint_state = sensor_msgs::msg::JointState();
     joint_state.header.stamp = stamp;
     joint_state.header.frame_id = "big_yaw_link";
@@ -574,17 +634,15 @@ private:
     (void)stamp;
   }
 
-  void handleLinkStatus(const protocol::LinkStatus & status, const rclcpp::Time & stamp)
+  void handleLinkStatus(const protocol::LinkStatus & status, const ReceiptTime & stamp)
   {
     if (status.proto_version != protocol::kProtoVersion) {
-      last_link_status_time_ = rclcpp::Time(0, 0, get_clock()->get_clock_type());
+      last_link_status_time_ = ReceiptTime{};
       ++proto_version_mismatch_;
-      RCLCPP_ERROR_THROTTLE(
-        get_logger(), *get_clock(), 5000,
-        "Protocol version mismatch: firmware says %u, this build expects %u. "
-        "Refusing to trust field layout; bridge stays degraded.",
-        static_cast<unsigned>(status.proto_version),
-        static_cast<unsigned>(protocol::kProtoVersion));
+      deferLog(LogSlot::Protocol, RCUTILS_LOG_SEVERITY_ERROR,
+        "Protocol version mismatch: firmware says " + std::to_string(status.proto_version) +
+        ", this build expects " + std::to_string(protocol::kProtoVersion) +
+        ". Refusing to trust field layout; bridge stays degraded.", 5.0);
       return;  // 版本不符时不采信任何字段（布局可能整体错位）
     }
 
@@ -598,10 +656,9 @@ private:
     const uint8_t invalid_flags = static_cast<uint8_t>(current_timeout_flags_ & ~kKnownTimeoutFlags);
     if (invalid_flags != 0U) {
       invalid_timeout_flags_ |= invalid_flags;
-      RCLCPP_ERROR_THROTTLE(
-        get_logger(), *get_clock(), 5000,
-        "LinkStatus timeout_flags contains reserved bits: %s; bridge stays degraded",
-        hexByte(invalid_flags).c_str());
+      deferLog(LogSlot::InvalidFlags, RCUTILS_LOG_SEVERITY_ERROR,
+        "LinkStatus timeout_flags contains reserved bits: " + hexByte(invalid_flags) +
+        "; bridge stays degraded", 5.0);
     }
 
     // 对端丢帧（协议 §6.6 / §9）。全部四个要点都在 `updatePeerCounter` 里，含注释：
@@ -619,14 +676,69 @@ private:
       peer_lost_[i] = update.lost;
       if (update.rebaselined && had_baseline) {
         ++peer_counter_resets_;
-        RCLCPP_WARN_THROTTLE(
-          get_logger(), *get_clock(), 5000,
-          "Peer rx_count[0x%02X] 倒退到 %u（收到的比我们发出的还多）—— 电控计数器重启？"
-          "已重建基线，peer_lost_a%zu 从 0 重新计。",
-          downlink[i], static_cast<unsigned>(peer_raw[i]), i + 1);
+        deferLog(LogSlot::PeerReset, RCUTILS_LOG_SEVERITY_WARN,
+          "Peer rx_count[" + hexByte(downlink[i]) + "] reset to " +
+          std::to_string(peer_raw[i]) + "; rebuilt baseline for peer_lost_a" +
+          std::to_string(i + 1), 5.0);
       }
     }
 
+  }
+
+  // Callers hold state_mutex_ (or are in the constructor before executors start).
+  // rosout is itself a DDS publisher: even error/throttled logs must leave I/O.
+  // One pending entry per event kind bounds storage during a publication stall.
+  void deferLog(LogSlot slot, int severity, std::string message, double throttle_s = 0.0)
+  {
+    const auto index = static_cast<std::size_t>(slot);
+    const auto stamp = SteadyClock::now();
+    if (last_log_times_[index] != ReceiptTime{} &&
+      std::chrono::duration<double>(stamp - last_log_times_[index]).count() < throttle_s)
+    {
+      return;
+    }
+    last_log_times_[index] = stamp;
+    if (deferred_logs_[index]) {++log_overwrite_;}
+    // The rosout header is created later by the publishing worker. Preserve
+    // the event's original clock readings for latency/fault investigations.
+    message += " [event_ros_ns=" + std::to_string(now().nanoseconds()) +
+      " event_steady_ns=" + std::to_string(std::chrono::duration_cast<std::chrono::nanoseconds>(
+        stamp.time_since_epoch()).count()) + "]";
+    deferred_logs_[index] = DeferredLog{severity, std::move(message)};
+  }
+
+  void publishPendingUplink()
+  {
+    std::array<std::optional<DeferredLog>, kLogSlots> logs;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      logs.swap(deferred_logs_);
+    }
+    for (const auto & entry : logs) {
+      if (!entry) {continue;}
+      if (entry->severity == RCUTILS_LOG_SEVERITY_ERROR) {
+        RCLCPP_ERROR(get_logger(), "%s", entry->message.c_str());
+      } else if (entry->severity == RCUTILS_LOG_SEVERITY_WARN) {
+        RCLCPP_WARN(get_logger(), "%s", entry->message.c_str());
+      } else {
+        RCLCPP_INFO(get_logger(), "%s", entry->message.c_str());
+      }
+    }
+
+    // Take each latest sample only when ready to publish it. Never hold the
+    // shared lock over publish(), and never drain an unbounded historical FIFO.
+    std::optional<autoaim_msgs::msg::GimbalState> gimbal;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      gimbal.swap(pending_gimbal_state_);
+    }
+    if (gimbal) {gimbal_state_pub_->publish(*gimbal);}
+    std::optional<ChassisSample> chassis;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      chassis.swap(pending_chassis_state_);
+    }
+    if (chassis) {publishChassisState(chassis->state, chassis->stamp);}
   }
 
   // ------------------------------------------------------------------
@@ -635,7 +747,22 @@ private:
 
   void publishStatus()
   {
-    auto status = sentry_interfaces::msg::BridgeStatus();
+    sentry_interfaces::msg::BridgeStatus status;
+    uint32_t flags = 0;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      snapshotStatus(status, flags);
+    }
+    // Both messages describe the SAME snapshot. In particular, do not refresh
+    // the HealthState stamp/flags after a delayed BridgeStatus publication.
+    bridge_status_pub_->publish(status);
+    health_state_pub_->publish(sentry_interfaces::makeHealthState(
+      status.header, sentry_interfaces::msg::HealthState::COMPONENT_BRIDGE,
+      status.online && !status.degraded, status.degraded, flags, status.diagnostic));
+  }
+
+  void snapshotStatus(sentry_interfaces::msg::BridgeStatus & status, uint32_t & flags)
+  {
     status.header.stamp = now();
     status.header.frame_id = "big_yaw_link";
 
@@ -646,10 +773,7 @@ private:
       status.online = false;
       status.degraded = true;
       status.diagnostic = "mock serial active (no physical link)";
-      bridge_status_pub_->publish(status);
-      health_state_pub_->publish(sentry_interfaces::makeHealthState(
-        status.header, sentry_interfaces::msg::HealthState::COMPONENT_BRIDGE,
-        false, true, sentry_interfaces::msg::HealthState::MOCK_LINK, status.diagnostic));
+      flags = sentry_interfaces::msg::HealthState::MOCK_LINK;
       return;
     }
 
@@ -696,6 +820,9 @@ private:
       // peer_reset != 0 时 peer_lost 是"自上次重建基线以来"，不是全程累计
       " peer_reset=" + std::to_string(peer_counter_resets_) +
       " sessions=" + std::to_string(link_sessions_) +
+      " | ros_overwrite_b1=" + std::to_string(ros_overwrite_b1_) +
+      " ros_overwrite_b4=" + std::to_string(ros_overwrite_b4_) +
+      " log_overwrite=" + std::to_string(log_overwrite_) +
       " | current_timeout_flags=" + hexByte(current_timeout_flags_) +
       " history_timeout_flags=" + hexByte(history_timeout_flags_) +
       " | timeout_flags=" + hexByte(timeout_flags_) +
@@ -708,17 +835,12 @@ private:
       diagnostic += " | b2_stale";
     }
     status.diagnostic = diagnostic;
-    bridge_status_pub_->publish(status);
     using State = sentry_interfaces::msg::HealthState;
-    uint32_t flags = 0;
     if (!port_.isOpen()) {flags |= State::PORT_CLOSED;}
     if (proto_version_mismatch_ > 0) {flags |= State::PROTOCOL_MISMATCH;}
     if (!link_status_fresh) {flags |= State::LINK_TIMEOUT;}
     if (invalid_timeout_flags_ != 0U) {flags |= State::INPUT_INVALID;}
     if (timeout_flags_ != 0U) {flags |= State::LOWER_COMMAND_TIMEOUT;}
-    health_state_pub_->publish(sentry_interfaces::makeHealthState(
-      status.header, State::COMPONENT_BRIDGE, status.online && !status.degraded,
-      status.degraded, flags, status.diagnostic));
   }
 
   void publishMockGimbal()
@@ -740,7 +862,20 @@ private:
     gimbal_state_pub_->publish(gimbal_state);
   }
 
-  // 参数
+  // All mutable serial state, input caches and publication mailboxes below are
+  // protected by this mutex. No DDS publication, service reply or log owns it.
+  std::mutex state_mutex_;
+  rclcpp::CallbackGroup::SharedPtr serial_group_;
+  rclcpp::CallbackGroup::SharedPtr publishing_group_;
+  std::optional<autoaim_msgs::msg::GimbalState> pending_gimbal_state_;
+  std::optional<ChassisSample> pending_chassis_state_;
+  std::array<std::optional<DeferredLog>, kLogSlots> deferred_logs_;
+  std::array<ReceiptTime, kLogSlots> last_log_times_{};
+  uint64_t ros_overwrite_b1_{0};
+  uint64_t ros_overwrite_b4_{0};
+  uint64_t log_overwrite_{0};
+
+  // 参数（构造后只读）
   bool use_serial_{false};
   bool mock_serial_{true};
   bool decision_default_permit_{false};
@@ -763,14 +898,14 @@ private:
   autoaim_msgs::msg::GimbalCmd last_gimbal_cmd_;
   bool gimbal_permit_{false};
   bool fire_permit_{false};
-  rclcpp::Time last_cmd_vel_time_{0, 0, RCL_ROS_TIME};
-  rclcpp::Time last_gimbal_cmd_time_{0, 0, RCL_ROS_TIME};
-  rclcpp::Time last_gimbal_permit_time_{0, 0, RCL_ROS_TIME};
-  rclcpp::Time last_fire_permit_time_{0, 0, RCL_ROS_TIME};
+  ReceiptTime last_cmd_vel_time_{};
+  ReceiptTime last_gimbal_cmd_time_{};
+  ReceiptTime last_gimbal_permit_time_{};
+  ReceiptTime last_fire_permit_time_{};
 
   // 上行缓存
-  rclcpp::Time last_link_status_time_{0, 0, RCL_ROS_TIME};
-  rclcpp::Time last_shoot_state_time_{0, 0, RCL_ROS_TIME};
+  ReceiptTime last_link_status_time_{};
+  ReceiptTime last_shoot_state_time_{};
   protocol::ShootState last_shoot_state_;
   bool has_shoot_state_{false};
   bool power_limited_{false};
@@ -807,6 +942,7 @@ private:
   rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr chassis_feedback_gimbal_pub_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr reset_link_status_service_;
   rclcpp::TimerBase::SharedPtr status_timer_;
+  rclcpp::TimerBase::SharedPtr publish_timer_;
   rclcpp::TimerBase::SharedPtr gimbal_timer_;
   rclcpp::TimerBase::SharedPtr read_timer_;
   rclcpp::TimerBase::SharedPtr chassis_tx_timer_;
@@ -819,8 +955,37 @@ private:
 
 int main(int argc, char ** argv)
 {
+  // launcher/日志管道消失（例如 ros2 launch 被杀）后，下一次日志写入不应把
+  // bridge 一起带走：孤儿 bridge 必须继续存活，供会话清理按身份识别与回收。
+  std::signal(SIGPIPE, SIG_IGN);
   rclcpp::init(argc, argv);
-  rclcpp::spin(std::make_shared<sentry_bridge::SentryBridgeNode>(rclcpp::NodeOptions()));
+  auto node = std::make_shared<sentry_bridge::SentryBridgeNode>(rclcpp::NodeOptions());
+  rclcpp::executors::SingleThreadedExecutor serial_executor;
+  serial_executor.add_callback_group(node->serialCallbackGroup(), node->get_node_base_interface());
+  // One ROS thread can wait in the publication group while the other accepts
+  // commands/services. Neither is allowed to execute or monopolize serial I/O.
+  rclcpp::executors::MultiThreadedExecutor ros_executor(rclcpp::ExecutorOptions(), 2);
+  ros_executor.add_node(node);
+  std::exception_ptr serial_error;
+  std::thread serial_thread([&]() {
+      try {
+        serial_executor.spin();
+      } catch (...) {
+        serial_error = std::current_exception();
+        rclcpp::shutdown();
+      }
+    });
+  try {
+    ros_executor.spin();
+  } catch (...) {
+    rclcpp::shutdown();
+    serial_executor.cancel();
+    serial_thread.join();
+    throw;
+  }
   rclcpp::shutdown();
+  serial_executor.cancel();
+  serial_thread.join();
+  if (serial_error) {std::rethrow_exception(serial_error);}
   return 0;
 }

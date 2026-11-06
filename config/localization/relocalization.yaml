@@ -1,0 +1,25 @@
+# GICP 仅 relocalization 模式消费；first-trial 的 lio_only 不启用它。
+localization:
+  gicp:
+    # 配准工作线程数；至少 1，不保证越多越快。
+    num_threads: 4
+    # 局部协方差邻居数；至少 3。
+    num_neighbors: 10
+    # 全局地图体素边长，m。
+    global_leaf_size: 0.25
+    # 累积扫描体素边长，m；不是 Point-LIO 主体素。
+    registered_leaf_size: 0.25
+    # 对应点距离的平方，m²。
+    max_dist_sq: 1.0
+    # 最大平移修正，m；不保证任意位置全局重定位。
+    max_correction_translation: 1.0
+    # 最大旋转修正，rad。
+    max_correction_rotation: 0.5
+    # 测量/结果年龄预算，秒；不是计算中断期限。
+    registration_timeout: 3.0
+    # 配准调度频率，Hz。
+    registration_rate_hz: 2.0
+    # 有效 map→odom 发布频率，Hz；不代表重新配准。
+    transform_publish_rate_hz: 20.0
+    # 单次优化最大迭代次数；至少 1。
+    max_iterations: 10

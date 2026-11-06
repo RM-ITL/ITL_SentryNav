@@ -1,0 +1,22 @@
+# 仿真相对 localization/point_lio_mid360.yaml 的全部六项差异。
+# 其余参数只维护公共源，工具生成完整 point_lio_mid360_simulation.yaml。
+# 入口拥有 mid360_tag_filter / initialize_gyro_bias；生成器保持旧仿真文件省略这两键。
+# 不把仿真 IMU 阈值、理想扫描或力控模型当作实车测量/精度证明。
+/**:
+  ros__parameters:
+    common:
+      # Ignition 经 sim_cloud_adapter 和 pipeline 后的 PointCloud2，不是 CustomMsg。
+      lid_topic: /sensor/mid360/cloud
+    preprocess:
+      # VELO16 输入分支，非 MID360 tag 过滤分支。
+      lidar_type: 2
+      # 对应仿真 gpu_lidar 的 vertical samples。
+      scan_line: 32
+      # 合成点时间以秒为单位；不是雷达的真实逐点时刻。
+      timestamp_unit: 0
+    mapping:
+      # 逐轴观测信任边界，单位 m/s²；30.0 保持既有仿真值。
+      # 不是硬件量程，也不是单纯由实车 3.0 换算所得。旧 600.0 对照未修复发散。
+      satu_acc: 30.0
+      # Ignition IMU 加速度为 m/s²；实车 Livox 的 g 单位在公共源中仍为 1.0。
+      acc_norm: 9.81

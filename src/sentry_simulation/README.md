@@ -3,6 +3,16 @@
 Ignition Gazebo (Fortress / gz-sim 6) 仿真，用于在没有实车时验证导航链的
 **感知几何、接线和 IMU 物理一致性**。
 
+本项目运行配置只在根 `config/` 维护：模型/名义几何在 `robot/`，执行器与力控插件在
+`control/simulation/`，桥接/DDS 在 `communication/`，出生位姿/合成点时间/旧启动延时在
+`profiles/simulation_runtime.yaml`；Point-LIO 仿真只存六项差异，完整 YAML 由公共源生成。
+包内完整 SDF/YAML 是工厂产物；首次升级实现正常构建。此后通过 `planned_simulation.launch.py` 或
+`production_sim.launch.py` 正常启动，默认采用工作区根 tuning@5，也可传 `config:=FILE`；只改数据无需手工 generate/build/plan。
+entry@4 冻结启动/模型/延时与预检预算，生产地图采用计划绑定世界；后续阶段不重读源 YAML。
+旧 entry@1/@2/@3 只按冻结契约解释。`simulation_bringup.launch.py` 和 recording wrapper
+保留安装工厂读取路径，其全部兼容选项不属于新的自动应用保证。
+下方历史实验保留各自场景和证据边界，不是本轮性能复测。
+
 ## 为什么需要它
 
 本仓有一类 bug 只能在"点云真实存在且几何正确"时暴露。典型例子是 costmap 高度门错位：
@@ -27,10 +37,9 @@ preset。默认 `legacy` 保持老车历史行为；新哨兵必须显式选择 
 | `legacy`（默认） | `models/sentry/model.sdf` | `xyz="0 0.18 0.18" rpy="-1.013416985 0 0"` | 0.49690 m | 老车 URDF 推算，仍待机械实测 |
 | `inverted_520` | `models/sentry_inverted/model.sdf` | `xyz="0 0 0.16" rpy="pi 0 -pi/2"` | 0.56412 m | 点云原点 O：SW 522.1 mm、带载尺量约 519 mm，取工作标称 520 mm；方向、水平偏置及随动关系仍待现场确认 |
 
-两对安装链由 `test_sim_geometry_matches_urdf.py` 逐 preset 对照。因为 inverted 当前仍是完整
-SDF 副本，`test_sim_launch_contract.py` 还会同时读取两个模型并锁住传感器 frame/topic、
-IMU truth、drive profile 替换、云台控制器和全部插件签名一致；以后只改 legacy 插件而漏改
-inverted 会直接红测。
+两对安装链由 `test_sim_geometry_matches_urdf.py` 逐 preset 对照；两份完整 SDF 从同一根配置
+模板生成。`test_sim_launch_contract.py` 同时锁住传感器 frame/topic、IMU truth、drive profile
+替换、云台控制器和插件签名一致，不允许只手改其中一个生成模型。
 
 上游 pb2025 的同名模型把 mid360 挂在 `gimbal_yaw` 上、legacy IMU 离地 0.3806 m。直接
 沿用会让仿真的 odom 原点高度与本仓配置不匹配，仿真结论无法迁移到实车 —— 那正是原始
@@ -100,7 +109,7 @@ Mid360 扫描。历史默认的 `0.1 s` 会把 LIO 输出人为推到快照之�
 `docs/guide/01-仿真验证.md`；本文只记录包的设计与证据，避免命令副本漂移。
 
 本机出现输入点云/IMU 持续发布而 Point-LIO 不初始化时，可显式选用
-`config/fastdds_udp_loopback.xml` 排查 Fast DDS 共享内存传输路径。它仅允许回环 UDP，
+根 `config/communication/dds/fastdds_udp_loopback.xml`（安装仍为本包 config 同名文件）排查 Fast DDS 共享内存传输路径。它仅允许回环 UDP，
 需同时设 `ROS_LOCALHOST_ONLY=0`，否则 Humble 的 localhost-only 设置会补回共享内存传输。
 配置不默认加载，不适用于与实车跨机通信；具体环境与恢复步骤见上述指南。
 录制管理器的只读 ROS 查询在 TERM 后最多再等 2 秒便强制退出；节点查询失败不能当作零残留。
@@ -432,3 +441,36 @@ wall 预算会假超时，脚本内部已用仿真时钟）。
 - IMU 无随机噪声/偏置模型。`force` 通过的是“理想 IMU 与理想刚体运动一致”，
   不是实车噪声、振动或标定误差验证；不能据此判断实车定位精度。`velocity` profile
   在自转/持续接触时另有已证的伪加速度，更不能用于 IMU/LIO 数值保真结论。
+
+## 生产配置等价软件集成
+
+`production_sim.launch.py` 是独立的本机入口，要求专用 ROS domain、Ignition partition 和新的
+`output_dir`。它固定倒装安装、near、名义 520×500 碰撞箱、0.2 s 命令超时、首轮限速与启动保持。
+定位静止基线建立后，fixture 将世界碰撞箱转换到初始 odom/map 系生成先验地图，使用
+terrain_static 启动同一 Nav2；运行中不把真值送入定位或 TF。
+
+速度经过真实 sentry_bridge、自动分配的 PTY 和 CRC 校验后的 A1，再进入仿真执行器。
+仿真 peer 只回 B3 心跳，不伪造可用于真实闭环的 B4 测量。力控插件有 0.2 s 墙钟命令 watchdog。
+fixture 退出会结束所拥有的仿真；本机清理器仅识别带会话身份的 PTY bridge。
+固定计划的 bridge 使用参数 YAML，清理器通过同会话 `bridge_attempt/receipt.json` 的
+PID/启动时间、boot/domain/RMW、原 `pty_bound` bundle 与实际 argv 核验身份；旧显式 PTY
+参数仍兼容。launcher 丢失或 PTY 已关闭不妨碍核验。身份缺失/漂移时拒绝发送信号，
+同时拒绝“已清空”结论；不得扩大为按进程名清理真实串口或其它会话。
+
+普通 simulation_bringup 默认仍为原滚动地图与旧模型；上文历史几何/性能数据不自动适用于
+新入口。新入口、测试步骤和当前结果分别见本地 docs/guide/21 与 HANDOFF。
+可选回环 UDP 配置的发送/接收缓冲区为 8 MiB，避免大型点云分片溢出；没有修改系统 sysctl。
+
+时间戳检查现在保留超限候选、未配对、重复/复用及覆盖统计。无法建立可靠配对时拒绝通过；
+仅凭 header 无法证明所有整周期别名的消息身份，仍需运动时移检查与充分观测。
+运动、云台、安全门和 IMU 探针按明确单调时钟期限发送，回调就绪不会提升命令频率。
+
+固定计划入口：`planned_simulation.launch.py` 消费普通仿真的业务节点计划，物理资源仍由
+登记的 gazebo owner 负责；`production_sim.launch.py` 先产生无 PTY/地图副作用的模板，
+fixture 分配 PTY 和完成原静止基线后分别创建子 bundle，再启动 bridge/navigation 阶段。
+旧 bundle 不被原地修改，限速/时钟/超时/接线不能混入绑定；启动保持不自动解除。
+P3a 中普通仿真可消费经 `--installed --config` 编译的完整计划；production_sim 的可选 launch
+参数 `config` 只用于首次模板编译（空值保留工厂默认）。完整策略与 initial 阶段检查先于 fixture
+创建，PTY/地图子阶段只继承固定输入，不重新解析配置。tuning@2/@3/@4 的兼容与原登记
+Nav2/terrain/LIO 白名单见根 config README；不是任意原生文件或计数类字段开放。
+阶段 receipt 与参数证据分别关联，软件参数通过不代表实车运动/制动或长期稳定性。

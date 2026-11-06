@@ -1,5 +1,7 @@
 #include "parameters.h"
 
+#include <rcl_interfaces/msg/parameter_descriptor.hpp>
+
 #include "saturation_policy.hpp"
 
 bool is_first_frame = true;
@@ -56,6 +58,11 @@ void readParameters(std::shared_ptr<rclcpp::Node> & nh)
 {
   p_pre.reset(new Preprocess());
   p_imu.reset(new ImuProcess());
+  // 体素/盲区为构造期只读：冷启动（launch / 参数文件覆盖）照常生效，
+  // 运行 set 明确拒绝，避免"服务表改成功但缓存没变"的假接口。
+  rcl_interfaces::msg::ParameterDescriptor read_only_descriptor;
+  read_only_descriptor.read_only = true;
+  read_only_descriptor.description = "Read once at construction; restart the node to change it.";
   bool self_filter_enable = false;
   std::vector<double> self_filter_boxes;
   std::vector<double> self_filter_cylinders;
@@ -162,10 +169,10 @@ void readParameters(std::shared_ptr<rclcpp::Node> & nh)
     nh->declare_parameter<std::vector<double>>("prior_pcd.init_pose", std::vector<double>());
     nh->get_parameter("prior_pcd.init_pose", init_pose);
 
-    nh->declare_parameter<double>("filter_size_surf", 0.5);
+    nh->declare_parameter<double>("filter_size_surf", 0.5, read_only_descriptor);
     nh->get_parameter("filter_size_surf", filter_size_surf_min);
 
-    nh->declare_parameter<double>("filter_size_map", 0.5);
+    nh->declare_parameter<double>("filter_size_map", 0.5, read_only_descriptor);
     nh->get_parameter("filter_size_map", filter_size_map_min);
 
     nh->declare_parameter<float>("mapping.det_range", 300.f);
@@ -221,7 +228,7 @@ void readParameters(std::shared_ptr<rclcpp::Node> & nh)
     nh->declare_parameter<double>("mapping.imu_meas_omg_cov", 0.1);
     nh->get_parameter("mapping.imu_meas_omg_cov", imu_meas_omg_cov);
 
-    nh->declare_parameter<double>("preprocess.blind", 1.0);
+    nh->declare_parameter<double>("preprocess.blind", 1.0, read_only_descriptor);
     nh->get_parameter("preprocess.blind", p_pre->blind);
 
     rcl_interfaces::msg::ParameterDescriptor self_filter_descriptor;

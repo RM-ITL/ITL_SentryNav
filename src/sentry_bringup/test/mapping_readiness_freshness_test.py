@@ -9,6 +9,7 @@ import sys
 import time
 
 import pytest
+import yaml
 
 SOURCE = Path(__file__).parents[1]/'scripts/check_runtime_readiness.py'
 spec = importlib.util.spec_from_file_location('mapping_readiness', SOURCE)
@@ -49,9 +50,13 @@ def test_mapping_map_must_advance_in_real_collection(case, tmp_path, monkeypatch
                                  stderr=log, start_new_session=True)
     try:
         time.sleep(.4)
-        snapshot = readiness.collect('mapping', False, 3.0)
+        settings = yaml.safe_load((Path(__file__).parent / 'fixtures/application_test.yaml').read_text())['readiness']
+        settings['sample_window_s'] = 3.0
+        snapshot = readiness.collect('mapping', False, settings['sample_window_s'], settings=settings)
         data = snapshot['话题'].get('/map', {})
-        check = next(row for row in readiness.evaluate(snapshot, mode='mapping') if row['项目']=='/map')
+        # Only /map is under test; the other missing contracts must remain failed.
+        check = next(row for row in readiness.evaluate(
+            snapshot, mode='mapping', settings=settings, expected_parameters={}) if row['项目']=='/map')
         assert check['通过'] is (case == 'fresh'), data
         if case == 'fresh':
             assert data['推进次数'] >= 2 and data['数量'] >= 3

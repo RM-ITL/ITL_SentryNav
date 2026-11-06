@@ -12,6 +12,8 @@ import pytest
 import rclpy
 from ament_index_python.packages import get_package_prefix
 from geometry_msgs.msg import PoseWithCovarianceStamped, TransformStamped
+from rcl_interfaces.srv import DescribeParameters, GetParameters, SetParametersAtomically
+from rclpy.parameter import Parameter, parameter_value_to_python
 from sensor_msgs.msg import PointCloud2
 from sensor_msgs_py.point_cloud2 import create_cloud_xyz32
 from std_msgs.msg import Header
@@ -45,7 +47,7 @@ def cloud_fixture():
 
 
 class Runtime:
-    def __init__(self, directory, points):
+    def __init__(self, directory, points, parameters=None):
         self.directory = Path(directory)
         self.namespace = "/gicp_test_" + uuid.uuid4().hex[:8]
         self.pcd = self.directory / "prior.pcd"
@@ -79,6 +81,8 @@ class Runtime:
                 "num_threads:=2",
                 "-p",
                 "registration_timeout:=0.7",
+                *[argument for name, value in (parameters or {}).items()
+                  for argument in ("-p", f"{name}:={value}")],
             ],
             stdout=self.log,
             stderr=subprocess.STDOUT,
@@ -156,9 +160,18 @@ class Runtime:
 
 @pytest.fixture(scope="module", autouse=True)
 def ros_context():
+    previous = {name: os.environ.get(name) for name in ("ROS_DOMAIN_ID", "ROS_LOCALHOST_ONLY")}
+    os.environ.update(ROS_DOMAIN_ID="222", ROS_LOCALHOST_ONLY="1")
     rclpy.init()
-    yield
-    rclpy.shutdown()
+    try:
+        yield
+    finally:
+        rclpy.shutdown()
+        for name, value in previous.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
 
 
 def test_prior_frame_alias_seed_composition_and_measurement_expiry(tmp_path):
@@ -218,6 +231,51 @@ def test_invalid_input_cannot_publish_map_to_odom(tmp_path, bad):
         assert not runtime.received
     finally:
         runtime.close()
+
+
+def test_scheduling_parameters_accept_startup_overrides_but_reject_hot_changes(tmp_path):
+    overrides = dict(registration_rate_hz=4.0, transform_publish_rate_hz=40.0, max_iterations=12)
+    runtime = Runtime(tmp_path, cloud_fixture(), overrides)
+    try:
+        def call(kind, suffix, request):
+            client = runtime.node.create_client(kind, runtime.namespace + "/small_gicp_relocalization/" + suffix)
+            try:
+                assert client.wait_for_service(timeout_sec=3)
+                future = client.call_async(request)
+                rclpy.spin_until_future_complete(runtime.node, future, timeout_sec=3)
+                assert future.done() and future.exception() is None
+                return future.result()
+            finally:
+                runtime.node.destroy_client(client)
+        names = list(overrides) + ["registration_timeout", "max_correction_translation", "num_neighbors"]
+        descriptions = call(DescribeParameters, "describe_parameters", DescribeParameters.Request(names=names))
+        assert all(description.read_only for description in descriptions.descriptors)
+        result = call(GetParameters, "get_parameters", GetParameters.Request(names=list(overrides)))
+        assert [parameter_value_to_python(value) for value in result.values] == list(overrides.values())
+        for name, value in overrides.items():
+            response = call(SetParametersAtomically, "set_parameters_atomically",
+                SetParametersAtomically.Request(parameters=[Parameter(name, value=value + 1).to_parameter_msg()]))
+            assert not response.result.successful
+        # Non-default scheduling still permits ordinary registration; it is not a dead ROS key.
+        for _ in range(10):
+            runtime.send(cloud_fixture())
+        assert runtime.received
+    finally:
+        runtime.close()
+
+
+@pytest.mark.parametrize("name,value", [
+    ("registration_rate_hz", "0.0"), ("registration_rate_hz", "-1.0"),
+    ("transform_publish_rate_hz", ".nan"), ("transform_publish_rate_hz", ".inf"),
+    ("registration_rate_hz", "10000000000.0"), ("registration_rate_hz", "1.0e-100"),
+    ("max_iterations", "0"), ("max_iterations", "-1"),
+])
+def test_invalid_scheduling_fails_before_map_loading(tmp_path, name, value):
+    binary = Path(get_package_prefix("small_gicp_relocalization")) / "lib/small_gicp_relocalization/small_gicp_relocalization_node"
+    result = subprocess.run([str(binary), "--ros-args", "-p", f"{name}:={value}"],
+                            text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=5)
+    assert result.returncode != 0
+    assert "Couldn't read PCD" not in result.stdout, result.stdout
 
 
 def test_negative_measurement_stamp_is_rejected_without_crashing(tmp_path):

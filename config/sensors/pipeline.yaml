@@ -1,0 +1,28 @@
+# MID360 输入边界层。时间/频率九项为构造期只读；改后冷启动。
+# topic/frame 接线受主链契约约束，不通过改名绕过输入校验。
+/**:
+  ros__parameters:
+    use_sim_time: false
+    require_custom_msg: true
+    input_custom_topic: /livox/lidar
+    output_custom_topic: /sensor/mid360/lidar
+    input_cloud_frame: mid360_frame
+    input_imu_frame: livox_frame
+    # 帧末测量年龄、允许超前和帧内跨度，秒。
+    max_measurement_age_s: 0.5
+    max_future_s: 0.05
+    max_scan_span_s: 0.2
+    input_cloud_topic: /livox/lidar/pointcloud
+    input_imu_topic: /livox/imu
+    output_cloud_topic: /sensor/mid360/cloud
+    output_imu_topic: /sensor/mid360/imu
+    output_health_topic: /sensor/mid360/health
+    output_imu_frame: mid360_imu_frame
+    # 期望/最低有效输入频率，Hz；不是设备采样频率的标定结果。
+    expected_cloud_hz: 10.0
+    expected_imu_hz: 200.0
+    min_cloud_hz: 5.0
+    min_imu_hz: 100.0
+    # 统计窗口，秒；健康发布频率，Hz。
+    window_s: 1.0
+    health_publish_hz: 10.0

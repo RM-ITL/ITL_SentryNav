@@ -1,0 +1,127 @@
+# 43 个逻辑键的唯一人工维护源。原生 LIO/Nav2/terrain 位置见 config/README.md。
+# 数值必须保留 YAML 类型；范围/消费者由 schema 校验，合法不等于实车安全。
+# 工厂文件改值需重建并重启，首轮 validation 还需 params generate；显式 --config 副本仅需新计划和冷启动。
+schema_version: 2
+defaults:
+  execution:
+    # 命令接收超时，秒；主入口分发到 adapter/gate/bridge。不是停车距离，勿靠放宽掩盖断流。
+    command_timeout_s: 0.2
+    adapter:
+      # 独立自旋命令接收超时，秒；超时停自旋，和导航平移超时分别计龄。
+      spin_timeout_s: 0.2
+      # 速度旋转所用 TF 最大年龄，秒；不是等待 TF 的阻塞时长。
+      tf_timeout_s: 0.5
+      # adapter 定频输出，Hz；输入回调也可立即发布，不是输出频率硬上限，与 gate 频率独立。
+      publish_rate_hz: 50.0
+    gate:
+      # 必需健康状态的接收年龄上限，秒；失效则门关闭。
+      health_timeout_s: 1.0
+      # 两路地形测量与接收年龄上限，秒；必须为正，正式入口策略固定要求。
+      terrain_timeout_s: 0.3
+      # 从故障恢复后连续健康的保持时间，秒；不解除 startup_inhibit。
+      recovery_hold_s: 0.5
+      # 门输出频率，Hz；与 adapter 独立，正值不保证硬实时调度。
+      publish_rate_hz: 50.0
+      # 末级平移模长上限，m/s；-1 关闭额外限幅，0 禁止平移。首轮覆盖在下方。
+      max_planar_speed_mps: -1.0
+      # 末级自旋绝对值上限，rad/s；-1 关闭额外限幅，0 禁止自旋。
+      max_angular_speed_radps: -1.0
+    bridge:
+      # 电控串口波特率，baud；仅接受 schema 所列档位，须与电控一致。
+      baudrate: 115200
+      # 桥健康状态发布频率，Hz；不是电控采样频率。
+      status_rate_hz: 20.0
+      # 仅 mock 云台反馈发布频率，Hz；不控制真实 B1/B4 反馈或 A2 发帧。
+      gimbal_rate_hz: 100.0
+      # A1 底盘命令发送频率，Hz；过期判断仍用命令接收年龄。
+      chassis_tx_rate_hz: 50.0
+      # A2 云台命令发送频率，Hz；不改变独立超时锁存协议。
+      gimbal_tx_rate_hz: 100.0
+      # A3 决策命令发送频率，Hz；发送频率不产生新的许可。
+      decision_tx_rate_hz: 20.0
+      # 云台命令接收超时，秒；与底盘命令超时分别计龄。
+      gimbal_cmd_timeout_s: 0.2
+      # 两个决策许可话题分别计龄的超时，秒；过期回退默认许可，正式入口默认不许可。
+      decision_timeout_s: 0.5
+      # 合法兼容 B3 链路心跳接收超时，秒；其它上行帧不能代替 B3 刷新健康。
+      uplink_timeout_s: 0.5
+      # B2 射击状态接收年龄上限，秒；不直接决定导航 online/degraded。
+      shoot_state_timeout_s: 0.5
+  localization:
+    pose_adapter:
+      # 相邻有效位姿推算速度上限，m/s；0 关闭该发散检查，不是独立车速真值。
+      divergence_max_speed_mps: 5.0
+      # 连续速度超限命中数，帧；至少 1，增大将延后故障判定。
+      divergence_speed_hits: 2
+      # 相对首帧 LIO 高度变化上限，m；0 关闭该项，不是 abs(z) 或离地高度。
+      divergence_max_abs_z_m: 3.0
+      # odom 中位姿距离上限，m；0 关闭该项，不是地图尺寸配置。
+      divergence_max_range_m: 100.0
+      # 发散故障是否锁存，布尔；true 后须按故障恢复流程处理。
+      divergence_latch: true
+    # GICP 仅 relocalization 模式使用；first-trial 为 lio_only，不启动本模块。
+    gicp:
+      # 配准工作线程数，个；至少 1，更多线程不保证更快。
+      num_threads: 4
+      # 局部协方差邻居数，个；至少 3，影响几何估计与计算量。
+      num_neighbors: 10
+      # 全局地图体素尺寸，m；正数，增大会减小点数并降低细节。
+      global_leaf_size: 0.25
+      # 在线累积扫描体素尺寸，m；正数，和全局地图体素分别控制，不是 Point-LIO 主体素。
+      registered_leaf_size: 0.25
+      # 配准对应点最大距离的平方，m²；正数，不要当距离直接填写。
+      max_dist_sq: 1.0
+      # 单次配准允许的最大平移修正，m；正数，不保证任意位置全局重定位。
+      max_correction_translation: 1.0
+      # 单次配准允许的最大旋转修正，rad；正数。
+      max_correction_rotation: 0.5
+      # 多处扫描/配准结果年龄门共用的预算，秒；正数，不是一次求解的强制截止。
+      registration_timeout: 3.0
+      # 尝试配准频率，Hz；正数，与 TF 发布频率分别控制。
+      registration_rate_hz: 2.0
+      # 已确认 map→odom 的发布频率，Hz；不代表每次都重新配准。
+      transform_publish_rate_hz: 20.0
+      # 每次配准最多迭代次数，次；至少 1，增大增加计算预算。
+      max_iterations: 10
+  navigation:
+    # 显式 robot_radius 时的附加膨胀，m；max(原 inflation_radius, radius+padding)。不改 near 或 critic 尺度。
+    inflation_padding_m: 0.20
+profiles:
+  # 常规主入口公共数值；父链与可覆盖键集受解析器约束，不控制接线或串口模式。
+  competition:
+    values: {}
+  # 首轮与 legacy validation 共用；独立策略仍固定原标准，改为 0.30 会报告四项冲突。
+  first_trial:
+    extends: competition
+    values:
+      execution:
+        gate:
+          # 末级平移模长上限，m/s；不同于 MPPI 每轴限速，斜向命令可能再裁剪。
+          max_planar_speed_mps: 0.35
+          # 首轮禁止独立自旋，rad/s；0 的语义是禁止，不是关闭检查。
+          max_angular_speed_radps: 0.0
+      navigation:
+        validation:
+          # MPPI 每轴速度上限，m/s；vx_min 派生为负值，必须不超过门的模长上限。
+          controller_axis_speed_mps: 0.35
+          # MPPI 角速度上限，rad/s；XY-only 首轮必须为 0，不能控制独立自旋。
+          angular_speed_radps: 0.0
+          # XY 到点容差，m；成功日志不证明实车精确到点。
+          xy_goal_tolerance_m: 0.10
+          # yaw 容差，rad；XY-only 必须大于 π，避免要求 Nav2 转向。
+          yaw_goal_tolerance_rad: 6.30
+          # 进展检查所需位移，m；和到点容差分别命名。
+          progress_radius_m: 0.05
+          # 进展检查时间窗口，秒；不是整次导航或首轮启动超时。
+          progress_timeout_s: 10.0
+  # 独立 adapter/gate 与普通仿真的兼容值；独立 bridge 继续读 competition。
+  standalone_frame:
+    extends: competition
+    values:
+      execution:
+        # 独立 frame 命令超时，秒；0.5 只用于 adapter/gate，不覆盖主入口三段 0.2。
+        command_timeout_s: 0.5
+  # 生产配置仿真复用首轮全部数值；PTY/地图/阶段仍由原 fixture 绑定。
+  production_sim:
+    extends: first_trial
+    values: {}

@@ -2,6 +2,11 @@
 
 `sentry_sensor_pipeline` 是 Mid360 驱动输出与本项目稳定消息契约之间的边界层，不负责定位、TF 估计、规划或控制。
 
+运行默认统一维护于根 `config/sensors/pipeline.yaml`、`livox_driver.yaml`、`mid360_livox.json`；
+录包 QoS 在 `config/sensors/recording/`，建图扫描门在 `config/localization/mapping/scan_gate.yaml`。
+安装仍提供兼容的 package-share 路径；不要把包内副本或节点直接启动后备值当第二套维护源。
+入口显式选择真实/仿真时钟与输入模式，值/类型与只读契约不变，详见根 `config/README.md`。
+
 ## 运行时数据契约
 
 | 输入 | 类型/实际语义 | 输出 | 处理 |
@@ -40,7 +45,7 @@
 
 包内另提供两项只读取证工具，不改变运行链：
 
-- `config/real_sensor_bag_qos.yaml`：录制端对四路传感器流统一请求 Best Effort，以同时兼容
+- 安装 `config/real_sensor_bag_qos.yaml`（维护源为根 `config/sensors/recording/real_sensor_bag_qos.yaml`）：录制端对四路传感器流统一请求 Best Effort，以同时兼容
   Livox 驱动的默认 Reliable 发布者和 pipeline 的 SensorDataQoS/Best Effort 输出；health
   请求 Reliable，`/tf_static` 请求 Transient Local，避免录制发现顺序或默认 QoS 造成空证据。
 - 已安装命令 `verify_real_sensor_bag`：离线检查必要话题/类型、频率、header 时间、frame、

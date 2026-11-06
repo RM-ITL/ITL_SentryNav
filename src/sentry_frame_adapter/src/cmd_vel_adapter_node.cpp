@@ -24,12 +24,15 @@ bool isFresh(const rclcpp::Time & stamp, const rclcpp::Time & now, double timeou
 CmdVelAdapterNode::CmdVelAdapterNode(const rclcpp::NodeOptions & options)
 : Node("cmd_vel_adapter_node", options)
 {
-  source_frame_ = declare_parameter<std::string>("source_frame", "fake_yaw_base");
-  target_frame_ = declare_parameter<std::string>("target_frame", "big_yaw_link");
-  cmd_vel_timeout_s_ = declare_parameter<double>("cmd_vel_timeout_s", 0.5);
-  spin_timeout_s_ = declare_parameter<double>("spin_timeout_s", 0.2);
-  tf_timeout_s_ = declare_parameter<double>("tf_timeout_s", 0.5);
-  const double publish_rate_hz = declare_parameter<double>("publish_rate_hz", 50.0);
+  rcl_interfaces::msg::ParameterDescriptor startup_descriptor;
+  startup_descriptor.read_only = true;
+  startup_descriptor.description = "Read once at construction; restart the node to change it.";
+  source_frame_ = declare_parameter<std::string>("source_frame", "fake_yaw_base", startup_descriptor);
+  target_frame_ = declare_parameter<std::string>("target_frame", "big_yaw_link", startup_descriptor);
+  cmd_vel_timeout_s_ = declare_parameter<double>("cmd_vel_timeout_s", 0.5, startup_descriptor);
+  spin_timeout_s_ = declare_parameter<double>("spin_timeout_s", 0.2, startup_descriptor);
+  tf_timeout_s_ = declare_parameter<double>("tf_timeout_s", 0.5, startup_descriptor);
+  const double publish_rate_hz = declare_parameter<double>("publish_rate_hz", 50.0, startup_descriptor);
   if (
     !std::isfinite(cmd_vel_timeout_s_) || cmd_vel_timeout_s_ < 0.0 ||
     !std::isfinite(spin_timeout_s_) || spin_timeout_s_ < 0.0 ||

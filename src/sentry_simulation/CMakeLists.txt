@@ -60,6 +60,11 @@ install(PROGRAMS
   RENAME sim_chassis_executor
 )
 
+# Reuse the independent protocol fixture; never copy production bridge parsing logic.
+install(FILES ../sentry_bridge/test/fake_lower_computer.py DESTINATION lib/${PROJECT_NAME})
+install(PROGRAMS ${PROJECT_NAME}/sim_production_fixture.py
+  DESTINATION lib/${PROJECT_NAME} RENAME sim_production_fixture)
+
 # 运行时判据脚本：需要仿真+定位+terrain 链已在运行才有意义，不是 pytest 用例。
 install(PROGRAMS
   test/verify_height_gate.py
@@ -158,8 +163,8 @@ install(PROGRAMS
   RENAME verify_imu_consistency
 )
 
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../scripts/install_config.cmake")
 install(DIRECTORY
-  config
   launch
   models
   test
@@ -178,6 +183,7 @@ if(BUILD_TESTING)
   # 否则仿真里验出来的高度门结论迁移不到实车。
   ament_add_pytest_test(sim_geometry_matches_urdf test/test_sim_geometry_matches_urdf.py)
   ament_add_pytest_test(sim_launch_contract test/test_sim_launch_contract.py)
+  ament_add_pytest_test(tuning_launch test/test_tuning_launch.py TIMEOUT 60)
   ament_add_pytest_test(sim_chassis_executor test/test_sim_chassis_executor.py)
   ament_add_pytest_test(terrain_geometry_math test/test_terrain_geometry_math.py)
   ament_add_pytest_test(nav_loop_geometry test/test_nav_loop_geometry.py)
@@ -185,6 +191,10 @@ if(BUILD_TESTING)
   ament_add_pytest_test(ground_truth_guard test/test_ground_truth_guard.py)
   ament_add_pytest_test(imu_consistency_math test/test_imu_consistency_math.py)
   ament_add_pytest_test(timestamp_alignment_math test/test_timestamp_alignment.py)
+  ament_add_pytest_test(production_sim test/test_production_sim.py)
+  ament_add_pytest_test(sim_bridge_identity test/test_sim_bridge_identity.py TIMEOUT 90)
+  ament_add_pytest_test(sim_bridge_cleanup test/test_sim_bridge_cleanup.py TIMEOUT 90)
+  ament_add_pytest_test(verifier_regressions test/test_verifier_regressions.py)
   ament_add_pytest_test(gate_window test/test_gate_window.py)
   ament_add_pytest_test(recording_script_contract test/test_recording_script_contract.py)
   ament_add_pytest_test(safety_gate_transition test/test_safety_gate_transition.py)

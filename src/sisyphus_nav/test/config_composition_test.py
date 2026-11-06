@@ -41,15 +41,19 @@ def test_check_rejects_stale_runtime_and_write_restores_it(tmp_path):
     import subprocess
     import sys
     import yaml
-    package = tmp_path/'package with spaces'
-    for directory in ('config', 'config_sources', 'scripts'):
+    workspace = tmp_path/'workspace with spaces'
+    package = workspace/'src/sisyphus_nav'
+    shutil.copytree(PACKAGE.parents[1]/'config', workspace/'config')
+    for directory in ('config', 'scripts'):
         shutil.copytree(PACKAGE/directory, package/directory)
     output = package/'config/nav2_params_terrain_static.yaml'
     data = yaml.safe_load(output.read_text())
     data['controller_server']['ros__parameters']['controller_frequency'] = 999.0
     output.write_text(yaml.safe_dump(data))
     command = [sys.executable, str(package/'scripts/compose_nav2_params.py')]
-    assert subprocess.run(command+['--check'], capture_output=True).returncode == 1
-    assert subprocess.run(command+['--write'], capture_output=True).returncode == 0
-    assert subprocess.run(command+['--check'], capture_output=True).returncode == 0
+    import os
+    env = dict(os.environ, PYTHONPATH=str(PACKAGE.parent/'sentry_config'))
+    assert subprocess.run(command+['--check'], capture_output=True, env=env).returncode == 1
+    assert subprocess.run(command+['--write'], capture_output=True, env=env).returncode == 0
+    assert subprocess.run(command+['--check'], capture_output=True, env=env).returncode == 0
     assert compose.typed_equal(compose.read(output), compose.compose('terrain_static')[0])

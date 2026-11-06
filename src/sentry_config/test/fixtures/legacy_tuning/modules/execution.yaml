@@ -1,0 +1,27 @@
+# Canonical numeric settings for the execution chain. Units/contracts: nav.sh params explain <key>.
+schema_version: 1
+parameters:
+  # One source for competition's adapter -> gate -> bridge timeout.
+  command_timeout_s: 0.2
+  adapter:
+    spin_timeout_s: 0.2
+    tf_timeout_s: 0.5
+    publish_rate_hz: 50.0
+  gate:
+    health_timeout_s: 1.0
+    terrain_timeout_s: 0.3
+    recovery_hold_s: 0.5
+    publish_rate_hz: 50.0
+    max_planar_speed_mps: -1.0
+    max_angular_speed_radps: -1.0
+  bridge:
+    baudrate: 115200
+    status_rate_hz: 20.0
+    gimbal_rate_hz: 100.0
+    chassis_tx_rate_hz: 50.0
+    gimbal_tx_rate_hz: 100.0
+    decision_tx_rate_hz: 20.0
+    gimbal_cmd_timeout_s: 0.2
+    decision_timeout_s: 0.5
+    uplink_timeout_s: 0.5
+    shoot_state_timeout_s: 0.5

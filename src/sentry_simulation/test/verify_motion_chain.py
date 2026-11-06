@@ -8,6 +8,7 @@ import time
 from dataclasses import dataclass
 
 import rclpy
+from sentry_simulation.command_rate import CommandRate
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 from rclpy.qos import qos_profile_sensor_data
@@ -107,9 +108,12 @@ class MotionChainVerifier:
 
     def spin_for(self, duration_s: float, vx: float = 0.0, vy: float = 0.0) -> None:
         deadline = time.monotonic() + duration_s
+        if not hasattr(self, "command_rate"):
+            self.command_rate = CommandRate(COMMAND_RATE_HZ)
         period = 1.0 / COMMAND_RATE_HZ
         while time.monotonic() < deadline:
-            self._publish(vx, vy)
+            if self.command_rate.due(time.monotonic()):
+                self._publish(vx, vy)
             rclpy.spin_once(self._node, timeout_sec=period)
             self._update_tf()
 

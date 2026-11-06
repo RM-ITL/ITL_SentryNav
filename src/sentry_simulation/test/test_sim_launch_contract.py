@@ -20,7 +20,7 @@ def _pkg_dir() -> Path:
 
 @pytest.fixture(scope="module")
 def bridge_config() -> list:
-    path = _pkg_dir() / "config" / "ros_gz_bridge.yaml"
+    path = _pkg_dir().parents[1] / 'config/communication/simulation/ros_gz_bridge.yaml'
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
@@ -169,8 +169,9 @@ def test_drive_profile_switch_replaces_exactly_one_actuator_plugin(model_dir):
     assert "sentry_simulation::PlanarForceControl" not in default_plugins
 
     launch_namespace = runpy.run_path(str(_pkg_dir() / "launch" / "gazebo.launch.py"))
+    from ament_index_python.packages import get_package_share_directory
     force_sdf = launch_namespace["_force_profile_model_xml"](
-        str(model_path), str(_pkg_dir())
+        str(model_path), get_package_share_directory('sentry_simulation')
     )
     force_plugins = _plugin_names(force_sdf)
     assert "ignition::gazebo::systems::VelocityControl" not in force_plugins
@@ -213,7 +214,7 @@ def test_inverted_model_keeps_all_plugins_and_sensor_contracts_identical_to_lega
 
 def test_force_profile_keeps_the_chassis_topic_and_finite_positive_limits():
     fragment = ET.fromstring(
-        (_pkg_dir() / "config" / "force_control_plugin.sdf").read_text(
+        (_pkg_dir().parents[1] / 'config/control/simulation/force_control_plugin.sdf').read_text(
             encoding="utf-8"
         )
     )
@@ -233,8 +234,8 @@ def test_force_profile_keeps_the_chassis_topic_and_finite_positive_limits():
 def test_gazebo_defaults_to_force_and_rejects_unknown_drive_profiles(launch_source):
     assert '"drive_profile",\n                default_value="force"' in launch_source
     assert 'drive_profile not in ("velocity", "force")' in launch_source
-    assert '["-file", model_path]' in launch_source
-    assert '["-string", _force_profile_model_xml(model_path, pkg_share)]' in launch_source
+    assert "_force_profile_model_xml(model_path, pkg_share, context.launch_configurations.get('frozen_drive'))" in launch_source
+    assert '_body_profile_model_xml(model_xml, body_profile, profile_path)' in launch_source
 
 
 def test_gazebo_maps_only_current_lidar_mount_presets_to_models():
@@ -248,9 +249,20 @@ def test_gazebo_maps_only_current_lidar_mount_presets_to_models():
             model_dir_for(invalid)
 
 
+def _launch_default(filename, name):
+    from launch import LaunchContext
+    from launch.actions import DeclareLaunchArgument
+    from launch.utilities import perform_substitutions
+    namespace = runpy.run_path(str(_pkg_dir() / 'launch' / filename))
+    description = namespace['generate_launch_description']()
+    declaration = next(action for action in description.entities
+                       if isinstance(action, DeclareLaunchArgument) and action.name == name)
+    return perform_substitutions(LaunchContext(), declaration.default_value)
+
+
 def test_synthetic_point_time_span_is_explicit_and_rejects_invalid_values(launch_source):
-    assert 'DEFAULT_POINT_TIME_SPAN_S = "0.000001"' in launch_source
-    assert 'default_value=DEFAULT_POINT_TIME_SPAN_S' in launch_source
+    assert _launch_default('gazebo.launch.py', 'sim_point_time_span_s') == '0.000001'
+    assert "default_value=RuntimeSetting('point_time_span_s')" in launch_source
     namespace = runpy.run_path(str(_pkg_dir() / "launch" / "gazebo.launch.py"))
     parse = namespace["_parse_point_time_span_s"]
     assert parse("0.1") == pytest.approx(0.1)
@@ -258,6 +270,25 @@ def test_synthetic_point_time_span_is_explicit_and_rejects_invalid_values(launch
     for invalid in ("0", "-0.1", "nan", "inf", "not-a-number"):
         with pytest.raises(RuntimeError):
             parse(invalid)
+
+
+def test_planned_gazebo_arguments_do_not_reopen_factory_defaults():
+    from launch import LaunchContext
+    from launch.actions import DeclareLaunchArgument
+    namespace = runpy.run_path(str(_pkg_dir() / 'launch/gazebo.launch.py'))
+    generate = namespace['generate_launch_description']
+
+    def forbidden_read(*args):
+        raise AssertionError('Explicit frozen arguments must not read default data')
+
+    generate.__globals__['simulation_runtime'] = forbidden_read
+    description = generate()
+    context = LaunchContext()
+    context.launch_configurations.update(sim_point_time_span_s='0.000001', x_pose='0.0',
+                                         y_pose='0.0', z_pose='0.05', yaw='0.0')
+    for action in description.entities:
+        if isinstance(action, DeclareLaunchArgument) and action.name in context.launch_configurations:
+            action.execute(context)
 
 
 def test_adapter_uses_the_same_epsilon_default():
@@ -345,10 +376,11 @@ def test_every_gazebo_bringup_forwards_drive_profile_and_point_time_span():
             and '"drive_profile": drive_profile' in source
         )
         assert forwards_inline or forwards_variable, name
-        assert (
-            'DeclareLaunchArgument("sim_point_time_span_s", default_value="0.000001")'
-            in source
-        ), name
+        filename = {'simulation': 'simulation_bringup.launch.py',
+                    'motion': 'motion_probe_bringup.launch.py',
+                    'gimbal': 'gimbal_probe_bringup.launch.py',
+                    'imu_consistency': 'imu_consistency_bringup.launch.py'}[name]
+        assert _launch_default(filename, 'sim_point_time_span_s') == '0.000001', name
         forwards_point_time_inline = (
             '"sim_point_time_span_s": LaunchConfiguration("sim_point_time_span_s")' in source
         )
@@ -405,13 +437,46 @@ def test_bringup_reuses_the_real_vehicle_cmd_vel_adapter():
     assert "cmd_vel_sim_publisher" not in source
 
 
+def _scheduled_delay(action_name):
+    """Inspect actual TimerAction arguments; keep the AST association to each role.
+
+    Constructing the launch description does not execute it or initialize ROS.
+    This checks settings loaded by the real launch, not a duplicated literal table.
+    """
+    namespace = runpy.run_path(str(_pkg_dir() / 'launch/simulation_bringup.launch.py'))
+    generate = namespace['generate_launch_description']
+    original = generate.__globals__['TimerAction']
+    periods = []
+
+    def record_timer(*args, **kwargs):
+        periods.append(float(kwargs['period']))
+        return original(*args, **kwargs)
+
+    generate.__globals__['TimerAction'] = record_timer
+    try:
+        generate()
+    finally:
+        generate.__globals__['TimerAction'] = original
+    timers = sorted((node for node in ast.walk(ast.parse(_bringup_source()))
+                     if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                     and node.func.id == 'TimerAction'), key=lambda node: node.lineno)
+    assert len(timers) == len(periods)
+    delays = []
+    for node, period in zip(timers, periods):
+        actions = next(keyword.value for keyword in node.keywords if keyword.arg == 'actions')
+        if isinstance(actions, ast.List) and any(
+                isinstance(action, ast.Name) and action.id == action_name for action in actions.elts):
+            delays.append(period)
+    assert len(delays) == 1, f"Expected one startup timer for {action_name}: {delays}"
+    return delays[0]
+
+
 def test_cmd_vel_adapter_starts_after_pose_adapter_publishes_tf():
     # cmd_vel_adapter 依赖 fake_yaw_base->big_yaw_link（由 pose_adapter 发）。
     # 早于定位启动会让它持续输出零速并刷 tf_unavailable。
-    source = _bringup_source()
-    localization_at = source.index("actions=[localization]")
-    adapter_at = source.index("actions=[cmd_vel_adapter")
-    navigation_at = source.index("actions=[navigation]")
+    localization_at = _scheduled_delay("localization")
+    adapter_at = _scheduled_delay("cmd_vel_adapter")
+    navigation_at = _scheduled_delay("navigation")
     assert localization_at < adapter_at < navigation_at
 
 
@@ -500,8 +565,8 @@ def test_safety_gate_sits_between_the_adapter_and_the_executor():
 
     # executor 必须消费门的输出，而不是 adapter 的输出。
     executor_block = source[source.index('executable="sim_chassis_executor"'):]
-    executor_block = executor_block[: executor_block.index(")")]
-    assert '"input_topic": "/cmd_vel_safe_sim"' in executor_block, executor_block
+    assert '"input_topic": LaunchConfiguration("executor_input_topic")' in executor_block
+    assert '"executor_input_topic", default_value="/cmd_vel_safe_sim"' in source
 
 
 def test_safety_gate_does_not_require_the_bridge_in_simulation():
@@ -534,9 +599,9 @@ def test_robot_state_publisher_starts_before_the_tf_consumers():
     # "big_yaw_link does not exist"，cmd_vel_adapter 按失效语义持续输出零速——实测
     # 501 条消息全为 0，Nav2 因此永远 Failed to make progress。
     source = _bringup_source()
-    rsp_at = source.index("actions=[robot_state_publisher]")
-    loc_at = source.index("actions=[localization]")
-    adapter_at = source.index("actions=[cmd_vel_adapter")
+    rsp_at = _scheduled_delay("robot_state_publisher")
+    loc_at = _scheduled_delay("localization")
+    adapter_at = _scheduled_delay("cmd_vel_adapter")
     assert rsp_at < loc_at < adapter_at
 
     # 不能同时起两份 RSP（会重复发同一批静态 TF）。

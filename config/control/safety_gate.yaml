@@ -1,0 +1,15 @@
+# 最终速度许可门；输入、健康和地形预算有不同语义。
+execution:
+  gate:
+    # 必需健康状态接收年龄上限，秒。
+    health_timeout_s: 1.0
+    # 地形测量与接收年龄上限，秒；正式入口独立策略仍要求原值。
+    terrain_timeout_s: 0.3
+    # 故障恢复后连续健康保持时间，秒；不解除启动保持。
+    recovery_hold_s: 0.5
+    # 门输出频率，Hz；与 adapter 频率独立。
+    publish_rate_hz: 50.0
+    # 末级平移模长，m/s；-1 关闭额外限幅，0 禁止平移。首轮覆盖在 profiles/。
+    max_planar_speed_mps: -1.0
+    # 自旋绝对值，rad/s；-1 关闭额外限幅，0 禁止自旋。
+    max_angular_speed_radps: -1.0

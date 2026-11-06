@@ -37,7 +37,10 @@ def inventory(root, package=None):
         base = root/'src'/name
         candidates += [p for p in base.rglob('*') if p.is_file() and
                        not any(part in {'build','install','log','.git','__pycache__','archive'} for part in p.relative_to(base).parts)]
-    if not package:candidates += list((root/'config').rglob('*.json'))
+    # Shared root configuration is included even with a package filter: it is no
+    # longer physically owned by one package. This indexes files, never loads them
+    # as runtime overrides or infers that every file is active in a chosen entry.
+    candidates += [p for p in (root/'config').rglob('*') if p.is_file()]
     for path in sorted(set(candidates)):
         relative = path.relative_to(root).as_posix()
         if path.suffix in ('.yaml','.yml','.json') and any(x in path.parts for x in ('config','config_sources','machines')):
@@ -46,6 +49,9 @@ def inventory(root, package=None):
                 role = 'composition_fragment' if 'config_sources' in path.parts else 'config_file'
                 files.append({'path':relative,'role':role,'values':dict(leaves(data))})
             except (OSError,ValueError,yaml.YAMLError) as error:errors.append({'path':relative,'error':str(error)})
+        elif path.is_relative_to(root/'config') and path.suffix in ('.xml', '.rviz', '.sdf', '.in'):
+            files.append({'path':relative, 'role':'native_resource', 'values':{},
+                          'size_bytes':path.stat().st_size})
         elif path.name.endswith('.launch.py'):
             try:
                 tree=ast.parse(path.read_text())
@@ -69,7 +75,9 @@ def inventory(root, package=None):
     try:head=subprocess.check_output(['git','-C',str(root),'rev-parse','HEAD'],text=True).strip()
     except subprocess.CalledProcessError:head=None
     return {'workspace':str(root),'git_head':head,'packages':packages,
-            'boundary':'Source index only. Launch declarations are not effective ROS parameters; '
+            'shared_root_config_included':True,
+            'boundary':'Source index only (including shared root config even with a package filter). '
+                       'Launch declarations are not effective ROS parameters; '
                        'C++ results are lexical candidates. Runtime snapshots remain authoritative.',
             'files':files,'declarations':declarations,'errors':errors}
 

@@ -130,6 +130,14 @@ protected:
   rclcpp::Time frozen_stamp_{0, 0, RCL_ROS_TIME};
 };
 
+TEST_F(SafetyGateReadiness, GateModeCannotBeChangedAtRuntime)
+{
+  const auto result = gate_->set_parameter(rclcpp::Parameter("enabled", false));
+  EXPECT_FALSE(result.successful);
+  EXPECT_TRUE(gate_->get_parameter("enabled").as_bool());
+  EXPECT_TRUE(gate_->set_parameter(rclcpp::Parameter("startup_inhibit", true)).successful);
+}
+
 TEST_F(SafetyGateReadiness, FreshTerrainAllowsMotion)
 {
   pump(0.35);

@@ -1,0 +1,54 @@
+# 启动/预检运行数值的唯一维护源。单位：s、Hz、样本数。
+# 本文件随 tuning@5 明确引用；改动只作用于下一次冻结计划。
+schema_version: 1
+profiles:
+  first_trial/navigation: first_trial
+  first_trial/mapping: first_trial
+  standalone_frame: standalone_frame
+  # 普通仿真的 0.5 s 来自这个显式 profile；编译器不再单独覆盖命令超时。
+  simulation: standalone_frame
+  production_sim: production_sim
+requests:
+  simulation: {robot_radius: 0.25}
+  production_sim: {robot_radius: 0.361}
+preparation:
+  timeout_s: 30.0
+  xacro_timeout_s: 10.0
+startup:
+  timeout_s: 60.0
+  guard_window_s: 1.5
+  readiness_timeout_s: 20.0
+  capture_timeout_s: 30.0
+  capture_request_timeout_s: 3.0
+  capture_exit_grace_s: 5.0
+  compare_timeout_s: 10.0
+  release_request_timeout_s: 3.0
+  stop_grace_s: 15.0
+readiness:
+  sample_window_s: 8.0
+  query_timeout_s: 2.0
+  query_start_delay_s: 0.5
+  clock_timeout_s: 3.0
+  lease_timeout_s: 5.0
+  probe_extra_s: 15.0
+  probe_stop_s: 3.0
+  probe_kill_wait_s: 2.0
+  healthy_for_s: 2.0
+  ready_for_s: 2.0
+  tf_max_age_s: 0.3
+  mapping_min_messages: 3
+  mapping_min_advances: 2
+  mapping_min_ranges: 3
+  topics:
+    /sensor/mid360/health: [5.0, 0.3]
+    /localization/status: [5.0, 0.3]
+    /odom: [5.0, 0.3]
+    /terrain_map: [5.0, 0.3]
+    /terrain_map_ext: [5.0, 0.3]
+    /mapping/scan: [4.0, 0.3]
+    /map: [null, 2.5]
+    /local_costmap/costmap_raw: [1.0, 1.0]
+    /global_costmap/costmap_raw: [0.2, 3.0]
+    /safety_gate/status: [10.0, 0.3]
+    /sentry_frame_adapter/status: [10.0, 0.3]
+    /sentry_bridge/status: [5.0, 0.3]

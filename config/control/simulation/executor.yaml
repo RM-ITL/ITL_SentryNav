@@ -1,0 +1,10 @@
+# 仿真电控侧运行数值，不是实车制动/动力学标定。
+# 命令超时仍从 control/execution.yaml 或 standalone_frame 差异统一分发。
+/sim_chassis_executor:
+  ros__parameters:
+    # 关节真值接收超时，秒；超时零速，不沿用旧 yaw。
+    joint_timeout_s: 0.5
+    # 仿真逐轴加速度上限，m/s²；0 为不限幅，保持既有默认。
+    max_accel: 0.0
+    # 输出刷新频率，Hz；构造期读取，修改后冷启动。
+    publish_rate_hz: 50.0

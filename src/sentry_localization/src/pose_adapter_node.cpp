@@ -27,20 +27,30 @@ PoseAdapterNode::PoseAdapterNode(const rclcpp::NodeOptions & options)
     declare_parameter<std::string>("expected_lio_parent_frame_id", "camera_init");
   expected_lio_child_frame_id_ =
     declare_parameter<std::string>("expected_lio_child_frame_id", "body");
-  lio_timeout_s_ = declare_parameter<double>("lio_timeout_s", 0.5);
+  // 构造期只读：冷启动（launch / 参数文件覆盖）照常生效，运行 set 明确拒绝。
+  rcl_interfaces::msg::ParameterDescriptor startup_descriptor;
+  startup_descriptor.read_only = true;
+  startup_descriptor.description = "Read once at construction; restart the node to change it.";
+  lio_timeout_s_ = declare_parameter<double>("lio_timeout_s", 0.5, startup_descriptor);
   z_offset_ = declare_parameter<double>("z_offset", 0.20);
   if (!std::isfinite(lio_timeout_s_) || lio_timeout_s_ < 0.0) {
     throw std::invalid_argument("lio_timeout_s 必须是有限且 >= 0 的数");
   }
 
   // 发散检测。默认阈值由 2026-08-09 四轮碰撞实验标定，见 divergence_detector.hpp。
+  rcl_interfaces::msg::ParameterDescriptor tuning_descriptor;
+  tuning_descriptor.read_only = true;
+  tuning_descriptor.description = "Divergence limits are cached at construction; restart to change them.";
   DivergenceLimits limits;
-  limits.max_speed_mps = declare_parameter<double>("divergence_max_speed_mps", limits.max_speed_mps);
-  limits.speed_hits_required =
-    static_cast<int>(declare_parameter<int>("divergence_speed_hits", limits.speed_hits_required));
-  limits.max_abs_z_m = declare_parameter<double>("divergence_max_abs_z_m", limits.max_abs_z_m);
-  limits.max_range_m = declare_parameter<double>("divergence_max_range_m", limits.max_range_m);
-  limits.latch = declare_parameter<bool>("divergence_latch", limits.latch);
+  limits.max_speed_mps = declare_parameter<double>(
+    "divergence_max_speed_mps", limits.max_speed_mps, tuning_descriptor);
+  limits.speed_hits_required = static_cast<int>(declare_parameter<int>(
+    "divergence_speed_hits", limits.speed_hits_required, tuning_descriptor));
+  limits.max_abs_z_m = declare_parameter<double>(
+    "divergence_max_abs_z_m", limits.max_abs_z_m, tuning_descriptor);
+  limits.max_range_m = declare_parameter<double>(
+    "divergence_max_range_m", limits.max_range_m, tuning_descriptor);
+  limits.latch = declare_parameter<bool>("divergence_latch", limits.latch, tuning_descriptor);
 
   // 校验与相邻的 lio_timeout_s 对齐：这几个参数刚暴露到 launch，现场可改。
   // 不校验的后果是**静默**的：NaN 参与任何比较都返回 false，三道门会一声不响地

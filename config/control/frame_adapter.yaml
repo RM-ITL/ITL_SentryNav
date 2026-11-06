@@ -1,0 +1,9 @@
+# 速度坐标适配的公共运行数值；命令超时共用 control/execution.yaml。
+execution:
+  adapter:
+    # 独立自旋命令接收超时，秒；与导航平移分别计龄。
+    spin_timeout_s: 0.2
+    # 速度旋转所用 TF 最大年龄，秒；不是等待 TF 的阻塞时长。
+    tf_timeout_s: 0.5
+    # 定频刷新，Hz；输入回调也可发布，不是输出频率硬上限。
+    publish_rate_hz: 50.0

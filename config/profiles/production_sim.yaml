@@ -1,0 +1,3 @@
+# 生产配置仿真复用首轮数值；PTY/地图/阶段由原 fixture 绑定。
+extends: first_trial
+values: {}

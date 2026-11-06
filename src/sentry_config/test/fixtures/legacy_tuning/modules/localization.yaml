@@ -1,0 +1,21 @@
+# Point-LIO and self-filter YAML remain in sentry_localization/config; do not duplicate them here.
+schema_version: 1
+parameters:
+  pose_adapter:
+    divergence_max_speed_mps: 5.0
+    divergence_speed_hits: 2
+    divergence_max_abs_z_m: 3.0
+    divergence_max_range_m: 100.0
+    divergence_latch: true
+  gicp:
+    num_threads: 4
+    num_neighbors: 10
+    global_leaf_size: 0.25
+    registered_leaf_size: 0.25
+    max_dist_sq: 1.0
+    max_correction_translation: 1.0
+    max_correction_rotation: 0.5
+    registration_timeout: 3.0
+    registration_rate_hz: 2.0
+    transform_publish_rate_hz: 20.0
+    max_iterations: 10

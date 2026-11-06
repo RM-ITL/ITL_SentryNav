@@ -586,6 +586,25 @@ TEST_F(PoseAdapterDivergenceUnlatched, RewindFlagDoesNotLeakIntoLaterDivergence)
     << "非锁存模式不该提锁存，实际为: " << harness_->last_diagnostic_;
 }
 
+TEST(PoseAdapterParameterValidation, ReadOnlyStartupParametersRejectRuntimeSet)
+{
+  // P4：lio_timeout_s 为构造期只读——冷启动覆盖照常生效，运行 set 明确拒绝。
+  // 默认值锁定：与 sentry_config.components.DEFAULTS["pose"]["lio_timeout_s"] 同为 0.5；
+  // 直接启动（无计划覆盖）的后备默认不得与显式输入猜偏。
+  auto bare = std::make_shared<sentry_localization::PoseAdapterNode>(rclcpp::NodeOptions{});
+  EXPECT_DOUBLE_EQ(bare->get_parameter("lio_timeout_s").as_double(), 0.5);
+  rclcpp::NodeOptions options;
+  options.append_parameter_override("lio_timeout_s", 0.25);
+  auto node = std::make_shared<sentry_localization::PoseAdapterNode>(options);
+  EXPECT_DOUBLE_EQ(node->get_parameter("lio_timeout_s").as_double(), 0.25)
+    << "冷启动覆盖必须在 read_only 声明下照常生效";
+  EXPECT_FALSE(node->set_parameter(rclcpp::Parameter("lio_timeout_s", 0.4)).successful)
+    << "lio_timeout_s 必须在运行期拒绝 set";
+  EXPECT_FALSE(node->set_parameter(rclcpp::Parameter("divergence_max_speed_mps", 4.0)).successful)
+    << "发散阈值必须保持只读";
+  EXPECT_DOUBLE_EQ(node->get_parameter("lio_timeout_s").as_double(), 0.25);
+}
+
 }  // namespace
 
 int main(int argc, char ** argv)

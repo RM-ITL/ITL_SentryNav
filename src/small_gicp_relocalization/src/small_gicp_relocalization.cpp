@@ -17,7 +17,10 @@
 #include <pcl/common/point_tests.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <limits>
 #include <stdexcept>
 
 #include "pcl/common/transforms.h"
@@ -37,26 +40,48 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
   result_t_(Eigen::Isometry3d::Identity()),
   previous_result_t_(Eigen::Isometry3d::Identity())
 {
-  this->declare_parameter("num_threads", 4);
-  this->declare_parameter("num_neighbors", 20);
-  this->declare_parameter("global_leaf_size", 0.25);
-  this->declare_parameter("registered_leaf_size", 0.25);
-  this->declare_parameter("max_dist_sq", 1.0);
-  this->declare_parameter("map_frame", "map");
-  this->declare_parameter("odom_frame", "odom");
-  this->declare_parameter("base_frame", "");  // Deprecated: prior PCD is already in map.
-  this->declare_parameter("registered_cloud_frame_alias", "");
-  this->declare_parameter("robot_base_frame", "");
-  this->declare_parameter("lidar_frame", "");
-  this->declare_parameter("prior_pcd_file", "");
-  this->declare_parameter("init_pose", std::vector<double>{0., 0., 0., 0., 0., 0.});
-  this->declare_parameter("input_cloud_topic", "registered_scan");
+  rcl_interfaces::msg::ParameterDescriptor startup_descriptor;
+  startup_descriptor.read_only = true;
+  startup_descriptor.description = "Read once at construction; restart relocalization to change it.";
+  this->declare_parameter("num_threads", 4, startup_descriptor);
+  this->declare_parameter("num_neighbors", 20, startup_descriptor);
+  this->declare_parameter("global_leaf_size", 0.25, startup_descriptor);
+  this->declare_parameter("registered_leaf_size", 0.25, startup_descriptor);
+  this->declare_parameter("max_dist_sq", 1.0, startup_descriptor);
+  this->declare_parameter("map_frame", "map", startup_descriptor);
+  this->declare_parameter("odom_frame", "odom", startup_descriptor);
+  this->declare_parameter("base_frame", "", startup_descriptor);  // Deprecated: prior PCD is already in map.
+  this->declare_parameter("registered_cloud_frame_alias", "", startup_descriptor);
+  this->declare_parameter("robot_base_frame", "", startup_descriptor);
+  this->declare_parameter("lidar_frame", "", startup_descriptor);
+  this->declare_parameter("prior_pcd_file", "", startup_descriptor);
+  this->declare_parameter("init_pose", std::vector<double>{0., 0., 0., 0., 0., 0.}, startup_descriptor);
+  this->declare_parameter("input_cloud_topic", "registered_scan", startup_descriptor);
   // ITL_SentryNav S2.B fork: 默认 true 修复 P0 时间戳红线（继承自 pb2025 审计 2026-03-28）
-  this->declare_parameter("tf_publish_with_odom_stamp", true);
+  this->declare_parameter("tf_publish_with_odom_stamp", true, startup_descriptor);
   // ITL_SentryNav fork: 重定位质量门控参数（fail-closed）。
-  this->declare_parameter("max_correction_translation", 1.0);
-  this->declare_parameter("max_correction_rotation", 0.5);
-  this->declare_parameter("registration_timeout", 3.0);
+  this->declare_parameter("max_correction_translation", 1.0, startup_descriptor);
+  this->declare_parameter("max_correction_rotation", 0.5, startup_descriptor);
+  this->declare_parameter("registration_timeout", 3.0, startup_descriptor);
+  const double registration_rate_hz =
+    this->declare_parameter<double>("registration_rate_hz", 2.0, startup_descriptor);
+  const double transform_publish_rate_hz =
+    this->declare_parameter<double>("transform_publish_rate_hz", 20.0, startup_descriptor);
+  const int max_iterations = this->declare_parameter<int>("max_iterations", 10, startup_descriptor);
+  if (max_iterations < 1) {
+    throw std::invalid_argument("max_iterations must be positive");
+  }
+  const auto timer_period = [](double rate_hz) {
+    const double nanoseconds = 1e9 / rate_hz;
+    if (!std::isfinite(rate_hz) || rate_hz <= 0.0 || !std::isfinite(nanoseconds) ||
+      nanoseconds < 1.0 || nanoseconds >= static_cast<double>(std::numeric_limits<int64_t>::max()))
+    {
+      throw std::invalid_argument("Relocalization rate must produce a positive int64 nanosecond period");
+    }
+    return std::chrono::nanoseconds(static_cast<int64_t>(nanoseconds));
+  };
+  const auto registration_period = timer_period(registration_rate_hz);
+  const auto transform_period = timer_period(transform_publish_rate_hz);
 
   this->get_parameter("num_threads", num_threads_);
   this->get_parameter("num_neighbors", num_neighbors_);
@@ -113,6 +138,7 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
   global_map_ = std::make_shared<pcl::PointCloud<pcl::PointXYZ>>();
   register_ = std::make_shared<
     small_gicp::Registration<small_gicp::GICPFactor, small_gicp::ParallelReductionOMP>>();
+  register_->optimizer.max_iterations = max_iterations;
 
   tf_buffer_ = std::make_unique<tf2_ros::Buffer>(this->get_clock());
   tf_listener_ = std::make_unique<tf2_ros::TransformListener>(*tf_buffer_);
@@ -146,11 +172,11 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
     std::bind(&SmallGicpRelocalizationNode::initialPoseCallback, this, std::placeholders::_1));
 
   register_timer_ = this->create_wall_timer(
-    std::chrono::milliseconds(500),  // 2 Hz
+    registration_period,
     std::bind(&SmallGicpRelocalizationNode::performRegistration, this));
 
   transform_timer_ = this->create_wall_timer(
-    std::chrono::milliseconds(50),  // 20 Hz
+    transform_period,
     std::bind(&SmallGicpRelocalizationNode::publishTransform, this));
 }
 
@@ -253,7 +279,6 @@ void SmallGicpRelocalizationNode::performRegistration()
 
   register_->reduction.num_threads = num_threads_;
   register_->rejector.max_dist_sq = max_dist_sq_;
-  register_->optimizer.max_iterations = 10;
 
   auto result = register_->align(*target_, *source_, *target_tree_, previous_result_t_);
 
@@ -261,7 +286,7 @@ void SmallGicpRelocalizationNode::performRegistration()
     result.converged && result.T_target_source.matrix().allFinite() &&
     result.num_inliers >= static_cast<size_t>(num_neighbors_)) {
     // ITL_SentryNav fork: 加位姿跳变门控。GICP 收敛不代表配准正确——错误局部极小值
-    // 也会 converged。一次 500ms 周期内 map->odom 不应该跳超过 max_correction_*，
+    // 也会 converged。一次配准周期内 map->odom 不应该跳超过 max_correction_*，
     // 超过则认为是错误吸引子，丢弃本次结果并保留上一帧（fail-closed）。
     const Eigen::Isometry3d delta = previous_result_t_.inverse() * result.T_target_source;
     const double delta_trans = delta.translation().norm();

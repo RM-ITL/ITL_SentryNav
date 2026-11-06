@@ -21,6 +21,22 @@ HEAD/dirty 是未独立核验的来源声明，结果显式报告这一区别。
 冻结与内容核验入口为 `scripts/freeze_workspace.py`，归档实际源码、机器配置、地图和解引用依赖；
 系统 Humble 与 Livox SDK 仍需由环境提供。本地 docs/guide 不进入 Git、冻结清单或代码同步。
 
+## 流水线配置集中（2026-10-18）
+
+根 `config/` 按 sensors/localization/perception/planning/control/communication 分配唯一人工维护源，
+robot 保存机械事实、profiles 保存场景差异。地图/PCD、第三方锁定源码/示例与测试夹具不迁移。
+逻辑键使用 tuning@5 入口，明确引用功能源、profile、resources 与 application；旧 tuning@2/@3/@4 保留原数据引用边界。
+`sentry_config` 的布局/源加载模块登记根配置到既有包安装资源及 Nav2 逻辑片段的对应关系；
+生成/安装 YAML、xacro/SDF 是产物，不是第二套维护源。组件运行默认从配置读取，代码保留绑定和安全不变量。
+Nav2 原生公共段按功能维护，现有生成器继续合成完整 ROS 文件；不改变数值、控制器、TF/串口 owner 或首轮策略。
+部署/冻结必须包含全部引用配置；source preview、安装、显式数据和来源说明共用该加载链，不能静默 fallback。
+补充登记：`sentry_config/localizationgen.py` 从公共 Point-LIO 原生配置与六项仿真差异生成既有
+完整仿真 YAML，`scripts/compose_localization.py` 提供生成/漂移检查；不复制另一份人工维护全量参数。
+URDF 维护模板集中到 `config/robot/description/`，由既有 `compose_geometry.py` 生成包内 xacro。
+正常入口使用 `entry@4/readiness@2`，自动准备并冻结所选数据及预检预算；旧 entry@1/@2/@3 契约不追补新键。
+`mppi_contract.py` 校验 Nav2 1.1.20 的字段表示、周期/shift 和真实中间值；原生已知参数由声明/类型元数据解释，
+不按旧三项白名单或固定试车值审批。日常改所选 YAML 后下一次正常启动自动采用，首次代码升级仍须构建。
+
 ## 工程维护与部署输入
 
 `nav.sh` 为入口，CLI 参数解析在 `scripts/nav_options.sh`，远端命令、地图事务、地图操作、
@@ -30,10 +46,24 @@ HEAD/dirty 是未独立核验的来源声明，结果显式报告这一区别。
 实车 reality 地图/PCD 仍由独立地图事务保护。`deployment_manifest.json` 记录逐文件内容与模式，
 与源码同一次传输，不把 Git HEAD 当成完整部署身份；仍须另验构建及运行状态。
 
-Nav2 参数维护源为 `src/sisyphus_nav/config_sources/`；开发工具合成普通的四个
-`config/nav2_params*.yaml`，不增加运行时 YAML 继承依赖。构建和包测试检查来源/产物语义一致。
-机器配置、几何 xacro、传感器 JSON、算法参数、运行场景各有所有者，不合并成一个全局 YAML。
-`config_inventory.py` 提供源码索引；录包的参数快照和 `runtime_identity.json` 提供现场环境证据。
+`scripts/workspace_guard.py` 维护 first-trial 的共享运行租约与 sync-code/build 的独占维护租约，
+锁和未完成维护标记位于本工作区 `outputs/`。维护前只读扫描目标工作区遗留进程，不自动停栈；
+helper 随远端命令传送，首次升级不依赖 NUC 已安装它。失败/中断保持标记，完整构建及配置检查成功
+才清除；部分包构建不宣称整栈可启动。它是协作入口防错，不是原子发布、自动回滚或权限边界；
+未协作的直接启动仍须现场停栈和独立身份核对。
+
+## 2. 最小维护保护与候选保全（10-16）
+
+- 正式 first-trial 从安装态计划编译到栈清理持有工作区共享租约；同一工作区的 `sync-code`/`build` 持有独占租约并拒绝并发，不自动停止任何业务；维护前按绑定只读检查目标 workspace 遗留进程，不发送信号。
+- 守卫由本机固定源码传入远端，首次升级不依赖 NUC 已安装；同步/构建保留未完成标记，完整默认构建加配置检查成功才清除，部分包构建保持 first-trial 拒绝。
+- 完整 dirty 候选（716 份源码、原 index、HEAD、补丁）已保全与恢复校验；`index_original` 以基线为准（本批一次 `git add -N` 误改已逐字节恢复）。
+- 这是协作入口防错与失败保持，不是原子发布、自动回滚、权限隔离或实车安全认证；旧直接启动仍须现场停栈与独立身份核对。
+
+Nav2 人工维护源在根 `config/control/`、`perception/`、`planning/`、`localization/` 和
+`profiles/nav2/`，由 `resources.yaml` 明确登记；开发工具合成包内四个完整
+`config/nav2_params*.yaml`。构建和安装检查来源/产物一致，不增加运行时隐式继承或 glob 覆盖。
+机器、几何、设备、算法与场景按功能分别维护，不合成一个巨大 YAML。
+`config_inventory.py` 同时索引根配置与源码声明；现场最终值仍以固定计划和运行快照为准。
 
 第二轮运维维护：`scripts/nav/map_transactions.sh` 保留兼容加载入口，
 `scripts/nav/map/` 分离路径/内容校验、本地提交与远端事务调度；`map/remote/` 是发送给
@@ -41,6 +71,9 @@ Nav2 参数维护源为 `src/sisyphus_nav/config_sources/`；开发工具合成�
 路径参数仍由调度层引用，事务备份保留到安装后校验完成。
 `scripts/run_with_recording.sh` 保留仿真录制入口，`scripts/recording/` 分离锁/路径、
 进程身份、启动保护、启停和状态持久化；不改变 PID 身份或时间/收尾语义。
+`scripts/clean_sim_runtime.sh` 的 bridge 识别由 `scripts/sim_bridge_identity.py` 核验：
+同会话、同工作区可执行文件、PID/启动时间与固定 PTY 计划/receipt 必须一致；兼容旧显式 PTY 参数。
+身份不完整时不发信号，并拒绝零残留 PASS；不把物理串口桥或另一会话作为仿真清理目标。
 `scripts/evidence_tool.py` 与 `scripts/evidence/` 提供实验包分层检查、可恢复本地归档及
 显式 SSH 取包。归档数据和新检查报告分开，源端始终保留；传输一致、当前内容完整、模式
 必要话题、参数及安装身份分别报告，任何通过标记都不等于实车效果验收或删源许可。
@@ -49,13 +82,20 @@ Nav2 参数维护源为 `src/sisyphus_nav/config_sources/`；开发工具合成�
 编解码；只创建测试 PTY，不接受物理串口路径。记录实际参数、故障事件、状态/速度与 A1
 字节级输出；这是软件安全链验证，不是实车制动距离验收。
 
-第二轮配置共源：`sentry_description/config/geometry.yaml` 持有当前已使用的名义安装常量，
-`scripts/compose_geometry.py` 生成 xacro 属性片段和两份普通 SDF；仿真共有物理模型维护于
-`sentry_simulation/model_sources/sentry.sdf.in`。不把待测机械事实自动标为标定值。
-`scripts/config_contracts.py` 从既有 Nav2 terrain 公共片段生成建图普通 YAML，并核对类型、
-单位/上下界、坐标约定及安装内容。运行时不增加新的配置加载层。
-构建约束：`sentry_description`、`sentry_simulation`、`sentry_localization` 的构建期 `--check`
-目标调用仓库根 `scripts/`，因此这三个包只能在整仓目录结构中构建；交付暂存、冻结归档与
+配置共源：根 `config/robot/geometry.yaml` 保存名义安装常量，`robot/description/` 和
+`robot/simulation/` 保存模型模板；`scripts/compose_geometry.py` 生成包内 xacro 与两份 SDF。
+`scripts/compose_localization.py` 从 Point-LIO 公共源与六项仿真差异生成完整仿真 YAML；
+`scripts/config_contracts.py` 从 Nav2 terrain 共同源生成建图 YAML。以上产物不人工调参，
+生成/安装一致不把名义机械值变为实测标定。
+独立 `sentry_config` 读取根 `config/tuning.yaml`（工厂 @5 显式数据图，兼容 @2/@3/@4）和登记功能源。
+数值/场景差异只在根配置，类型/绑定/独立安全契约在代码；注释与来源从同一读取字节冻结。
+旧 modules 不活动；profiles 由入口明确引用，不按目录存在性回退或扫描。
+plan/explain 默认 JSON 保持；`--config` 只完整替换支持的逻辑数据集，@3/@4 可声明原生登记槽，
+旧格式未声明 native 槽仍用安装工厂源；@5 不混用旧槽。已知数值按类型/表示/算法关系校验，
+结构/owner、来源和实际运行身份继续检查；新 execution@2 使用当前数值规则，execution@1 保留冻结解释。
+所有构造期输入仍按新计划/冷启动生效，不能以参数 set 成功推断插件已更新。
+构建约束：`sentry_description`、`sentry_simulation`、`sentry_localization`、`sentry_config`、
+`sisyphus_nav` 的构建期检查调用仓库根 `scripts/`，因此这些包只能在整仓目录结构中构建；交付暂存、冻结归档与
 NUC 同步都包含 `scripts/`，单独拷出某个包构建会失败（fail-closed）。
 
 现场分析入口为 `scripts/analyze_navigation.py` 与 `scripts/evidence/navigation*.py`：
@@ -64,6 +104,8 @@ NUC 同步都包含 `scripts/`，单独拷出某个包构建会失败（fail-clo
 
 ## 真源码
 
+- `src/sentry_config/` — 项目配置解析、冻结、派生与来源追踪；根 `config/` 是唯一人工维护源，按功能安装到自身 share/兼容消费包；不持有节点、设备、TF 或安全许可。layout 固定安装槽，nav2gen/localizationgen 生成原生数据，data 区分数据与安装实现身份，migration 仅离线转换，inspection 只解释冻结记录。
+- `src/sentry_bringup/sentry_bringup/` — 完整入口计划、结构/身份契约、receipt/阶段、有界采集与固定产物消费；支持首轮导航/建图、独立 frame、普通/生产仿真。entry 计划带语义版本（当前 entry@4，旧 @1/@2/@3 冻结保留），`entry_contracts.py` 保留旧版契约供解释/比较分派。通用 plan/资源/YAML/比较在 sentry_config；不反向依赖业务包。
 - `src/sentry_interfaces/` — 跨包消息接口（新建于 sentry_nav_ws，S1 阶段迁入本仓）
   第二轮新增并行 `HealthState` 原因位/源状态接口及公共构造头文件；保留既有
   SensorHealth/BridgeStatus/TfContractStatus 的字段和序列化。新状态随原话题追加 `/state`，
@@ -76,9 +118,10 @@ NUC 同步都包含 `scripts/`，单独拷出某个包构建会失败（fail-clo
 - `src/sentry_bringup/` — launch 编排入口（同上）
 - `src/sisyphus_nav/` — Nav2 配置（MPPI + SmacPlanner2D + 完整 Recovery BT）+ `odom_bridge`（新建于 sisyphus_nav_ws，S1 阶段迁入本仓）
 - `src/sentry_simulation/` — Ignition Gazebo 仿真（2026-07-26 新建）。仿真 SDF 的雷达安装几何与 `sentry_description` 的 URDF 由同一份 `geometry.yaml` 经 `compose_geometry.py` 生成，构建期检查漂移，测试另核 IMU 离地高度；只提供传感器数据，定位与导航复用实车 launch。用于在无实车时验证感知几何（costmap 高度门等）
+  - 生产配置集成入口采用真实 `sentry_bridge` + 仿真分配的 PTY；`sim_production_fixture` 仅持有 PTY 对端并复用 bridge 的协议测试 fixture，不打开物理设备。名义 520×500 仿真碰撞箱为显式模型假设，不代表实测扫掠包络。
 - `src/small_gicp_relocalization/` — GICP 重定位（S2.B fork 自 ITL_SentryUpstream @ e327af97，加 `tf_publish_with_odom_stamp` 参数修复 P0 时间戳）
 - `src/pb_nav2_plugins/` — Nav2 扩展插件（S2.F.1 fork 自 ITL_SentryUpstream @ e327af97，加 `pb_nav2_costmap_layers` 唯一库名修复，避免与 Nav2 自身 `liblayers.so` 冲突）
-- `src/point_lio/` — Point-LIO 里程计（2026-07-26 fork 自 ITL_SentryUpstream @ e327af97，修 `laserMapping.cpp` 两处 `reserve()` 后下标写入的越界 UB）
+- `src/point_lio/` — Point-LIO 里程计（2026-07-26 fork 自 ITL_SentryUpstream @ e327af97，修 `laserMapping.cpp` 两处 `reserve()` 后下标写入的越界 UB）；诊断 `/path` 使用 `include/bounded_path.hpp` 保留至多 1000 个最近样本、steady 时钟限制至多 5 Hz，header 继承最新测量戳，不改变 odom/点云/估计器。
 - `src/loam_interface/` — 2026-09-08 从当前上游目录 fork，修复落地变换未初始化时发布错误点云；来源文件哈希保存在本轮 mapping_fixes 证据中
 - `src/terrain_analysis_ext/` — 2026-09-08 从当前上游目录 fork，保留近场来源时间并在失效时暂停输出；上游目标保持只读
 
@@ -145,6 +188,7 @@ NUC 同步都包含 `scripts/`，单独拷出某个包构建会失败（fail-clo
 
 | 当前位置 | 上一代位置 | 类型 | Source 当前 commit | 默认构建 | 修改规则 |
 |---|---|---|---|---|---|
+| `src/sentry_config/` | 2026-10-07 本仓新建 | 真源码 | N/A | 默认 | 配置解析独立于业务包；不复制 Nav2/terrain/几何真源，不给未迁移参数伪造最终值 |
 | `src/sentry_interfaces/` | `sentry_nav_ws/src/sentry_interfaces/` | 真源码 | N/A | 默认 | 可在本仓修改；接口变更需同步更新 docs 与验证 |
 | `src/sentry_description/` | `sentry_nav_ws/src/sentry_description/` | 真源码 | N/A | 默认 | 可在本仓修改；frame owner 变化必须先更新 `docs/reference/NAVIGATION_INTERFACE.md` |
 | `src/sentry_frame_adapter/` | `sentry_nav_ws/src/sentry_frame_adapter/` | 真源码 | N/A | 默认 | 可在本仓修改；保持速度旋转唯一 owner |

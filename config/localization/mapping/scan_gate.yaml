@@ -1,0 +1,5 @@
+# 建图扫描有效性门；正整数。构造时读取，改后冷启动。
+/mapping_scan_gate:
+  ros__parameters:
+    # 至少这么多条严格位于量程内的有限测距才转发，保持原默认 3。
+    min_valid_ranges: 3

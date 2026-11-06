@@ -12,9 +12,12 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from sentry_config import resolve
+from sentry_config.launch import execution_launch_parameters
 
 
 def generate_launch_description() -> LaunchDescription:
+    tuning = resolve("standalone_frame")
     args = [
         DeclareLaunchArgument("use_sim_time", default_value="false"),
         DeclareLaunchArgument("startup_inhibit", default_value="false",
@@ -44,33 +47,33 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("terrain_topic", default_value="/terrain_map"),
         DeclareLaunchArgument("terrain_ext_topic", default_value="/terrain_map_ext"),
         DeclareLaunchArgument("terrain_frame", default_value="odom"),
-        DeclareLaunchArgument("terrain_timeout_s", default_value="0.3"),
+        DeclareLaunchArgument("terrain_timeout_s", default_value=tuning.text("execution.gate.terrain_timeout_s")),
         DeclareLaunchArgument(
             "require_terrain", default_value="false",
             description="正式导航要求两路地形点云均新鲜；独立运动/串口台架可不启动地形链。",
         ),
         DeclareLaunchArgument(
-            "max_planar_speed_mps", default_value="-1.0",
+            "max_planar_speed_mps", default_value=tuning.text("execution.gate.max_planar_speed_mps"),
             description="末级平移模长上限，-1 不附加限制，0 禁止平移。",
         ),
         DeclareLaunchArgument(
-            "max_angular_speed_radps", default_value="-1.0",
+            "max_angular_speed_radps", default_value=tuning.text("execution.gate.max_angular_speed_radps"),
             description="末级自旋绝对值上限，-1 不附加限制，0 禁止自旋。",
         ),
         DeclareLaunchArgument(
             "health_timeout_s",
-            default_value="1.0",
+            default_value=tuning.text("execution.gate.health_timeout_s"),
             description="健康源的到达间隔上限。超过即视为发布者掉线 —— 崩溃的节点"
                         "不会发 healthy=false，它什么都不发。",
         ),
-        DeclareLaunchArgument("cmd_vel_timeout_s", default_value="0.5"),
+        DeclareLaunchArgument("cmd_vel_timeout_s", default_value=tuning.text("execution.command_timeout_s")),
         DeclareLaunchArgument(
             "recovery_hold_s",
-            default_value="0.5",
+            default_value=tuning.text("execution.gate.recovery_hold_s"),
             description="恢复后需连续健康这么久才放行。健康信号在故障边界会抖动，"
                         "没有保持时间的门会把速度切成断续脉冲。",
         ),
-        DeclareLaunchArgument("publish_rate_hz", default_value="50.0"),
+        DeclareLaunchArgument("publish_rate_hz", default_value=tuning.text("execution.gate.publish_rate_hz")),
         DeclareLaunchArgument("require_sensor_health", default_value="true"),
         DeclareLaunchArgument("require_localization_status", default_value="true"),
         DeclareLaunchArgument("require_frame_status", default_value="true"),
@@ -86,28 +89,7 @@ def generate_launch_description() -> LaunchDescription:
         executable="safety_gate_node",
         name="safety_gate",
         output="screen",
-        parameters=[
-            {
-                "use_sim_time": LaunchConfiguration("use_sim_time"),
-                "enabled": LaunchConfiguration("enabled"),
-                "startup_inhibit": LaunchConfiguration("startup_inhibit"),
-                "health_timeout_s": LaunchConfiguration("health_timeout_s"),
-                "cmd_vel_timeout_s": LaunchConfiguration("cmd_vel_timeout_s"),
-                "recovery_hold_s": LaunchConfiguration("recovery_hold_s"),
-                "publish_rate_hz": LaunchConfiguration("publish_rate_hz"),
-                "require_sensor_health": LaunchConfiguration("require_sensor_health"),
-                "require_localization_status": LaunchConfiguration(
-                    "require_localization_status"
-                ),
-                "require_frame_status": LaunchConfiguration("require_frame_status"),
-                "require_bridge_status": LaunchConfiguration("require_bridge_status"),
-                "require_terrain": LaunchConfiguration("require_terrain"),
-                "terrain_timeout_s": LaunchConfiguration("terrain_timeout_s"),
-                "terrain_frame": LaunchConfiguration("terrain_frame"),
-                "max_planar_speed_mps": LaunchConfiguration("max_planar_speed_mps"),
-                "max_angular_speed_radps": LaunchConfiguration("max_angular_speed_radps"),
-            }
-        ],
+        parameters=[execution_launch_parameters("gate", tuning)],
         remappings=[
             ("cmd_vel_in", LaunchConfiguration("input_cmd_vel_topic")),
             ("cmd_vel_out", LaunchConfiguration("output_cmd_vel_topic")),

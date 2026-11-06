@@ -1,0 +1,17 @@
+# 位姿适配输入/输出与有效期；发散检查单独维护在 divergence.yaml。
+# TF owner/主 base 是结构契约；变更不能破坏 fake_yaw_base 主链。
+/**:
+  ros__parameters:
+    input_odom_topic: /aft_mapped_to_init
+    output_odom_topic: /odom
+    health_topic: /localization/status
+    odom_frame: odom
+    fake_base_frame: fake_yaw_base
+    big_yaw_frame: big_yaw_link
+    lio_body_frame: mid360_imu_frame
+    expected_lio_parent_frame_id: camera_init
+    expected_lio_child_frame_id: body
+    z_offset: 0.2
+    use_sim_time: false
+    # 有效 LIO 输入最大年龄，秒；构造期只读，改后冷启动。
+    lio_timeout_s: 0.5

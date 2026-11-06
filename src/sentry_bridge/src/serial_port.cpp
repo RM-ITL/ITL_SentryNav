@@ -187,10 +187,10 @@ ssize_t SerialPort::read(uint8_t * buffer, std::size_t capacity)
 //  - 控制链上**过期的帧没有价值**：真等到对端恢复，队列里那一帧早就该被下一个周期的新值
 //    取代了。所以超预算的正确处置是丢弃并记账，不是攒着。
 //
-// ⚠ 这里绝对不能写成无界重试。`writeFrames` 跑在定时器回调里，而节点用默认单线程执行器：
+// ⚠ 这里绝对不能写成无界重试。`writeFrames` 跑在专用串口 executor 的定时器回调里：
 // 对端一旦停止取数（固件卡死、CDC 持续 NAK、pty 读端进程死掉），内核发送缓冲填满后
-// `write()` 会永远返回 EAGAIN；`continue` 式重试会 100% CPU 空转并阻塞掉执行器的**全部**
-// 回调（读泵、状态、另外两条下行），进程变成 SIGINT 都收不掉的自旋僵尸。
+// `write()` 会永远返回 EAGAIN；`continue` 式重试会 100% CPU 空转并阻塞读泵、另外两条
+// 下行及串口线程收尾。ROS 发布已隔离也不能消除串口内部的这种饥饿。
 // 同一件事在假下位机 Python 侧本来就有退避（`fake_lower_computer.py` 的 `time.sleep`）。
 WriteOutcome SerialPort::writeFrames(
   const std::vector<std::vector<uint8_t>> & frames, std::string & error)

@@ -50,25 +50,28 @@ void addSourceState(
 SafetyGateNode::SafetyGateNode(const rclcpp::NodeOptions & options)
 : Node("safety_gate", options)
 {
-  health_timeout_s_ = declare_parameter<double>("health_timeout_s", 1.0);
-  cmd_vel_timeout_s_ = declare_parameter<double>("cmd_vel_timeout_s", 0.5);
-  recovery_hold_s_ = declare_parameter<double>("recovery_hold_s", 0.5);
-  enabled_ = declare_parameter<bool>("enabled", true);
+  rcl_interfaces::msg::ParameterDescriptor startup_descriptor;
+  startup_descriptor.read_only = true;
+  startup_descriptor.description = "Read once at construction; restart the node to change it.";
+  health_timeout_s_ = declare_parameter<double>("health_timeout_s", 1.0, startup_descriptor);
+  cmd_vel_timeout_s_ = declare_parameter<double>("cmd_vel_timeout_s", 0.5, startup_descriptor);
+  recovery_hold_s_ = declare_parameter<double>("recovery_hold_s", 0.5, startup_descriptor);
+  enabled_ = declare_parameter<bool>("enabled", true, startup_descriptor);
   // 新车入口在只读预检完成前保持零速；解除保持不绕过任何原有门禁。
   declare_parameter<bool>("startup_inhibit", false);
-  require_terrain_ = declare_parameter<bool>("require_terrain", false);
-  terrain_timeout_s_ = declare_parameter<double>("terrain_timeout_s", 0.3);
-  terrain_frame_ = declare_parameter<std::string>("terrain_frame", "odom");
-  max_planar_speed_mps_ = declare_parameter<double>("max_planar_speed_mps", -1.0);
-  max_angular_speed_radps_ = declare_parameter<double>("max_angular_speed_radps", -1.0);
-  const double publish_rate_hz = declare_parameter<double>("publish_rate_hz", 50.0);
+  require_terrain_ = declare_parameter<bool>("require_terrain", false, startup_descriptor);
+  terrain_timeout_s_ = declare_parameter<double>("terrain_timeout_s", 0.3, startup_descriptor);
+  terrain_frame_ = declare_parameter<std::string>("terrain_frame", "odom", startup_descriptor);
+  max_planar_speed_mps_ = declare_parameter<double>("max_planar_speed_mps", -1.0, startup_descriptor);
+  max_angular_speed_radps_ = declare_parameter<double>("max_angular_speed_radps", -1.0, startup_descriptor);
+  const double publish_rate_hz = declare_parameter<double>("publish_rate_hz", 50.0, startup_descriptor);
 
-  sensor_.required = declare_parameter<bool>("require_sensor_health", true);
-  localization_.required = declare_parameter<bool>("require_localization_status", true);
-  frame_.required = declare_parameter<bool>("require_frame_status", true);
+  sensor_.required = declare_parameter<bool>("require_sensor_health", true, startup_descriptor);
+  localization_.required = declare_parameter<bool>("require_localization_status", true, startup_descriptor);
+  frame_.required = declare_parameter<bool>("require_frame_status", true, startup_descriptor);
   // 默认不要求 bridge：仿真链里没有 sentry_bridge，若默认必需则仿真永久拒绝。
   // 实车入口显式传 true。
-  bridge_.required = declare_parameter<bool>("require_bridge_status", false);
+  bridge_.required = declare_parameter<bool>("require_bridge_status", false, startup_descriptor);
 
   if (
     !std::isfinite(health_timeout_s_) || health_timeout_s_ < 0.0 ||

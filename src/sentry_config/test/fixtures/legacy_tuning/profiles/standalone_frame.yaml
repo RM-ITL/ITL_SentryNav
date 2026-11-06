@@ -1,0 +1,6 @@
+schema_version: 1
+extends: competition
+description: Compatibility defaults for standalone adapter/gate and ordinary simulation, NOT standalone bridge.
+values:
+  execution:
+    command_timeout_s: 0.5

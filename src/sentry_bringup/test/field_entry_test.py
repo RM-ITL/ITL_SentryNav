@@ -30,7 +30,7 @@ lock = load('check_source_lock')
 freezer = load('freeze_workspace')
 
 
-@pytest.mark.parametrize('world,radius', [('full_test_20260719', .42), ('../escape', .42),
+@pytest.mark.parametrize('world,radius', [('', .42), ('../escape', .42),
     ('trial_ok', 0.0), ('trial_ok', -.1), ('trial_ok', float('nan')),
     ('trial_ok', float('inf')), ('trial_ok', float('-inf'))])
 def test_new_vehicle_rejects_implicit_or_invalid_configuration(tmp_path, world, radius):
@@ -38,10 +38,17 @@ def test_new_vehicle_rejects_implicit_or_invalid_configuration(tmp_path, world, 
         trial.make_plan('mapping', world, radius, '/dev/gimbal', tmp_path)
 
 
-def test_new_vehicle_has_no_default_radius():
+def test_explicit_map_stem_does_not_require_historical_trial_prefix(tmp_path):
+    plan = trial.make_plan('mapping', 'lab_20261024', .42, '/dev/gimbal', tmp_path)
+    assert plan['配置']['world'] == 'lab_20261024'
+
+
+def test_new_vehicle_requires_radius_from_yaml_or_cli():
     result = subprocess.run([sys.executable, str(REPO/'scripts/new_sentry_trial.py'),
-                             'mapping', '--world', 'trial_new', '--dry-run'], capture_output=True)
-    assert result.returncode == 2
+                             'mapping', '--world', 'trial_new', '--dry-run'],
+                            capture_output=True, text=True, timeout=35)
+    assert result.returncode == 1 and not result.stdout
+    assert 'Explicit finite positive robot_radius required' in result.stderr
 
 
 @pytest.mark.parametrize('mode', ['mapping', 'navigation'])
@@ -92,7 +99,10 @@ def test_self_filter_cli_default_overrides_and_invalid_value():
         assert result.returncode == 0, result.stderr
         plan = json.loads(result.stdout)
         assert plan['配置']['mid360_self_filter'] == expected
-        assert 'mid360_self_filter:='+expected in plan['启动']
+        # dry-run 展示真实执行形态（planned_entry + bundle 占位），不回放 legacy launch 参数；
+        # self_filter 由编译后的固定计划消费，见 plan['运行计划']。
+        assert plan['启动'][3] == 'planned_entry.launch.py'
+        assert 'bundle:=<dry-run未物化>' in plan['启动']
         assert plan['配置']['robot_radius'] == '0.22'
     result = subprocess.run(command+['--mid360-self-filter', 'unknown'], text=True, capture_output=True)
     assert result.returncode == 2
@@ -232,7 +242,7 @@ def test_navigation_never_releases_hold_before_successful_readiness(tmp_path, mo
     else:
         monkeypatch.delenv('TRIAL_TEST_SWAP', raising=False)
     calls = []
-    def guard(release=False):
+    def guard(release=False, **options):
         calls.append(release)
         if release:
             reports = list(tmp_path.glob('readiness_*.json'))
@@ -240,6 +250,9 @@ def test_navigation_never_releases_hold_before_successful_readiness(tmp_path, mo
             os.kill(os.getpid(), signal.SIGINT)
     monkeypatch.setattr(trial, 'ros_guard_and_release', guard)
     plan = trial.make_plan('navigation', 'trial_new', .41, '/dev/gimbal', tmp_path)
+    # A test-only frozen budget; the production API must not infer defaults.
+    plan['application'] = yaml.safe_load(
+        (Path(__file__).parent/'fixtures/application_test.yaml').read_text())
     code = trial.run_plan(plan, 'navigation', tmp_path, .5)
     released = case == 'passed'
     assert calls == ([False, True] if released else [False])

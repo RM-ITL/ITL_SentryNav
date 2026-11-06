@@ -1,0 +1,18 @@
+"/pose_adapter":
+  "ros__parameters":
+    "big_yaw_frame": "big_yaw_link"
+    "divergence_latch": true
+    "divergence_max_abs_z_m": 3.0
+    "divergence_max_range_m": 100.0
+    "divergence_max_speed_mps": 5.0
+    "divergence_speed_hits": 2
+    "expected_lio_child_frame_id": "body"
+    "expected_lio_parent_frame_id": "camera_init"
+    "fake_base_frame": "fake_yaw_base"
+    "health_topic": "/localization/status"
+    "input_odom_topic": "/aft_mapped_to_init"
+    "lio_body_frame": "mid360_imu_frame"
+    "odom_frame": "odom"
+    "output_odom_topic": "/odom"
+    "use_sim_time": false
+    "z_offset": 0.2

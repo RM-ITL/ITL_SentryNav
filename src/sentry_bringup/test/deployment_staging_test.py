@@ -82,6 +82,25 @@ def test_local_rsync_preserves_real_maps_and_removes_obsolete_source(tmp_path):
     assert (remote/'deployment_manifest.json').is_file()
 
 
+def test_tuning_migration_stages_only_the_new_active_source(tmp_path):
+    root = source(tmp_path)
+    config = root / 'config'
+    for name in ('modules/execution.yaml', 'profiles/first_trial.yaml'):
+        path = config / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('schema_version: 1\n')
+    git(root, 'add', 'config')
+    for path in config.rglob('*.yaml'):
+        path.unlink()  # Tracked deletions must not be restored from the index.
+    (config / 'tuning.yaml').write_text('schema_version: 2\n')
+    with pytest.raises(ValueError, match='Untracked'):
+        stage(root, tmp_path / 'not_registered')
+    git(root, 'add', 'config/tuning.yaml')  # Disposable fixture index, never the real workspace.
+    result = stage(root, tmp_path / 'stage')
+    assert {p for p in result['files'] if p.startswith('config/')} == {'config/tuning.yaml'}
+    assert (tmp_path / 'stage/config/tuning.yaml').read_bytes() == (config / 'tuning.yaml').read_bytes()
+
+
 def test_filesystem_that_cannot_apply_modes_is_rejected(tmp_path, monkeypatch):
     root = source(tmp_path)
     original = Path.chmod

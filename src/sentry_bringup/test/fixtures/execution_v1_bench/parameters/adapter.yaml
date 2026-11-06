@@ -1,0 +1,9 @@
+"/cmd_vel_adapter":
+  "ros__parameters":
+    "cmd_vel_timeout_s": 0.2
+    "publish_rate_hz": 50.0
+    "source_frame": "fake_yaw_base"
+    "spin_timeout_s": 0.2
+    "target_frame": "big_yaw_link"
+    "tf_timeout_s": 0.5
+    "use_sim_time": false

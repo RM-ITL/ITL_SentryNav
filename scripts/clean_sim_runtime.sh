@@ -17,7 +17,7 @@ SIM_SESSION_SCOPED=false
 # 教训：safety_gate_node 落地时漏加，--clean 之后 ros2 node list 仍有 /safety_gate。
 # 命名规律：写**可执行名**，不是节点名（cmd_vel_adapter 的可执行名是 cmd_vel_adapter_node，
 # lio_only_map_to_odom 的本体是 static_transform_publisher）。
-PROCESS_REGEX='ros2 launch sentry_simulation|ros2 run sentry_simulation|ign gazebo|ignition-gazebo|parameter_bridge|sim_cloud_adapter|sim_chassis_executor|mid360_pipeline_node|pointlio_mapping|pose_adapter_node|cmd_vel_adapter_node|safety_gate_node|lio_only_map_to_odom|static_transform_publisher|loam_interface_node|terrainAnalysisExt|terrainAnalysis|controller_server|planner_server|behavior_server|bt_navigator|smoother_server|waypoint_follower|lifecycle_manager|robot_state_publisher|rviz2'
+PROCESS_REGEX='ros2 launch sentry_simulation|ros2 run sentry_simulation|ign gazebo|ignition-gazebo|parameter_bridge|sim_cloud_adapter|sim_chassis_executor|sim_production_fixture|sentry_bridge_node|mid360_pipeline_node|pointlio_mapping|pose_adapter_node|cmd_vel_adapter_node|safety_gate_node|lio_only_map_to_odom|static_transform_publisher|loam_interface_node|terrainAnalysisExt|terrainAnalysis|controller_server|planner_server|behavior_server|bt_navigator|smoother_server|waypoint_follower|lifecycle_manager|robot_state_publisher|rviz2'
 
 usage() {
   cat <<'USAGE'
@@ -201,6 +201,7 @@ sim_pid_matches() {
   # 目标退出后 PID 被复用给无关进程时误杀。cwd/命令路径至少一项必须落在本仓。
   # scoped sim-only 还要求目标继承同一会话标记。
   local pid="$1" cmdline process_cwd
+  local -a bridge_scope=()
   [[ "${pid}" != "$$" ]] || return 1
   process_alive "${pid}" || return 1
   cmdline=$(tr '\0' ' ' <"/proc/${pid}/cmdline" 2>/dev/null) || return 1
@@ -211,18 +212,35 @@ sim_pid_matches() {
     return 1
   fi
   if [[ "${SIM_SESSION_SCOPED}" == true ]]; then
-    process_has_session_scope "${pid}"
+    process_has_session_scope "${pid}" || return 1
+    bridge_scope=(--scope "${SIM_SESSION_SCOPE}")
   else
-    [[ "${cmdline}" =~ ${PROCESS_REGEX} ]]
+    [[ "${cmdline}" =~ ${PROCESS_REGEX} ]] || return 1
   fi
+  if [[ "${cmdline}" == *"sentry_bridge_node"* ]]; then
+    # Planned entries pass YAML instead of an inline device_name. Verify their
+    # immutable bundle and PID/start-time receipt, never match any serial owner
+    # merely by its executable name. 2 means owned-looking but unsafe to signal.
+    local bridge_status=0
+    timeout --kill-after=1s 5s python3 "${SCRIPT_DIR}/sim_bridge_identity.py" \
+      "${pid}" "${WS_ROOT}" "${SESSIONS_ROOT}" "${bridge_scope[@]}" || bridge_status=$?
+    case "${bridge_status}" in
+      0|1|2) return "${bridge_status}" ;;
+      *) printf 'WARN: bridge PID %s 身份检查失败/超时，拒绝发送信号。\n' "${pid}" >&2; return 2 ;;
+    esac
+  fi
+  return 0
 }
 
 matching_pids() {
-  local pid args
+  local wanted="${1:-0}" pid args status
   while read -r pid args; do
     [[ "${args}" == *"clean_sim_runtime.sh"* ]] && continue
-    sim_pid_matches "${pid}" && printf '%s\n' "${pid}"
+    status=0
+    sim_pid_matches "${pid}" || status=$?
+    [[ "${status}" == "${wanted}" ]] && printf '%s\n' "${pid}"
   done < <(ps -eo pid=,args=)
+  return 0
 }
 
 print_matching_processes() {
@@ -260,7 +278,13 @@ node_list() {
 }
 
 check_sim_clean() {
-  local pids=()
+  local pids=() unverified=()
+  mapfile -t unverified < <(matching_pids 2)
+  if [[ ${#unverified[@]} -ne 0 ]]; then
+    printf 'FAIL: %d 个本会话 bridge 身份不完整，未发送信号，不能确认零残留：\n' "${#unverified[@]}" >&2
+    print_matching_processes "${unverified[@]}" >&2
+    return 1
+  fi
   mapfile -t pids < <(matching_pids)
   if [[ ${#pids[@]} -ne 0 ]]; then
     printf 'FAIL: 仍有 %d 个 ITL_SentryNav 仿真进程：\n' "${#pids[@]}" >&2

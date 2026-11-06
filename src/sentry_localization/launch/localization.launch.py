@@ -26,10 +26,14 @@ from launch.substitutions import (
 )
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
+from sentry_config import resolve
+from sentry_config.launch import launch_parameters, component_launch_parameters
+from sentry_config.navigation import self_filter_config
 
 
 def generate_launch_description() -> LaunchDescription:
     pkg_share = get_package_share_directory("sentry_localization")
+    tuning = resolve("competition")
 
     declare_world = DeclareLaunchArgument(
         "world",
@@ -145,27 +149,27 @@ def generate_launch_description() -> LaunchDescription:
     # sentry_bringup/LAUNCH_ARGS.md。任一门置 0 即关闭该门（仅用于隔离实验）。
     declare_divergence_max_speed_mps = DeclareLaunchArgument(
         "divergence_max_speed_mps",
-        default_value="5.0",
+        default_value=tuning.text("localization.pose_adapter.divergence_max_speed_mps"),
         description="LIO 相邻帧位移速度上限(m/s)，超限连续 N 帧判发散。0 关闭该门。",
     )
     declare_divergence_speed_hits = DeclareLaunchArgument(
         "divergence_speed_hits",
-        default_value="2",
+        default_value=tuning.text("localization.pose_adapter.divergence_speed_hits"),
         description="连续多少帧超速才判发散。1 帧可能是野值，2 帧代价 0.1 s。",
     )
     declare_divergence_max_abs_z_m = DeclareLaunchArgument(
         "divergence_max_abs_z_m",
-        default_value="3.0",
+        default_value=tuning.text("localization.pose_adapter.divergence_max_abs_z_m"),
         description="相对首帧的 |z| 上限(m)。地面机器人。0 关闭该门。",
     )
     declare_divergence_max_range_m = DeclareLaunchArgument(
         "divergence_max_range_m",
-        default_value="100.0",
+        default_value=tuning.text("localization.pose_adapter.divergence_max_range_m"),
         description="相对 LIO 原点的距离上限(m)，慢漂出兜底。0 关闭该门。",
     )
     declare_divergence_latch = DeclareLaunchArgument(
         "divergence_latch",
-        default_value="true",
+        default_value=tuning.text("localization.pose_adapter.divergence_latch"),
         description="发散后是否锁存。默认 true；置 false 会在位姿看似正常时报回 healthy。",
     )
 
@@ -184,11 +188,6 @@ def generate_launch_description() -> LaunchDescription:
     input_odom_topic = LaunchConfiguration("input_odom_topic")
     use_sim_time = LaunchConfiguration("use_sim_time")
     initialize_gyro_bias = LaunchConfiguration("initialize_gyro_bias")
-    divergence_max_speed_mps = LaunchConfiguration("divergence_max_speed_mps")
-    divergence_speed_hits = LaunchConfiguration("divergence_speed_hits")
-    divergence_max_abs_z_m = LaunchConfiguration("divergence_max_abs_z_m")
-    divergence_max_range_m = LaunchConfiguration("divergence_max_range_m")
-    divergence_latch = LaunchConfiguration("divergence_latch")
 
     prior_pcd = PathJoinSubstitution(
         [pkg_share, "pcd", mode, PythonExpression(["'", world, ".pcd'"])]
@@ -203,7 +202,7 @@ def generate_launch_description() -> LaunchDescription:
         if profile in ("chassis_520", "chassis_520_near"):
             if LaunchConfiguration("lidar_mount").perform(context) != "inverted_520":
                 raise RuntimeError(f"{profile} 自车过滤只适用于 lidar_mount:=inverted_520")
-            profile_file = Path(pkg_share) / "config" / f"self_filter_{profile}.yaml"
+            profile_file = Path(pkg_share) / "config" / self_filter_config(profile, LaunchConfiguration("lidar_mount").perform(context))
             if not profile_file.is_file():
                 raise RuntimeError(f"自车过滤配置未安装：{profile_file}")
             parameters.append(str(profile_file))
@@ -234,31 +233,7 @@ def generate_launch_description() -> LaunchDescription:
         name="pose_adapter",
         output="screen",
         remappings=remappings,
-        parameters=[
-            {
-                "input_odom_topic": input_odom_topic,
-                "output_odom_topic": "/odom",
-                "health_topic": "/localization/status",
-                "odom_frame": odom_frame,
-                "fake_base_frame": base_frame,
-                "big_yaw_frame": big_yaw_frame,
-                "lio_body_frame": lio_body_frame,
-                "expected_lio_parent_frame_id": expected_lio_parent_frame_id,
-                "expected_lio_child_frame_id": expected_lio_child_frame_id,
-                "z_offset": 0.20,
-                "use_sim_time": use_sim_time,
-                # 显式声明类型：LaunchConfiguration 求值出来是字符串，而节点侧是
-                # declare_parameter<double/int/bool>，不显式给 value_type 就得赌
-                # launch_ros 的类型推断，推错只会在真正启动时抛，测试里看不出来。
-                "divergence_max_speed_mps": ParameterValue(
-                    divergence_max_speed_mps, value_type=float
-                ),
-                "divergence_speed_hits": ParameterValue(divergence_speed_hits, value_type=int),
-                "divergence_max_abs_z_m": ParameterValue(divergence_max_abs_z_m, value_type=float),
-                "divergence_max_range_m": ParameterValue(divergence_max_range_m, value_type=float),
-                "divergence_latch": ParameterValue(divergence_latch, value_type=bool),
-            }
-        ],
+        parameters=[component_launch_parameters("pose", tuning)],
     )
 
     gicp_node = Node(
@@ -270,11 +245,7 @@ def generate_launch_description() -> LaunchDescription:
         remappings=remappings,
         parameters=[
             {
-                "num_threads": 4,
-                "num_neighbors": 10,
-                "global_leaf_size": 0.25,
-                "registered_leaf_size": 0.25,
-                "max_dist_sq": 1.0,
+                **tuning.node_parameters("gicp"),
                 "map_frame": map_frame,
                 "odom_frame": odom_frame,
                 "robot_base_frame": base_frame,
@@ -283,11 +254,7 @@ def generate_launch_description() -> LaunchDescription:
                 "prior_pcd_file": prior_pcd,
                 "input_cloud_topic": input_cloud_topic,
                 "tf_publish_with_odom_stamp": True,  # S2.B fork P0 修复
-                # fail-closed 门控：缺 PCD / GICP 不收敛 / 位姿跳变 / 结果过期时
-                # 不再广播恒等 map->odom（详见 small_gicp_relocalization fork 注释）。
-                "max_correction_translation": 1.0,
-                "max_correction_rotation": 0.5,
-                "registration_timeout": 3.0,
+                # fail-closed thresholds and scheduling come from config/tuning.yaml.
                 "use_sim_time": use_sim_time,
             }
         ],

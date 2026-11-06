@@ -334,7 +334,7 @@ def test_wrong_inverted_520_tf_fails_closed(verifier):
 def test_real_sensor_qos_contract():
     import yaml
 
-    path = Path(__file__).parents[1] / "config" / "real_sensor_bag_qos.yaml"
+    path = Path(__file__).parents[3] / 'config/sensors/recording/real_sensor_bag_qos.yaml'
     qos = yaml.safe_load(path.read_text(encoding="utf-8"))
 
     assert set(qos) == {

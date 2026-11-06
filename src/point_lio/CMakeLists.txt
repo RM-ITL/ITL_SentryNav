@@ -112,6 +112,10 @@ install(
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(bounded_path_test test/bounded_path_test.cpp)
+  target_include_directories(bounded_path_test PRIVATE include)
+  ament_target_dependencies(bounded_path_test geometry_msgs nav_msgs)
+
   ament_add_gtest(saturation_policy_test test/saturation_policy_test.cpp)
   target_include_directories(saturation_policy_test PRIVATE include)
 

@@ -1,0 +1,34 @@
+# 唯一人工维护源；由资源清单合成为 Nav2 完整参数，勿修改生成物。
+local_costmap:
+  local_costmap:
+    ros__parameters:
+      global_frame: odom
+      robot_base_frame: fake_yaw_base
+      rolling_window: true
+      width: 5
+      height: 5
+      resolution: 0.05
+      robot_radius: 0.25
+      update_frequency: 5.0
+      publish_frequency: 2.0
+      transform_tolerance: 0.2
+      # local costmap 膨胀代价：scale 控制衰减，不是碰撞半径；radius 还会被显式包络+padding 向上派生。
+      inflation_layer:
+        plugin: nav2_costmap_2d::InflationLayer
+        cost_scaling_factor: 2.0
+        inflation_radius: 0.45
+global_costmap:
+  global_costmap:
+    ros__parameters:
+      global_frame: map
+      robot_base_frame: fake_yaw_base
+      robot_radius: 0.25
+      resolution: 0.05
+      track_unknown_space: true
+      update_frequency: 1.0
+      publish_frequency: 0.5
+      transform_tolerance: 0.5
+      inflation_layer:
+        plugin: nav2_costmap_2d::InflationLayer
+        cost_scaling_factor: 2.0
+        inflation_radius: 0.45

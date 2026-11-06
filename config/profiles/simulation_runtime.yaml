@@ -1,0 +1,17 @@
+# Gazebo 启动数据。保持原默认，仅本机仿真，不作为实车机械标定。
+schema_version: 1
+# gpu_lidar 的伪逐点时间跨度，秒；不是 MID360 实际扫描时长。
+point_time_span_s: "0.000001"
+# 出生位置/航向：米、弧度；z 的 5 cm 余量供物理模型沉降。
+spawn:
+  x: "0.0"
+  y: "0.0"
+  z: "0.05"
+  yaw: "0.0"
+# 已有普通仿真启动顺序，墙钟秒；不作为节点就绪/安全证明。
+launch_delays:
+  description: 4.0
+  sensor: 6.0
+  localization: 8.0
+  execution: 12.0
+  navigation: 16.0

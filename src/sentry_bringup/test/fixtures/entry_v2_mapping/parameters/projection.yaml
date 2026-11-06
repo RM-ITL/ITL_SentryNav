@@ -1,0 +1,16 @@
+"/mapping_pointcloud_to_laserscan":
+  "ros__parameters":
+    "angle_increment": 0.0174533
+    "angle_max": 3.1415926
+    "angle_min": -3.1415926
+    "inf_epsilon": 1.0
+    "max_height": 10.0
+    "max_intensity": 0.65
+    "min_height": -10.0
+    "min_intensity": 0.05
+    "range_max": 6.0
+    "range_min": 0.4
+    "scan_time": 0.1
+    "target_frame": "fake_yaw_base"
+    "transform_tolerance": 0.5
+    "use_inf": true

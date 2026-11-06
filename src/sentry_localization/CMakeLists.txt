@@ -7,6 +7,10 @@ endif()
 
 find_package(ament_cmake REQUIRED)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_custom_target(check_point_lio_simulation ALL
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../../scripts/compose_localization.py --check
+  COMMENT "Checking Point-LIO simulation against common source and explicit differences"
+)
 add_custom_target(check_mapping_terrain ALL
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../../scripts/config_contracts.py --mapping-check
   COMMENT "Checking mapping terrain against shared navigation terrain source"
@@ -65,6 +69,7 @@ install(TARGETS pose_adapter_node
 
 install(DIRECTORY include/ DESTINATION include)
 install(FILES README.md DESTINATION share/${PROJECT_NAME})
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../scripts/install_config.cmake")
 install(DIRECTORY launch config maps pcd
   DESTINATION share/${PROJECT_NAME}
   OPTIONAL

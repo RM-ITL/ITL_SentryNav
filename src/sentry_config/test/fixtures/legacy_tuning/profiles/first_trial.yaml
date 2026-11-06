@@ -1,0 +1,17 @@
+schema_version: 1
+extends: competition
+description: Low-speed validation selected by legacy_nav_validation in both hardware and simulation.
+values:
+  execution:
+    gate:
+      # Norm limit, NOT the per-axis MPPI limit. Diagonal commands may still be clipped.
+      max_planar_speed_mps: 0.35
+      max_angular_speed_radps: 0.0
+  navigation:
+    validation:
+      controller_axis_speed_mps: 0.35
+      angular_speed_radps: 0.0
+      xy_goal_tolerance_m: 0.10
+      yaw_goal_tolerance_rad: 6.30
+      progress_radius_m: 0.05
+      progress_timeout_s: 10.0

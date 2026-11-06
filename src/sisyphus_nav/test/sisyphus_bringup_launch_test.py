@@ -82,7 +82,7 @@ def test_local_rviz_is_an_independent_boolean_controlled_entry():
 
 
 def test_remote_rviz_profile_shows_navigation_and_keeps_pointclouds_off():
-    config_file = Path(__file__).parents[1] / "rviz" / "remote_navigation.rviz"
+    config_file = Path(__file__).parents[3] / 'config/profiles/visualization/remote_navigation.rviz'
     config = yaml.safe_load(config_file.read_text(encoding="utf-8"))
     manager = config["Visualization Manager"]
     displays = list(_iter_rviz_displays(manager["Displays"]))
@@ -124,7 +124,7 @@ def test_remote_rviz_profile_shows_navigation_and_keeps_pointclouds_off():
 
 
 def test_mid360_raw_rviz_profile_uses_driver_topic_and_sensor_frame():
-    config_file = Path(__file__).parents[1] / "rviz" / "mid360_raw.rviz"
+    config_file = Path(__file__).parents[3] / 'config/profiles/visualization/mid360_raw.rviz'
     config = yaml.safe_load(config_file.read_text(encoding="utf-8"))
     manager = config["Visualization Manager"]
     displays = list(_iter_rviz_displays(manager["Displays"]))
@@ -382,7 +382,7 @@ def test_map_server_use_sim_time_is_converted_to_bool():
 
 
 def test_recovery_tree_removes_spin_but_keeps_translation_recovery():
-    tree_file = Path(__file__).parents[1] / "behavior_trees" / "navigate_w_recovery.xml"
+    tree_file = Path(__file__).parents[3] / 'config/planning/behavior_trees/navigate_w_recovery.xml'
     root = ET.parse(tree_file).getroot()
     tags = {element.tag for element in root.iter()}
 
@@ -420,7 +420,7 @@ def test_through_poses_uses_its_own_multi_goal_tree():
         assert through_xml.endswith("navigate_through_poses_w_recovery.xml"), profile
 
     tree_file = (
-        Path(__file__).parents[1] / "behavior_trees" / "navigate_through_poses_w_recovery.xml"
+        Path(__file__).parents[3] / 'config/planning/behavior_trees/navigate_through_poses_w_recovery.xml'
     )
     root = ET.fromstring(tree_file.read_text(encoding="utf-8"))
     tags = {node.tag for node in root.iter()}
@@ -845,7 +845,7 @@ def test_recovery_actions_are_reachable_not_shadowed_by_costmap_clear():
     # ClearEntireCostmap 几乎每 tick 都返回 SUCCESS。若把它和 BackUp/Wait 平铺在
     # ReactiveFallback 下，Fallback 会在第一个成功的子节点短路，BackUp 与 Wait 成为
     # 永不可达的死代码。恢复动作必须挂在 RoundRobin 下才能逐级升级。
-    tree_file = Path(__file__).parents[1] / "behavior_trees" / "navigate_w_recovery.xml"
+    tree_file = Path(__file__).parents[3] / 'config/planning/behavior_trees/navigate_w_recovery.xml'
     root = ET.fromstring(tree_file.read_text(encoding="utf-8"))
 
     fallbacks = root.iter("ReactiveFallback")

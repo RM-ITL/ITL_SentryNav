@@ -1,4 +1,5 @@
-# 旧 C 板底盘坐标接口的临时验证覆盖；只由 legacy_nav_validation=true 加载。
+# Generated from config/tuning.yaml#profiles.first_trial; use nav.sh params generate.
+# Only legacy_nav_validation=true loads this XY-only controller override.
 controller_server:
   ros__parameters:
     progress_checker:

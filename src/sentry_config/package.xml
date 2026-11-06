@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>sentry_config</name>
+  <version>0.1.0</version>
+  <description>Strict project tuning resolver, provenance and ROS launch bindings</description>
+  <maintainer email="nav@example.invalid">ITL_SentryNav maintainers</maintainer>
+  <license>Apache-2.0</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <buildtool_depend>ament_cmake_python</buildtool_depend>
+  <depend>python3-yaml</depend>
+  <exec_depend>ament_index_python</exec_depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <test_depend>ament_cmake_pytest</test_depend>
+  <test_depend>rclpy</test_depend>
+  <test_depend>rclcpp</test_depend>
+  <test_depend>nav2_mppi_controller</test_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

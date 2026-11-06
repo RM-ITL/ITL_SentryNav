@@ -71,7 +71,7 @@ install(PROGRAMS scripts/mapping_scan_gate.py
 
 install(DIRECTORY include/ DESTINATION include)
 install(DIRECTORY launch DESTINATION share/${PROJECT_NAME})
-install(DIRECTORY config DESTINATION share/${PROJECT_NAME})
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../scripts/install_config.cmake")
 install(FILES README.md DESTINATION share/${PROJECT_NAME})
 
 if(BUILD_TESTING)
@@ -93,6 +93,7 @@ if(BUILD_TESTING)
     test/test_real_sensor_bag_verifier.py
   )
   ament_add_pytest_test(pipeline_launch_clock test/test_pipeline_launch_clock.py TIMEOUT 30)
+  ament_add_pytest_test(param_contract_runtime test/test_param_contract_runtime.py TIMEOUT 120)
 endif()
 
 ament_export_include_directories(include)

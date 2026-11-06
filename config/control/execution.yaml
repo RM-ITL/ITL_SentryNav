@@ -1,0 +1,5 @@
+# 公共命令接收预算：唯一数值源，分发到 adapter/gate/bridge。
+# 单位秒；不是三个超时相加的停车距离预算。修改后冷启动，不靠放宽掩盖断流。
+execution:
+  # 命令接收超时，秒；三消费者共享，standalone 场景另有显式差异。
+  command_timeout_s: 0.2

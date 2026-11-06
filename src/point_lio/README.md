@@ -19,6 +19,15 @@
 参数启动时校验并设为只读，切换要重启，避免运行时参数值与实际筛选行为不一致。
 原始 Livox/pipeline 输出不改，记录的原始包仍可用于对照。
 
+## ITL 诊断轨迹输出
+
+`publish.path_en` 仍控制可选的 `/path`，但它只保留最近 **1000** 个测量样本，完整路径按
+steady clock 最多 **5 Hz** 发布，避免无限历史导致内存及序列化/带宽成本随运行时长增长。
+路径 header 继承末样本的测量戳；重复戳替换末样本，测量回退或 frame 改变清除旧轨迹。
+限频只影响诊断发布，不改变 LIO 求解、`/aft_mapped_to_init`、注册云、TF 或过滤默认。
+`/path` 不再是完整会话轨迹；完整轨迹应由录包的逐帧里程计离线重建。
+边界由 `include/bounded_path.hpp` 与 `test/bounded_path_test.cpp` 验证，不新增现场调参项。
+
 ## Point-LIO: Robust High-Bandwidth Lidar-Inertial Odometry
 
 ## Branch: RM25_SMBU_auto_sentry

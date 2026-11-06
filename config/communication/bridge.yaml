@@ -1,0 +1,23 @@
+# 电控通信的公共运行数值；wire/owner/物理语义不是任意调参项。
+execution:
+  bridge:
+    # 串口波特率，baud；必须与电控匹配。
+    baudrate: 115200
+    # 桥健康状态发布频率，Hz；不是电控采样频率。
+    status_rate_hz: 20.0
+    # 仅 mock 反馈频率，Hz；不控制真实 B1/B4 或 A2。
+    gimbal_rate_hz: 100.0
+    # A1 底盘命令发送频率，Hz。
+    chassis_tx_rate_hz: 50.0
+    # A2 云台命令发送频率，Hz。
+    gimbal_tx_rate_hz: 100.0
+    # A3 决策许可发送频率，Hz。
+    decision_tx_rate_hz: 20.0
+    # 云台命令接收超时，秒；超时禁用，不是回中要求。
+    gimbal_cmd_timeout_s: 0.2
+    # 两路决策许可分别计龄，秒；过期回退默认许可。
+    decision_timeout_s: 0.5
+    # 仅合法兼容 B3 可刷新链路心跳，秒。
+    uplink_timeout_s: 0.5
+    # B2 射击状态接收年龄，秒；不直接决定导航 online/degraded。
+    shoot_state_timeout_s: 0.5

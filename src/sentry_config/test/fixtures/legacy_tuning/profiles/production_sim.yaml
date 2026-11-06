@@ -1,0 +1,4 @@
+schema_version: 1
+extends: first_trial
+description: Production-equivalent simulation reuses first-trial numeric policy; model/PTY wiring stays explicit.
+values: {}

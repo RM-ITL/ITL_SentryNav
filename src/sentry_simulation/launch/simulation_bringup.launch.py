@@ -24,17 +24,25 @@ from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument,
+    GroupAction,
     IncludeLaunchDescription,
     TimerAction,
 )
+from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration, PathJoinSubstitution, PythonExpression
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
+from sentry_config import ConfigRepository
+from sentry_config.launch import ValidationLimit
+from sentry_config.layout import simulation_runtime
 
 
 def generate_launch_description() -> LaunchDescription:
     pkg_share = get_package_share_directory("sentry_simulation")
+    settings = simulation_runtime(os.path.join(pkg_share, 'config', 'runtime.yaml'))
+    tuning = ConfigRepository()
+    standalone = tuning.resolve("standalone_frame")
 
     world = LaunchConfiguration("world")
     headless = LaunchConfiguration("headless")
@@ -47,6 +55,7 @@ def generate_launch_description() -> LaunchDescription:
         PythonLaunchDescriptionSource(os.path.join(pkg_share, "launch", "gazebo.launch.py")),
         launch_arguments={
             "world": world,
+            "body_profile": LaunchConfiguration("body_profile"),
             "headless": headless,
             "drive_profile": drive_profile,
             "lidar_mount": lidar_mount,
@@ -112,6 +121,7 @@ def generate_launch_description() -> LaunchDescription:
         launch_arguments={
             "use_sim_time": "true",
             "output_cmd_vel_topic": "/cmd_vel_sim",
+            "cmd_vel_timeout_s": LaunchConfiguration("command_timeout_s"),
         }.items(),
     )
 
@@ -136,19 +146,15 @@ def generate_launch_description() -> LaunchDescription:
         launch_arguments={
             "use_sim_time": "true",
             "enabled": LaunchConfiguration("enable_safety_gate"),
+            "startup_inhibit": LaunchConfiguration("startup_inhibit"),
+            "cmd_vel_timeout_s": LaunchConfiguration("command_timeout_s"),
             "input_cmd_vel_topic": "/cmd_vel_sim",
             "output_cmd_vel_topic": "/cmd_vel_safe_sim",
             # 见下方 DeclareLaunchArgument 的说明：这是隔离实验用的注入点。
             "require_bridge_status": LaunchConfiguration("gate_require_bridge"),
             "require_terrain": "true",
-            "max_planar_speed_mps": PythonExpression([
-                "0.35 if '", LaunchConfiguration("legacy_nav_validation"),
-                "'.lower() in ('true', '1') else -1.0",
-            ]),
-            "max_angular_speed_radps": PythonExpression([
-                "0.0 if '", LaunchConfiguration("legacy_nav_validation"),
-                "'.lower() in ('true', '1') else -1.0",
-            ]),
+            "max_planar_speed_mps": ValidationLimit("execution.gate.max_planar_speed_mps", tuning),
+            "max_angular_speed_radps": ValidationLimit("execution.gate.max_angular_speed_radps", tuning),
         }.items(),
     )
 
@@ -167,9 +173,11 @@ def generate_launch_description() -> LaunchDescription:
         name="sim_chassis_executor",
         output="screen",
         parameters=[
+            PathJoinSubstitution([FindPackageShare('sentry_simulation'), 'config', 'executor.yaml']),
             {
                 "use_sim_time": True,
-                "input_topic": "/cmd_vel_safe_sim",
+                "input_topic": LaunchConfiguration("executor_input_topic"),
+                "input_timeout_s": LaunchConfiguration("command_timeout_s"),
                 "output_topic": "/cmd_vel_chassis_sim",
                 "joint_states_topic": "/sim/joint_states",
                 "gimbal_joint_name": "chassis_to_big_yaw",
@@ -209,9 +217,13 @@ def generate_launch_description() -> LaunchDescription:
                 [FindPackageShare("sisyphus_nav"), "launch", "sisyphus_bringup.launch.py"]
             )
         ),
+        condition=IfCondition(LaunchConfiguration("start_navigation")),
         launch_arguments={
             "use_sim_time": "true",
             "start_terrain_obstacles": "true",
+            "start_map_server": LaunchConfiguration("start_map_server"),
+            "map": LaunchConfiguration("map"),
+            "lidar_mount": lidar_mount,
             # 定位由上面的 localization 独占，避免两处都起 Point-LIO。
             "start_localization": "false",
             # ⚠ 必须显式关掉（默认 true）。odom_bridge 是 pre-S2.5 legacy 路径，
@@ -236,8 +248,19 @@ def generate_launch_description() -> LaunchDescription:
         }.items(),
     )
 
+    # Preserve independent module defaults; an adapter rate change must not retune the gate.
+    cmd_vel_adapter = GroupAction(scoped=True, actions=[cmd_vel_adapter])
+    safety_gate = GroupAction(scoped=True, actions=[safety_gate])
+
     return LaunchDescription(
         [
+            DeclareLaunchArgument("body_profile", default_value="legacy", choices=["legacy", "nominal_520"]),
+            DeclareLaunchArgument("command_timeout_s", default_value=standalone.text("execution.command_timeout_s")),
+            DeclareLaunchArgument("startup_inhibit", default_value="false"),
+            DeclareLaunchArgument("executor_input_topic", default_value="/cmd_vel_safe_sim"),
+            DeclareLaunchArgument("start_navigation", default_value="true"),
+            DeclareLaunchArgument("start_map_server", default_value="false"),
+            DeclareLaunchArgument("map", default_value=""),
             DeclareLaunchArgument("world", default_value="height_gate_test"),
             DeclareLaunchArgument("headless", default_value="true"),
             DeclareLaunchArgument("drive_profile", default_value="force"),
@@ -262,7 +285,7 @@ def generate_launch_description() -> LaunchDescription:
                     "（默认关闭）。chassis_520/chassis_520_near 只允许 lidar_mount:=inverted_520。"
                 ),
             ),
-            DeclareLaunchArgument("sim_point_time_span_s", default_value="0.000001"),
+            DeclareLaunchArgument("sim_point_time_span_s", default_value=settings['point_time_span_s']),
             DeclareLaunchArgument("use_rviz", default_value="false"),
             DeclareLaunchArgument(
                 "legacy_nav_validation", default_value="false",
@@ -305,17 +328,17 @@ def generate_launch_description() -> LaunchDescription:
             gazebo,
             # RSP 紧随 Gazebo：它只发 URDF 静态 TF，不依赖任何运行时数据，越早越好。
             # 晚于两个 adapter 会让它们卡在等待 big_yaw_link 的状态（见上方注释）。
-            TimerAction(period=4.0, actions=[robot_state_publisher]),
+            TimerAction(period=settings['launch_delays']['description'], actions=[robot_state_publisher]),
             # 传感器与定位要等 Gazebo 起好 /clock：use_sim_time 的节点在拿到第一个
             # /clock 之前时间恒为 0，此时启动的 TF 全部落在"过去"，容差判定会失败。
-            TimerAction(period=6.0, actions=[sensor_pipeline]),
-            TimerAction(period=8.0, actions=[localization]),
+            TimerAction(period=settings['launch_delays']['sensor'], actions=[sensor_pipeline]),
+            TimerAction(period=settings['launch_delays']['localization'], actions=[localization]),
             # cmd_vel_adapter 要等 pose_adapter 发出 fake_yaw_base->big_yaw_link，
             # 否则它会在 TF 不可用时持续输出零速并刷 tf_unavailable 诊断。
             # sim_chassis_executor 与它同档启动：它订阅 adapter 的输出，且只依赖
             # /sim/joint_states（Gazebo 起来就有），不需要更晚。
-            TimerAction(period=12.0, actions=[cmd_vel_adapter, safety_gate, chassis_executor]),
+            TimerAction(period=settings['launch_delays']['execution'], actions=[cmd_vel_adapter, safety_gate, chassis_executor]),
             # Nav2 lifecycle 要等 Point-LIO 出第一帧 odom，否则 costmap 激活时查不到 TF。
-            TimerAction(period=16.0, actions=[navigation]),
+            TimerAction(period=settings['launch_delays']['navigation'], actions=[navigation]),
         ]
     )

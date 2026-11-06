@@ -24,7 +24,6 @@ sim_cloud_adapter 仍须写一个正的 ``time`` 以使 Point-LIO 走 given_offs
     ros2 run sentry_simulation verify_timestamp_alignment --ros-args -p use_sim_time:=true
 """
 
-import bisect
 import math
 import statistics
 import sys
@@ -39,6 +38,7 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import PointCloud2
 from sentry_simulation.ground_truth_guard import GroundTruthGuard
+from sentry_simulation.stamp_matching import match_stamps, matching_failures
 from sentry_simulation.timestamp_alignment import (
     has_material_nonzero_time_shift,
     rms_reduction_ratio,
@@ -229,60 +229,32 @@ class TimestampAlignmentVerifier(Node):
     def _nearest_stamp_delta(
         left: list[dict], right: list[dict], max_pair_gap_s: float
     ) -> dict:
-        """只统计两侧都观察到的同一 header，不能把 Best Effort 丢帧配到邻帧。"""
-        if not left or not right:
-            return {"paired": 0}
-        right_stamps = sorted(record["stamp_ns"] for record in right)
-        deltas = []
-        for record in left:
-            index = bisect.bisect_left(right_stamps, record["stamp_ns"])
-            candidates = [item for item in (index - 1, index) if 0 <= item < len(right_stamps)]
-            if candidates:
-                closest = min(candidates, key=lambda item: abs(right_stamps[item] - record["stamp_ns"]))
-                delta_s = _seconds(record["stamp_ns"] - right_stamps[closest])
-                if abs(delta_s) <= max_pair_gap_s:
-                    deltas.append(delta_s)
-        if not deltas:
-            return {"paired": 0}
-        return {
-            "paired": len(deltas),
-            "median_s": statistics.median(deltas),
-            "p95_abs_s": _percentile([abs(value) for value in deltas], 0.95),
-        }
+        """Keep every observed downstream sample, including bad/ambiguous matches."""
+        stats, pairs = match_stamps(
+            [r["stamp_ns"] for r in left], [r["stamp_ns"] for r in right], max_pair_gap_s)
+        deltas = [pair[2] for pair in pairs]
+        if deltas:
+            stats.update(median_s=statistics.median(deltas),
+                         p95_abs_s=_percentile([abs(v) for v in deltas], .95))
+        return stats
 
     def _cloud_to_lio_end_stamp(self) -> dict:
-        cloud = [record for record in self.records["cloud"] if record["time_max_s"] is not None]
+        all_cloud = self.records["cloud"]
+        cloud = [r for r in all_cloud if r["time_max_s"] is not None
+                 and math.isfinite(r["time_max_s"]) and r["time_max_s"] >= 0]
         lio = self.records["lio_raw"]
-        if not cloud or not lio:
-            return {"paired": 0}
-        expected = sorted(
-            (record["stamp_ns"] + round(record["time_max_s"] * 1_000_000_000), record)
-            for record in cloud
-        )
-        expected_stamps = [item[0] for item in expected]
-        end_errors = []
-        lio_minus_header = []
-        for record in lio:
-            index = bisect.bisect_left(expected_stamps, record["stamp_ns"])
-            candidates = [item for item in (index - 1, index) if 0 <= item < len(expected_stamps)]
-            if not candidates:
-                continue
-            closest = min(candidates, key=lambda item: abs(expected_stamps[item] - record["stamp_ns"]))
-            expected_stamp, source = expected[closest]
-            end_error_s = _seconds(record["stamp_ns"] - expected_stamp)
-            if abs(end_error_s) > MAX_LIO_END_STAMP_ERROR_P95_S:
-                continue
-            end_errors.append(end_error_s)
-            lio_minus_header.append(_seconds(record["stamp_ns"] - source["stamp_ns"]))
-        if not end_errors:
-            return {"paired": 0}
-        return {
-            "paired": len(end_errors),
-            "end_error_median_s": statistics.median(end_errors),
-            "end_error_p95_abs_s": _percentile([abs(value) for value in end_errors], 0.95),
-            "lio_minus_cloud_header_median_s": statistics.median(lio_minus_header),
-            "lio_minus_cloud_header_p95_s": _percentile(lio_minus_header, 0.95),
-        }
+        expected = [r["stamp_ns"] + round(r["time_max_s"] * 1_000_000_000) for r in cloud]
+        stats, pairs = match_stamps([r["stamp_ns"] for r in lio], expected,
+                                   MAX_LIO_END_STAMP_ERROR_P95_S)
+        stats['invalid_cloud_time'] = len(all_cloud) - len(cloud)
+        errors = [pair[2] for pair in pairs]
+        offsets = [_seconds(lio[i]["stamp_ns"] - cloud[j]["stamp_ns"]) for i, j, _ in pairs]
+        if errors:
+            stats.update(end_error_median_s=statistics.median(errors),
+                         end_error_p95_abs_s=_percentile([abs(v) for v in errors], .95),
+                         lio_minus_cloud_header_median_s=statistics.median(offsets),
+                         lio_minus_cloud_header_p95_s=_percentile(offsets, .95))
+        return stats
 
     def _trajectory_scan(self, stream_name: str):
         if self.command_start_ns is None or self.command_stop_ns is None:
@@ -350,6 +322,9 @@ def _print_summary(summary: dict, gt_guard: GroundTruthGuard) -> None:
         f"末端戳误差 P95={cloud_to_lio.get('end_error_p95_abs_s', float('nan')):.6f} s，"
         f"LIO-cloud header P95={cloud_to_lio.get('lio_minus_cloud_header_p95_s', float('nan')):.6f} s"
     )
+    for name in ("adapter_stamp", "cloud_to_lio", "lio_to_odom_stamp"):
+        stats = summary[name]
+        print(f"  {name} 样本核算：{stats}")
     lio_to_odom = summary["lio_to_odom_stamp"]
     print(
         "  LIO -> /odom："
@@ -379,6 +354,13 @@ def _check(summary: dict, gt_guard: GroundTruthGuard) -> list[str]:
             f"原始 cloud header 到达年龄 P95={raw_age['p95_s']:.3f} s，"
             f"超过 {MAX_RAW_CLOUD_AGE_P95_S:.3f} s"
         )
+
+    for name in ("adapter_stamp", "cloud_to_lio", "lio_to_odom_stamp"):
+        stats = summary[name]
+        for issue in matching_failures(stats):
+            failures.append(f"{name}: {issue}")
+        if stats.get('invalid_cloud_time', 0):
+            failures.append(f"{name}: missing/nonfinite point time")
 
     adapter_stamp = summary["adapter_stamp"]
     if adapter_stamp["paired"] < MIN_STAMP_PAIRS:

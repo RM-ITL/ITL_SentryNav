@@ -9,17 +9,20 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from sentry_config import resolve
+from sentry_config.launch import execution_launch_parameters
 
 
 def generate_launch_description() -> LaunchDescription:
+    tuning = resolve("standalone_frame")
     args = [
         DeclareLaunchArgument("use_sim_time", default_value="false"),
         DeclareLaunchArgument("source_frame", default_value="fake_yaw_base"),
         DeclareLaunchArgument("target_frame", default_value="big_yaw_link"),
-        DeclareLaunchArgument("cmd_vel_timeout_s", default_value="0.5"),
-        DeclareLaunchArgument("spin_timeout_s", default_value="0.2"),
-        DeclareLaunchArgument("tf_timeout_s", default_value="0.5"),
-        DeclareLaunchArgument("publish_rate_hz", default_value="50.0"),
+        DeclareLaunchArgument("cmd_vel_timeout_s", default_value=tuning.text("execution.command_timeout_s")),
+        DeclareLaunchArgument("spin_timeout_s", default_value=tuning.text("execution.adapter.spin_timeout_s")),
+        DeclareLaunchArgument("tf_timeout_s", default_value=tuning.text("execution.adapter.tf_timeout_s")),
+        DeclareLaunchArgument("publish_rate_hz", default_value=tuning.text("execution.adapter.publish_rate_hz")),
         DeclareLaunchArgument(
             "output_cmd_vel_topic",
             default_value="/cmd_vel",
@@ -32,17 +35,7 @@ def generate_launch_description() -> LaunchDescription:
         executable="cmd_vel_adapter_node",
         name="cmd_vel_adapter",
         output="screen",
-        parameters=[
-            {
-                "use_sim_time": LaunchConfiguration("use_sim_time"),
-                "source_frame": LaunchConfiguration("source_frame"),
-                "target_frame": LaunchConfiguration("target_frame"),
-                "cmd_vel_timeout_s": LaunchConfiguration("cmd_vel_timeout_s"),
-                "spin_timeout_s": LaunchConfiguration("spin_timeout_s"),
-                "tf_timeout_s": LaunchConfiguration("tf_timeout_s"),
-                "publish_rate_hz": LaunchConfiguration("publish_rate_hz"),
-            }
-        ],
+        parameters=[execution_launch_parameters("adapter", tuning)],
         remappings=[("cmd_vel", LaunchConfiguration("output_cmd_vel_topic"))],
     )
 

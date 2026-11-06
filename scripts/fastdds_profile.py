@@ -9,7 +9,7 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 NAMESPACE = 'http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles'
-TEMPLATE = Path(__file__).resolve().parents[1]/'src/sentry_bringup/config/fastdds_unicast.xml'
+TEMPLATE = Path(__file__).resolve().parents[1]/'config/communication/dds/fastdds_unicast.xml'
 ET.register_namespace('', NAMESPACE)
 
 

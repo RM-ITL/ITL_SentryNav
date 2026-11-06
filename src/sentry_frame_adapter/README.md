@@ -46,3 +46,8 @@ Nav2 的 `angular.z` 被丢弃，自旋仅来自 `/cmd_spin`。命令或 TF 过�
 使用真实节点验证地形断流、冻结、未来戳、错误 frame、恢复和末级限速。
 本包不实现串口协议、舵轮运动学、轮组控制、速度平滑或定位。
 完整运行命令见项目 `docs/guide/`。
+
+`safety_gate.enabled` 是构造期只读参数：通过启动参数选择模式，运行时 set_parameter 会明确拒绝。
+`startup_inhibit` 仍支持运行时解除/设置，并继续受全部其它门禁约束。独立 PTY 验证通过重启其自有
+节点选择旁通，检查整个窗口的 BYPASS 位；`verify_safety_chain.py --profile first_trial` 使用
+0.2 s 命令超时与零自旋许可。该变化没有新增生产热旁通路径。

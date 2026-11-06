@@ -1,0 +1,23 @@
+# 首轮与 legacy validation 共用的初始工作点；下一次准备按本次 YAML 采用。
+extends: competition
+values:
+  execution:
+    gate:
+      # 末级平移模长，m/s；不是逐轴限速。
+      max_planar_speed_mps: 0.35
+      # 独立自旋限幅，rad/s；当前默认 0，可在启动前配置。
+      max_angular_speed_radps: 0.0
+  navigation:
+    validation:
+      # MPPI 每轴速度上限，m/s；vx_min 派生为负值。
+      controller_axis_speed_mps: 0.35
+      # MPPI 角速度，rad/s；不改变 adapter 丢弃 angular.z、另由 /cmd_spin 汇入的接线。
+      angular_speed_radps: 0.0
+      # XY 到点容差，m；不等于实车精确到点保证。
+      xy_goal_tolerance_m: 0.10
+      # yaw 容差，rad；当前 XY-only goal checker 只按 XY 判断。
+      yaw_goal_tolerance_rad: 6.30
+      # 进展检查所需位移，m；不是到点容差。
+      progress_radius_m: 0.05
+      # 进展检查窗口，秒；不是整次任务超时。
+      progress_timeout_s: 10.0

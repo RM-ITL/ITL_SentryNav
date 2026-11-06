@@ -1,0 +1,18 @@
+"/sentry_bridge":
+  "ros__parameters":
+    "baudrate": 115200
+    "chassis_tx_rate_hz": 50.0
+    "cmd_vel_timeout_s": 0.2
+    "decision_default_permit": false
+    "decision_timeout_s": 0.5
+    "decision_tx_rate_hz": 20.0
+    "device_name": "/dev/gimbal"
+    "gimbal_cmd_timeout_s": 0.2
+    "gimbal_rate_hz": 100.0
+    "gimbal_tx_rate_hz": 100.0
+    "mock_serial": true
+    "publish_gimbal_frame_feedback": true
+    "shoot_state_timeout_s": 0.5
+    "status_rate_hz": 20.0
+    "uplink_timeout_s": 0.5
+    "use_serial": false

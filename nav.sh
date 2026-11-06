@@ -93,6 +93,8 @@ ITL_SentryNav 工作流
   migrate [--dry-run]               检查连接、同步代码、核验依赖并编译
   build/migrate 可选: --packages-up-to <包...> 或 --packages-select <包...>
   --packages-up-to 包含工作区依赖；--packages-select 用于已有依赖安装的增量构建。
+  同步/构建拒绝运行中的工作区，不自动停栈；同步或失败后保留维护标记。
+  部分包构建不清标记；完整默认 build 与配置检查成功后才允许 first-trial。
 
 机器配置（上述命令与地图命令可用）:
   --machine <名称或JSON路径>        默认 config/machines/nuc.json
@@ -106,6 +108,7 @@ ITL_SentryNav 工作流
   record --mode <mapping|navigation> --label <标签> [录制选项]
   first-trial <mapping|navigation> --world <trial_新图名> --robot-radius <米>
   first-trial 的 --dry-run 显示最终配置；半径必须显式提供并有车辆包络依据。
+  first-trial --config <tuning.yaml> 显式选数据；仍由安装编译器冻结并执行原安全检查。
   先开录包，再启动业务；录包 READY 且业务预检通过后按现场流程操作。
 
 二维地图管理:
@@ -126,6 +129,14 @@ ITL_SentryNav 工作流
   可选 --dds-peer <IPv4> 或 --dds-profile <持久XML路径>
 
 检查:
+  params show|explain|diff|check      tuning.yaml 参数、说明、来源与源/安装检查（不连接 ROS）
+  params generate                   从 tuning.yaml 生成首轮 Nav2 覆盖；不修改运行中节点
+  params convert --legacy-root <目录> --output <文件>  显式离线转换旧配置，不覆盖目标
+  params plan --entry <入口>          固定入口计划；--installed 查安装态，--output 写新产物
+  params explain --plan <目录>       解释固定计划；--role/--node/--parameter 定位原生参数
+  params plan|explain --format text  显式人类摘要；旧默认 JSON 和 --json 保留
+  params compare --plan <目录>       离线核对参数证据；匹配不等于安全放行
+  params capture --plan <目录>       显式有界采集；不设置参数或解除保持
   config-check --check [--installed]  类型、范围、共享参数、几何与安装一致性
   analyze-nav <实验目录> --output <新目录> [--window 开始:结束]  只读导航时间线与空间分析
   evidence check <实验目录> [--mode navigation] [--output <新报告>]

@@ -1,0 +1,68 @@
+# 唯一人工维护源；由资源清单合成为 Nav2 完整参数，勿修改生成物。
+controller_server:
+  ros__parameters:
+    odom_topic: odom
+    controller_frequency: 30.0
+    min_x_velocity_threshold: 0.001
+    min_y_velocity_threshold: 0.001
+    min_theta_velocity_threshold: 0.001
+    progress_checker_plugin: progress_checker
+    goal_checker_plugins:
+    - general_goal_checker
+    controller_plugins:
+    - FollowPath
+    progress_checker:
+      plugin: nav2_controller::SimpleProgressChecker
+      required_movement_radius: 0.5
+      movement_time_allowance: 10.0
+    general_goal_checker:
+      plugin: nav2_controller::SimpleGoalChecker
+      xy_goal_tolerance: 0.15
+      yaw_goal_tolerance: 6.3
+      stateful: true
+    FollowPath:
+      plugin: nav2_mppi_controller::MPPIController
+      iteration_count: 3
+      batch_size: 500
+      time_steps: 40
+      model_dt: 0.05
+      vx_max: 1.5
+      vx_min: -0.5
+      vy_max: 0.8
+      wz_max: 0.0
+      # MPPI 采样温度，正数；影响轨迹权重分布。修改本源、生成并重建后冷启动，未认证热更新。
+      temperature: 0.3
+      gamma: 0.015
+      motion_model: Omni
+      transform_tolerance: 0.2
+      critics:
+      - ConstraintCritic
+      - GoalCritic
+      - PathAlignCritic
+      - PathFollowCritic
+      - ObstaclesCritic
+      ConstraintCritic:
+        cost_power: 1
+        cost_weight: 4.0
+      GoalCritic:
+        cost_power: 1
+        cost_weight: 5.0
+        threshold_to_consider: 1.5
+      PathAlignCritic:
+        cost_power: 1
+        cost_weight: 10.0
+        threshold_to_consider: 0.5
+      PathFollowCritic:
+        cost_power: 1
+        cost_weight: 5.0
+        threshold_to_consider: 1.5
+      # 仅列已使用 critic。插件/名单是实现选择，不是一般数值调优；不要添加 1.1.20 未读取的 cost_weight。
+      ObstaclesCritic:
+        cost_power: 1
+        # 障碍远离项权重，非负；与 costmap 膨胀和 critic 自身距离尺度不是同一个参数。
+        repulsion_weight: 1.5
+        critical_weight: 20.0
+        consider_footprint: false
+        collision_cost: 100000.0
+        collision_margin_distance: 0.1
+        near_goal_distance: 0.3

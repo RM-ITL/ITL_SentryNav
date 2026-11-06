@@ -8,6 +8,7 @@ import time
 from dataclasses import dataclass
 
 import rclpy
+from sentry_simulation.command_rate import CommandRate
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 from rclpy.qos import qos_profile_sensor_data
@@ -143,10 +144,13 @@ class GimbalVerifier:
     def spin_for(
         self, duration_s: float, yaw: float, cmd: tuple[float, float] | None = None
     ) -> None:
+        if not hasattr(self, "command_rate"):
+            self.command_rate = CommandRate(COMMAND_RATE_HZ)
         period = 1.0 / COMMAND_RATE_HZ
         deadline = time.monotonic() + duration_s
         while time.monotonic() < deadline:
-            self._publish(yaw, cmd)
+            if self.command_rate.due(time.monotonic()):
+                self._publish(yaw, cmd)
             rclpy.spin_once(self.node, timeout_sec=period)
             self._update_tf()
 

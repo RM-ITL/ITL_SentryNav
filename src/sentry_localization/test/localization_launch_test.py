@@ -21,6 +21,9 @@ def _load_localization_module():
 
 
 def _as_string(value, context):
+    if hasattr(value, 'evaluate'):
+        result=value.evaluate(context)
+        return str(result).lower() if isinstance(result,bool) else str(result)
     if isinstance(value, tuple):
         return perform_substitutions(context, list(value))
     if hasattr(value, "perform"):
@@ -87,8 +90,7 @@ def test_mid360_quality_rule_default_and_overrides_reach_point_lio():
         dictionaries = [p for p in node._Node__parameters if hasattr(p, "items")]
         params = evaluate_parameters(context, dictionaries)
         assert params[-1]["preprocess.mid360_tag_filter"] == policy
-    config = yaml.safe_load((Path(__file__).parents[1] / "config" /
-                             "point_lio_mid360.yaml").read_text())
+    config = yaml.safe_load((Path(__file__).parents[3] / 'config/localization/point_lio_mid360.yaml').read_text())
     assert config["/**"]["ros__parameters"]["preprocess"]["mid360_tag_filter"] == "strict"
 
 
@@ -178,7 +180,7 @@ def test_point_lio_exposes_gyro_bias_ab_switch_without_changing_default():
 
     # 3) 生产 yaml 默认关闭。
     config = yaml.safe_load(
-        (Path(__file__).parents[1] / "config" / "point_lio_mid360.yaml").read_text(
+        (Path(__file__).parents[3] / 'config/localization/point_lio_mid360.yaml').read_text(
             encoding="utf-8"
         )
     )
@@ -250,43 +252,24 @@ def test_pose_adapter_node_default_matches_nav2_odom_contract():
     assert "/localization/odom" not in node_header.read_text(encoding="utf-8")
 
 
-def test_point_lio_consumes_normalized_mid360_imu():
-    package_dir = Path(__file__).parents[1]
-    config = yaml.safe_load(
-        (package_dir / "config" / "point_lio_mid360.yaml").read_text(
-            encoding="utf-8"
-        )
-    )
+def _point_lio_config():
+    path = Path(__file__).parents[3] / 'config/localization/point_lio_mid360.yaml'
+    return yaml.safe_load(path.read_text(encoding='utf-8'))
 
-    assert config["/**"]["ros__parameters"]["common"]["imu_topic"] == (
-        "/sensor/mid360/imu"
-    )
+
+def test_point_lio_consumes_normalized_mid360_imu():
+    assert _point_lio_config()['/**']['ros__parameters']['common']['imu_topic'] == '/sensor/mid360/imu'
 
 
 def test_point_lio_gravity_matches_odom_vertical_and_livox_acceleration_units():
-    package_dir = Path(__file__).parents[1]
-    config = yaml.safe_load(
-        (package_dir / "config" / "point_lio_mid360.yaml").read_text(
-            encoding="utf-8"
-        )
-    )
-    mapping = config["/**"]["ros__parameters"]["mapping"]
-
-    assert mapping["acc_norm"] == 1.0
-    assert mapping["gravity"] == [0.0, 0.0, -9.81]
-    assert mapping["gravity_init"] == [0.0, 0.0, -9.81]
+    mapping = _point_lio_config()['/**']['ros__parameters']['mapping']
+    assert mapping['acc_norm'] == 1.0
+    assert mapping['gravity'] == [0.0, 0.0, -9.81]
+    assert mapping['gravity_init'] == [0.0, 0.0, -9.81]
 
 
 def test_point_lio_production_config_disables_unbounded_pcd_accumulation():
-    package_dir = Path(__file__).parents[1]
-    config = yaml.safe_load(
-        (package_dir / "config" / "point_lio_mid360.yaml").read_text(
-            encoding="utf-8"
-        )
-    )
-    pcd_save = config["/**"]["ros__parameters"]["pcd_save"]
-
-    assert pcd_save["pcd_save_en"] is False
+    assert _point_lio_config()['/**']['ros__parameters']['pcd_save']['pcd_save_en'] is False
 
 
 def test_localization_defaults_to_lio_only_and_wall_clock():
@@ -382,18 +365,16 @@ def test_relocalization_does_not_block_forever_on_missing_tf():
 
 
 def test_localization_launch_passes_gicp_quality_gates():
-    # 门控参数必须在 launch 侧显式给出，否则现场只会拿到节点内默认值，
-    # 改门控要重新编译而不是改 launch。
-    text = (Path(__file__).parents[1] / "launch" / "localization.launch.py").read_text(
-        encoding="utf-8"
-    )
-
-    for key in (
-        "max_correction_translation",
-        "max_correction_rotation",
-        "registration_timeout",
-    ):
-        assert key in text, key
+    # Evaluate actual launch parameters; defaults now come from project config, not literals.
+    context = LaunchContext()
+    entities = _load_localization_module().generate_launch_description().entities
+    node = _nodes_by_executable(entities, "small_gicp_relocalization_node", context)[0]
+    parameters = evaluate_parameters(context, node._Node__parameters)[0]
+    expected = dict(max_correction_translation=1.0, max_correction_rotation=0.5,
+                    registration_timeout=3.0, registration_rate_hz=2.0,
+                    transform_publish_rate_hz=20.0, max_iterations=10, num_neighbors=10)
+    for key, value in expected.items():
+        assert parameters[key] == value and type(parameters[key]) is type(value)
 
 
 def test_point_lio_fork_does_not_index_into_reserved_only_vectors():
@@ -476,13 +457,13 @@ def test_acc_norm_matches_each_profiles_imu_acceleration_unit():
     这条测试存在的理由是它**不需要跑 Gazebo**：运行时判据
     `verify_gimbal_decoupling` 也锁了尺度，但那要起全链且只在非零云台下才失败。
     """
-    config_dir = Path(__file__).parents[1] / "config"
+    root = Path(__file__).parents[3]
     expected = {
-        "point_lio_mid360.yaml": 1.0,
-        "point_lio_mid360_simulation.yaml": 9.81,
+        'config/localization/point_lio_mid360.yaml': 1.0,
+        'src/sentry_localization/config/point_lio_mid360_simulation.yaml': 9.81,
     }
     for name, want in expected.items():
-        path = config_dir / name
+        path = root / name
         assert path.exists(), f"缺少 profile {name}"
         loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
         # Point-LIO 的 yaml 是 <node_name>/ros__parameters 结构，逐层找 mapping.acc_norm。

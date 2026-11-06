@@ -23,8 +23,8 @@ from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 OUT = None
 ROOT = Path(__file__).resolve().parents[3]
 TERRAIN = ROOT / "src/sentry_localization/config/mapping_terrain.yaml"
-PROJECTION = ROOT / "src/sentry_localization/config/mapping_projection.yaml"
-SLAM = ROOT / "src/sentry_localization/config/slam_toolbox_lio_mapping.yaml"
+PROJECTION = ROOT / 'config/localization/mapping/projection.yaml'
+SLAM = ROOT / 'config/localization/mapping/slam_toolbox.yaml'
 FIELDS = [PointField(name=n, offset=i*4, datatype=PointField.FLOAT32, count=1)
           for i, n in enumerate(("x", "y", "z", "intensity"))]
 
@@ -302,7 +302,7 @@ def test_point_lio_initialization_counts_only_new_imu(runtime):
     imu_pub = rt.publisher(Imu, "/livox/imu_init_test")
     lidar_pub = rt.publisher(CustomMsg, "/livox/lidar_init_test")
     rt.start("point_lio", "pointlio_mapping", "point_lio",
-             ROOT/"src/sentry_localization/config/point_lio_mid360.yaml", (
+             ROOT/'config/localization/point_lio_mid360.yaml', (
              "-p", "common.imu_topic:=/livox/imu_init_test",
              "-p", "common.lid_topic:=/livox/lidar_init_test"))
     deadline = time.monotonic()+8

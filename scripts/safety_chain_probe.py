@@ -16,7 +16,7 @@ import uuid
 SCENARIOS = ('sensor_dropout', 'localization_dropout', 'localization_fault',
              'terrain_dropout', 'terrain_ext_dropout', 'bridge_dropout', 'bridge_latch',
              'command_timeout', 'tf_timeout', 'nonfinite', 'adapter_exit', 'gate_exit',
-             'startup_inhibit', 'nonfinite_bypass')
+             'startup_inhibit', 'nonfinite_bypass', 'sensor_dropout_bypass')
 
 
 def magnitude(row):
@@ -37,8 +37,10 @@ def analyze(records, event):
         if len(before) < 4 or not all(.05 < magnitude(row) < 1. for row in before):
             errors.append(channel + ': no sustained nonzero baseline')
         stopped = [row for row in rows if inject + event['deadline'] <= row['t'] <= end]
-        if len(stopped) < 4 or not all(magnitude(row) <= 1e-6 for row in stopped):
-            errors.append(channel + ': did not remain zero after timeout budget')
+        bypass_motion = event['scenario'] == 'sensor_dropout_bypass'
+        valid = (lambda row: .05 < magnitude(row) < 1.) if bypass_motion else (lambda row: magnitude(row) <= 1e-6)
+        if len(stopped) < 4 or not all(valid(row) for row in stopped):
+            errors.append(channel + ': unexpected output during fault window')
         fault = [row for row in rows if inject <= row['t'] <= end]
         first_zero = next((row['t'] for i, row in enumerate(fault)
                            if all(magnitude(later) <= 1e-6 for later in fault[i:])), None)
@@ -52,6 +54,12 @@ def analyze(records, event):
             metrics[channel + '_recovery_delay_s'] = delay
             if delay < event['minimum_hold']:
                 errors.append(channel + ': recovery bypassed configured hold')
+    bypass = event['scenario'].endswith('_bypass')
+    mode_states = [row for row in records['gate_state'] if inject - .35 <= row['t'] <= recovered]
+    if len(mode_states) < 4 or any(bool(row['flags'] & 512) != bypass for row in mode_states):
+        errors.append('gate state did not remain in the required ' + ('BYPASS' if bypass else 'normal') + ' mode')
+    metrics['mode_samples'] = len(mode_states)
+    metrics['bypass_samples'] = sum(bool(row['flags'] & 512) for row in mode_states)
     expected_flag = event.get('gate_flag', 0)
     if expected_flag:
         states = [row for row in records['gate_state'] if inject + event['deadline'] <= row['t'] <= end]
@@ -64,7 +72,7 @@ def analyze(records, event):
 
 
 class Harness:
-    def __init__(self, workspace, output, domain):
+    def __init__(self, workspace, output, domain, profile="diagnostic", child_env=None):
         # Imports happen after argument parsing; --help does not initialize ROS.
         os.environ['ROS_LOCALHOST_ONLY'] = '1'
         os.environ['ROS_DOMAIN_ID'] = str(domain)
@@ -78,6 +86,7 @@ class Harness:
         from std_srvs.srv import Trigger
         from tf2_ros import TransformBroadcaster
 
+        self.child_env = child_env or {}
         self.workspace, self.output = Path(workspace).resolve(), Path(output)
         self.rclpy, self.types = rclpy, (TransformStamped, Twist, PointCloud2, SensorHealth, Float64)
         self.State, self.GetParameters, self.SetParameters, self.Trigger = HealthState, GetParameters, SetParameters, Trigger
@@ -85,6 +94,11 @@ class Harness:
         self.namespace = '/safety_probe_' + uuid.uuid4().hex[:10]
         self.children, self.logs, self.subscriptions = {}, [], []
         self.process_history = []
+        self.gate_enabled = True
+        self.profile = profile
+        from params import ConfigRepository
+        self.tuning = ConfigRepository(self.workspace / 'install/sentry_config/share/sentry_config/config').resolve(
+            'first_trial') if profile == 'first_trial' else None
         self.parameter_clients = {}
         self.master = self.slave = self.node = None
         self.records = {name: [] for name in ('adapter', 'gate', 'wire', 'adapter_state', 'gate_state', 'bridge_state')}
@@ -156,18 +170,33 @@ class Harness:
             'adapter': ['-r', 'cmd_vel:=cmd_vel_gated', '-r', 'sentry_frame_adapter/status:=frame_status'],
             'gate': ['-r', 'cmd_vel_in:=cmd_vel_gated', '-r', 'cmd_vel_out:=cmd_vel',
                      '-r', 'safety_gate/status:=gate_status', '-p', 'require_bridge_status:=true',
-                     '-p', 'require_terrain:=true', '-p', 'startup_inhibit:=true',
-                     '-p', 'max_planar_speed_mps:=0.35', '-p', 'max_angular_speed_radps:=0.4'],
+                     '-p', 'require_terrain:=true', '-p', 'startup_inhibit:=true'],
             'bridge': ['-p', 'use_serial:=true', '-p', 'mock_serial:=false', '-p', 'device_name:=' + self.device,
                        '-r', 'sentry_bridge/status:=bridge_status'],
         }[role]
+        if role == 'gate':
+            extra += ['-p', 'enabled:=' + str(self.gate_enabled).lower()]
+        if self.tuning is not None:
+            extra += [argument for name, value in self.tuning.node_parameters(role).items()
+                      for argument in ('-p', f'{name}:={value}')]
+        elif role == 'gate':
+            # Diagnostic fixture intentionally permits spin; this is not a production profile.
+            extra += ['-p', 'max_planar_speed_mps:=0.35', '-p', 'max_angular_speed_radps:=0.4']
         log = (self.output / (role + '_' + str(len(self.logs)) + '.log')).open('w')
         self.logs.append(log)
         command = [str(self.prefixes[package] / 'lib' / package / executable), '--ros-args',
                    '-r', '__ns:=' + self.namespace, '-r', '__node:=' + role, *extra]
-        self.children[role] = subprocess.Popen(command, stdout=log, stderr=log, start_new_session=True)
+        self.children[role] = subprocess.Popen(command, stdout=log, stderr=log, start_new_session=True,
+                                               env=self.child_env.get(role))
         self.process_history.append({'role': role, 'pid': self.children[role].pid,
                                      'command': command, 'started': self.t()})
+
+    def configure_gate_mode(self, enabled):
+        if enabled != self.gate_enabled:
+            self.stop('gate')
+            self.gate_enabled = enabled
+            self.spawn('gate')
+            self.pump(.3)
 
     def stop(self, role):
         child = self.children[role]
@@ -301,8 +330,9 @@ class Harness:
         self.pump(.5)
         expected = (.2 * math.cos(.7) + .1 * math.sin(.7), -.2 * math.sin(.7) + .1 * math.cos(.7), .3)
         for channel in ('adapter', 'gate', 'wire'):
+            values = expected if channel == 'adapter' or self.profile != 'first_trial' else (*expected[:2], 0.)
             actual = self.latest(channel)
-            if not actual or any(abs(actual[name]-value) > 1e-4 for name, value in zip(('vx', 'vy', 'wz'), expected)):
+            if not actual or any(abs(actual[name]-value) > 1e-4 for name, value in zip(('vx', 'vy', 'wz'), values)):
                 raise RuntimeError('Unexpected rotation/spin at ' + channel + ': ' + repr(actual))
 
     def close(self):
@@ -329,8 +359,8 @@ class Harness:
 def run_scenario(harness, name, parameters):
     h, S = harness, harness.State
     h.reset_controls()
+    h.configure_gate_mode(not name.endswith('_bypass'))
     h.set_gate('startup_inhibit', False)
-    h.set_gate('enabled', name != 'nonfinite_bypass')
     h.baseline()
     gate, adapter, bridge = (parameters[role] for role in ('gate', 'adapter', 'bridge'))
     budget = gate['health_timeout_s']
@@ -341,7 +371,7 @@ def run_scenario(harness, name, parameters):
         'terrain_ext_dropout': {'terrain_ext': False}, 'bridge_dropout': {'lower': False},
         'bridge_latch': {'lower_flags': 1}, 'command_timeout': {'command': False},
         'tf_timeout': {'transform': False}, 'nonfinite': {'nonfinite': True},
-        'nonfinite_bypass': {'nonfinite': True},
+        'nonfinite_bypass': {'nonfinite': True}, 'sensor_dropout_bypass': {'sensor': False},
     }
     if name.startswith('terrain'):
         budget = gate['terrain_timeout_s']
@@ -360,8 +390,8 @@ def run_scenario(harness, name, parameters):
         budget, gate_flag = bridge['cmd_vel_timeout_s'], 0
     elif name == 'startup_inhibit':
         budget, gate_flag = .05, S.STARTUP_INHIBIT
-    event = {'scenario': name, 'injected': h.t(), 'deadline': budget + .2, 'gate_flag': gate_flag}
-    source_masks = {'sensor_dropout': S.SOURCE_SENSOR, 'localization_dropout': S.SOURCE_LOCALIZATION,
+    event = {'scenario': name, 'injected': h.t(), 'deadline': budget + .2, 'gate_flag': gate_flag, 'enabled': h.gate_enabled, 'profile': h.profile}
+    source_masks = {'sensor_dropout': S.SOURCE_SENSOR, 'sensor_dropout_bypass': S.SOURCE_SENSOR, 'localization_dropout': S.SOURCE_LOCALIZATION,
                     'localization_fault': S.SOURCE_LOCALIZATION, 'terrain_dropout': S.SOURCE_TERRAIN,
                     'terrain_ext_dropout': S.SOURCE_TERRAIN_EXT, 'bridge_dropout': S.SOURCE_BRIDGE,
                     'bridge_latch': S.SOURCE_BRIDGE, 'command_timeout': S.SOURCE_ADAPTER,
@@ -396,7 +426,7 @@ def run_scenario(harness, name, parameters):
             h.spawn('adapter')
         elif name == 'startup_inhibit':
             h.set_gate('startup_inhibit', False)
-    event['minimum_hold'] = 0. if name in ('startup_inhibit', 'gate_exit', 'nonfinite_bypass') else max(0., gate['recovery_hold_s'] - .06)
+    event['minimum_hold'] = 0. if name in ('startup_inhibit', 'gate_exit') or name.endswith('_bypass') else max(0., gate['recovery_hold_s'] - .06)
     h.until(lambda: .05 < magnitude(h.latest('gate')) < 1. and .05 < magnitude(h.latest('wire')) < 1.)
     h.pump(.25)
     event['recovered'] = h.t()

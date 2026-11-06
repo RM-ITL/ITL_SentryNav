@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 
 import pytest
+import yaml
 
 path = Path(__file__).parents[1] / 'scripts/check_runtime_readiness.py'
 spec = importlib.util.spec_from_file_location('readiness', path)
@@ -71,8 +72,61 @@ def valid_snapshot():
             '生命周期': {name: 3 for name in readiness.NAVIGATION_NODES + ('map_server',)}}
 
 
+# Fixed test inputs, independent of both today's operating YAML and the
+# mutated observed snapshot. Other health-state tests reuse this fixture module.
+FROZEN_PARAMETERS = valid_snapshot()['参数']
+FROZEN_MOUNT = {'xyz': [0.0, 0.0, 0.16], 'q': [math.sqrt(.5), -math.sqrt(.5), 0.0, 0.0]}
+FROZEN_SETTINGS = yaml.safe_load((Path(__file__).parent / 'fixtures/application_test.yaml').read_text())['readiness']
+evaluate_policy = readiness.evaluate
+
+
+def evaluate_fixture(snapshot, *args, **kwargs):
+    kwargs.setdefault('expected_parameters', copy.deepcopy(FROZEN_PARAMETERS))
+    kwargs.setdefault('settings', copy.deepcopy(FROZEN_SETTINGS))
+    kwargs.setdefault('expected_mount', copy.deepcopy(FROZEN_MOUNT))
+    return evaluate_policy(snapshot, *args, **kwargs)
+
+
+# Only this test-loaded script module is adapted; the production policy still
+# rejects absent frozen expectations/settings rather than inventing defaults.
+readiness.evaluate = evaluate_fixture
+
+
 def passing(snapshot, radius=.41):
     return all(check['通过'] for check in readiness.evaluate(snapshot, required_radius=radius))
+
+
+def test_readiness_cannot_derive_expectations_from_observed_parameters():
+    with pytest.raises(ValueError, match='requires frozen'):
+        evaluate_policy(valid_snapshot(), required_radius=.41)
+
+
+@pytest.mark.parametrize('limit', [.30, .60, 1.20])
+def test_runtime_parameter_match_uses_selected_limit_not_old_trial_constant(limit):
+    snapshot = valid_snapshot()
+    snapshot['参数']['safety_gate']['max_planar_speed_mps'] = limit
+    assert not passing(snapshot)  # still compared to independent old test expectation
+    expected = copy.deepcopy(FROZEN_PARAMETERS)
+    expected['safety_gate']['max_planar_speed_mps'] = limit
+    assert all(row['通过'] for row in evaluate_fixture(
+        snapshot, required_radius=.41, expected_parameters=expected))
+    snapshot['参数']['safety_gate']['enabled'] = False
+    expected['safety_gate']['enabled'] = False
+    assert not all(row['通过'] for row in evaluate_fixture(
+        snapshot, required_radius=.41, expected_parameters=expected))
+
+
+@pytest.mark.parametrize('budget,passed', [(.3, False), (.6, True)])
+def test_stream_age_is_checked_against_the_frozen_test_budget(budget, passed):
+    snapshot = valid_snapshot()
+    snapshot['话题']['/terrain_map'].update(接收年龄=.4, 测量年龄=.4)
+    settings = copy.deepcopy(FROZEN_SETTINGS)
+    settings['topics']['/terrain_map'][1] = budget
+    rows = evaluate_fixture(snapshot, required_radius=.41, settings=settings)
+    assert all(row['通过'] for row in rows) is passed
+    snapshot['话题']['/terrain_map']['合法'] = False
+    assert not all(row['通过'] for row in evaluate_fixture(
+        snapshot, required_radius=.41, settings=settings))
 
 
 def test_waiting_for_first_goal_is_not_a_broken_tf_chain():

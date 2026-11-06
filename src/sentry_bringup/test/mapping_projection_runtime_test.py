@@ -30,7 +30,7 @@ def test_terrain_ground_is_rejected_despite_lio_vertical_origin(tmp_path, fake_z
     # terrain_map_ext 已落地，地面 z=0，intensity 是距地面高度。
     # Point-LIO 从 IMU 原点起算；inverted_520 静止时 fake_yaw_base.z=-0.40412。
     # 地面转换到 fake_yaw_base 后 z=+0.40412，不能再用该 z 代替离地高度。
-    config = Path(__file__).parents[2] / 'sentry_localization/config/mapping_projection.yaml'
+    config = Path(__file__).parents[3] / 'config/localization/mapping/projection.yaml'
     log = open(tmp_path / 'projection.log', 'w')
     process = None
     rclpy.init()
@@ -96,7 +96,7 @@ def test_terrain_ground_is_rejected_despite_lio_vertical_origin(tmp_path, fake_z
 
 def stationary_map_after_empty_scan(tmp_path, with_gate=True):
     """同一静止位姿，先输入空扫描再输入有效扫描；也可运行无过滤器的对照。"""
-    config = Path(__file__).parents[2] / 'sentry_localization/config/slam_toolbox_lio_mapping.yaml'
+    config = Path(__file__).parents[3] / 'config/localization/mapping/slam_toolbox.yaml'
     gate = Path(__file__).parents[2] / 'sentry_sensor_pipeline/scripts/mapping_scan_gate.py'
     processes = []
     logs = []

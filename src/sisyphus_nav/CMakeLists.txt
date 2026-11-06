@@ -10,10 +10,14 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
 # Do not install stale generated profiles, even when tests are disabled.
 add_custom_target(check_nav2_profiles ALL
-  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/compose_nav2_params.py --check
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/compose_nav2_params.py --check --sidecar-dir ${CMAKE_CURRENT_BINARY_DIR}/plan_provenance --snapshot-dir ${CMAKE_CURRENT_BINARY_DIR}/factory_sources
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../../scripts/params.py check
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
   COMMENT "Checking Nav2 profile sources against runtime YAML"
 )
+install(DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/plan_provenance/ DESTINATION share/${PROJECT_NAME}/config/provenance)
+install(DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/factory_sources/ DESTINATION share/${PROJECT_NAME}/factory_sources)
+install(FILES scripts/compose_nav2_params.py DESTINATION share/${PROJECT_NAME}/tools)
 
 
 add_executable(odom_bridge src/odom_bridge.cpp)
@@ -21,10 +25,9 @@ target_include_directories(odom_bridge PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 ament_target_dependencies(odom_bridge rclcpp nav_msgs geometry_msgs tf2_ros)
 install(TARGETS odom_bridge DESTINATION lib/${PROJECT_NAME})
 
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../scripts/install_config.cmake")
 install(DIRECTORY
   config
-  behavior_trees
-  rviz
   DESTINATION share/${PROJECT_NAME}
 )
 

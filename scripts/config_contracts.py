@@ -2,8 +2,6 @@
 """Check shared terrain, parameter types/bounds, frame contracts and installed assets."""
 
 import argparse
-import copy
-import importlib.util
 import json
 import math
 from pathlib import Path
@@ -13,9 +11,15 @@ import yaml
 
 from compose_geometry import check as check_geometry, load as load_geometry, values as geometry_values
 from map_validation import load_yaml_document
+from params import check as check_tuning
 
 WORKSPACE = Path(__file__).resolve().parents[1]
-TERRAIN_SOURCE = Path('src/sisyphus_nav/config_sources/terrain.yaml')
+sys.path.insert(0, str(WORKSPACE / 'src/sentry_config'))
+from sentry_config import nav2gen, localizationgen  # noqa: E402
+from sentry_config.plan import InputSnapshot  # noqa: E402
+from sentry_config.layout import load_layout  # noqa: E402
+from config_assets import inventory as config_inventory  # noqa: E402
+TERRAIN_SOURCE = Path('config/perception/terrain.yaml')
 MAPPING = Path('src/sentry_localization/config/mapping_terrain.yaml')
 NODES = ('loam_interface', 'terrain_analysis', 'terrain_analysis_ext')
 
@@ -37,25 +41,27 @@ def equal(left, right):
     return left == right
 
 
+def nav2_composition(workspace):
+    """Compose terrain_static from frozen factory fragments (single implementation)."""
+    snapshot = InputSnapshot()
+    nav2gen.freeze_fragments(snapshot, Path(workspace) / 'config')
+    sources = {fragment: nav2gen.source_identifier(fragment) for fragment in nav2gen.FRAGMENTS}
+    return nav2gen.compose(snapshot, 'terrain_static', sources=sources, identity='config_contracts')
+
+
 def mapping_parameters(workspace):
-    source = read(Path(workspace) / TERRAIN_SOURCE)
-    result = {}
-    for node in NODES:
-        parameters = copy.deepcopy(source[node]['ros__parameters'])
-        parameters['use_sim_time'] = False
-        result[node] = {'ros__parameters': parameters}
+    result, _ = nav2gen.derive_mapping_terrain(nav2_composition(workspace))
     return result
 
 
 def mapping_check(workspace, write=False):
     path = Path(workspace) / MAPPING
-    expected = mapping_parameters(workspace)
+    expected, output = nav2gen.derive_mapping_terrain(nav2_composition(workspace))
     if path.is_file() and equal(read(path), expected):
         return []
     if write:
         temporary = path.with_suffix('.yaml.tmp')
-        temporary.write_text('# Generated from sisyphus_nav/config_sources/terrain.yaml; edit the shared source.\n' +
-                             yaml.safe_dump(expected, sort_keys=False, allow_unicode=True))
+        temporary.write_bytes(output)
         temporary.replace(path)
         return []
     return [str(MAPPING)]
@@ -64,6 +70,7 @@ def mapping_check(workspace, write=False):
 def evaluate(workspace, installed=False, install_base=None):
     root = Path(workspace)
     checks = []
+    checks.extend(check_tuning(root, installed, install_base)['checks'])
 
     def check(name, passed, actual=None, expected=None, source=''):
         checks.append(dict(name=name, passed=bool(passed), actual=repr(actual), expected=repr(expected), source=source))
@@ -82,8 +89,13 @@ def evaluate(workspace, installed=False, install_base=None):
         valid = type(a) is float and type(b) is float and math.isfinite(a) and math.isfinite(b) and a < b
         check(name, valid, [a, b], low + ' < ' + high, source)
 
+    for asset in config_inventory(root):
+        check('config_owner.' + asset['source'], asset['exists'] and not asset['duplicate_source'],
+              source=asset['source'])
     check('mapping_shared_source', not mapping_check(root), source=str(TERRAIN_SOURCE))
-    check('geometry_generated_outputs', not check_geometry(root), source='src/sentry_description/config/geometry.yaml')
+    check('point_lio_simulation_shared_source', not localizationgen.check(root),
+          source='config/profiles/localization/point_lio_simulation.yaml')
+    check('geometry_generated_outputs', not check_geometry(root), source='config/robot/geometry.yaml')
     mapping = read(root / MAPPING)
     loam = mapping['loam_interface']['ros__parameters']
     for key, expected in {'base_frame': 'mid360_imu_ground_frame', 'lidar_frame': 'mid360_imu_level_frame',
@@ -110,7 +122,7 @@ def evaluate(workspace, installed=False, install_base=None):
     check('terrain.vehicle_height_shared', equal(local['vehicleHeight'], extended['vehicleHeight']),
           [local['vehicleHeight'], extended['vehicleHeight']], 'same metres above estimated ground', str(TERRAIN_SOURCE))
 
-    projection_path = Path('src/sentry_localization/config/mapping_projection.yaml')
+    projection_path = Path('config/localization/mapping/projection.yaml')
     projection = read(root / projection_path)['mapping_pointcloud_to_laserscan']['ros__parameters']
     for low, high in (('min_height', 'max_height'), ('min_intensity', 'max_intensity'),
                       ('range_min', 'range_max'), ('angle_min', 'angle_max')):
@@ -122,7 +134,7 @@ def evaluate(workspace, installed=False, install_base=None):
     check('projection.terrain_height', equal(projection['max_intensity'], local['vehicleHeight']),
           projection['max_intensity'], local['vehicleHeight'], str(projection_path))
 
-    lio_path = Path('src/sentry_localization/config/point_lio_mid360.yaml')
+    lio_path = Path('config/localization/point_lio_mid360.yaml')
     lio = read(root / lio_path)['/**']['ros__parameters']
     for key in ('filter_size_surf', 'filter_size_map'):
         number('lio.' + key, lio.get(key), minimum=0., strict_min=True, source='src/point_lio/src/laserMapping.cpp')
@@ -132,7 +144,7 @@ def evaluate(workspace, installed=False, install_base=None):
         number('lio.mapping.' + key, lio['mapping'].get(key), minimum=0., strict_min=True, source='src/point_lio/src/parameters.cpp')
     for name, expected in (('lid_topic', '/sensor/mid360/lidar'), ('imu_topic', '/sensor/mid360/imu')):
         check('lio.input.' + name, lio['common'].get(name) == expected, lio['common'].get(name), expected, str(lio_path))
-    for path in sorted((root / 'src/sentry_localization/config').glob('self_filter*.yaml')):
+    for path in sorted((root / 'config/perception').glob('self_filter*.yaml')):
         parameters = read(path)['/**']['ros__parameters']['preprocess']
         cylinders = parameters.get('self_filter_cylinders')
         valid = (isinstance(cylinders, list) and bool(cylinders) and len(cylinders) % 5 == 0 and
@@ -143,13 +155,14 @@ def evaluate(workspace, installed=False, install_base=None):
         check(path.name + '.enable', type(parameters.get('self_filter_enable')) is bool,
               parameters.get('self_filter_enable'), 'bool', str(path.relative_to(root)))
 
-    spec = importlib.util.spec_from_file_location('nav_config_composer', root / 'src/sisyphus_nav/scripts/compose_nav2_params.py')
-    composer = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(composer)
-    for profile, filename in composer.OUTPUTS.items():
-        expected, _ = composer.compose(profile)
+    snapshot = InputSnapshot()
+    nav2gen.freeze_fragments(snapshot, root / 'config')
+    sources = {fragment: nav2gen.source_identifier(fragment) for fragment in nav2gen.FRAGMENTS}
+    for profile, filename in nav2gen.OUTPUTS.items():
+        composition = nav2gen.compose(snapshot, profile, sources=sources, identity='config_contracts')
         current = read(root / 'src/sisyphus_nav/config' / filename)
-        check(filename + '.generated', equal(current, expected), source='src/sisyphus_nav/config_sources')
+        check(filename + '.generated', equal(current, composition.parameters),
+              source='config/resources.yaml#nav2_fragments')
         for node in ('local_costmap', 'global_costmap'):
             params = current[node][node]['ros__parameters']
             number(filename + '.' + node + '.resolution', params.get('resolution'), minimum=0., strict_min=True,
@@ -176,19 +189,26 @@ def evaluate(workspace, installed=False, install_base=None):
     for preset in geometry['presets']:
         derived = geometry_values(geometry, preset)
         number('geometry.' + preset + '.imu_height_m', derived['imu_height'], minimum=0., strict_min=True,
-               source='src/sentry_description/config/geometry.yaml')
+               source='config/robot/geometry.yaml')
     if installed:
-        assets = [MAPPING, projection_path, lio_path,
-                  Path('src/sentry_description/config/geometry.yaml'),
+        assets = [MAPPING,
+                  Path('src/sentry_localization/config/point_lio_mid360_simulation.yaml'),
                   Path('src/sentry_description/urdf/geometry.generated.xacro'),
                   Path('src/sentry_description/urdf/sentry.urdf.xacro')]
-        assets += [Path('src/sisyphus_nav/config') / name for name in composer.OUTPUTS.values()]
-        assets += [path.relative_to(root) for path in (root / 'src/sentry_localization/config').glob('self_filter*.yaml')]
+        assets += [Path('src/sisyphus_nav/config') / name for name in nav2gen.OUTPUTS.values()]
         assets += [Path('src/sentry_simulation/models') / model / 'model.sdf'
                    for model in ('sentry', 'sentry_inverted')]
+        prefix = Path(install_base) if install_base else root / 'install'
+        for destination, source in load_layout(root / 'config')['assets'].items():
+            package, relative = destination.split('/', 1)
+            if (root / 'src' / package / 'COLCON_IGNORE').exists():
+                continue  # Opt-in assets are source-checked, not default-build requirements.
+            target = prefix / package / 'share' / package / relative
+            source = root / 'config' / source
+            check('installed.' + destination, target.is_file() and target.read_bytes() == source.read_bytes(),
+                  str(target), 'same maintained bytes', str(source.relative_to(root)))
         for source in assets:
             package = source.parts[1]
-            prefix = Path(install_base) if install_base else root / 'install'
             target = prefix / package / 'share' / package / Path(*source.parts[2:])
             check('installed.' + str(source), target.is_file() and target.read_bytes() == (root / source).read_bytes(),
                   str(target), 'same source bytes', str(source))

@@ -11,6 +11,8 @@
   <build_depend>python3-yaml</build_depend>
 
   <depend>rclcpp</depend>
+  <depend>rcl_interfaces</depend>
+  <exec_depend>sentry_config</exec_depend>
   <depend>nav_msgs</depend>
   <depend>geometry_msgs</depend>
   <depend>sentry_interfaces</depend>

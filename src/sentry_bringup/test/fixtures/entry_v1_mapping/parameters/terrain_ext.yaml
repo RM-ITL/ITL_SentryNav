@@ -1,0 +1,21 @@
+"/terrain_analysis_ext":
+  "ros__parameters":
+    "ceilingFilteringThre": 2.0
+    "checkTerrainConn": false
+    "clearingDis": 20.0
+    "decayTime": 0.2
+    "disRatioZ": 0.2
+    "localTerrainMapRadius": 4.0
+    "localTerrainMapTimeout": 0.3
+    "lowerBoundZ": -1.5
+    "noDecayDis": 0.0
+    "quantileZ": 0.2
+    "scanVoxelSize": 0.1
+    "terrainConnThre": 0.5
+    "terrainUnderVehicle": -0.75
+    "upperBoundZ": 0.5
+    "useSorting": true
+    "use_sim_time": false
+    "vehicleHeight": 0.65
+    "voxelPointUpdateThre": 100
+    "voxelTimeUpdateThre": 2.0

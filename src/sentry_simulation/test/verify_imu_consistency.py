@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import rclpy
+from sentry_simulation.command_rate import CommandRate
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
@@ -155,11 +156,13 @@ class ImuConsistencyVerifier(Node):
         self.gimbal_pub.publish(message)
 
     def spin_for(self, duration_s: float, driver=None) -> None:
+        if not hasattr(self, "command_rate"):
+            self.command_rate = CommandRate(100.0)
         start = time.monotonic()
         deadline = start + duration_s
         while rclpy.ok() and time.monotonic() < deadline:
             rclpy.spin_once(self, timeout_sec=0.01)
-            if driver is not None:
+            if driver is not None and self.command_rate.due(time.monotonic()):
                 driver(time.monotonic() - start)
 
     def wait_ready(self, timeout_s: float = 30.0) -> bool:

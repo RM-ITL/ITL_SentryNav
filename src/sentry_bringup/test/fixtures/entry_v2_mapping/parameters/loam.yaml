@@ -1,0 +1,8 @@
+"/loam_interface":
+  "ros__parameters":
+    "base_frame": "mid360_imu_ground_frame"
+    "lidar_frame": "mid360_imu_level_frame"
+    "odom_frame": "odom"
+    "registered_scan_topic": "cloud_registered"
+    "state_estimation_topic": "aft_mapped_to_init"
+    "use_sim_time": false

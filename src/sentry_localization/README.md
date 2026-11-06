@@ -2,9 +2,11 @@
 
 该包编排 Point-LIO、`pose_adapter` 与可选的 small_gicp 重定位，向 Nav2 提供唯一的定位 TF 主链。
 
-`config/mapping_terrain.yaml` 保留普通 ROS 参数入口，其 loam/terrain 数值由
-`sisyphus_nav/config_sources/terrain.yaml` 共同维护。仓库 `scripts/config_contracts.py`
-核对/生成建图产物，构建拒绝漂移；运行时的时钟覆盖仍由 launch 完成。
+人工维护入口在仓库根 `config/`：Point-LIO 公共参数与 pose/GICP 数值在 `localization/`，
+过滤在 `perception/`，建图投影/扫描门/SLAM 在 `localization/mapping/`。
+`config/mapping_terrain.yaml` 是包内生成物，由根 `config/perception/terrain.yaml` 派生；
+完整仿真 Point-LIO YAML 则由公共源加 `config/profiles/localization/point_lio_simulation.yaml`
+的六项差异生成。不独立维护完整仿真副本；构建拒绝漂移，运行时的时钟覆盖仍由入口完成。
 
 ## 当前输入
 
@@ -53,17 +55,19 @@ Point-LIO 原生 TF 已关闭。`camera_init/body` 是消息边界标签，不�
   这是 2026-07-26 有意加的门禁——在此之前缺图会让 map_server 无法 activate、整个 Nav2
   lifecycle 静默卡住。仓内目前只有 `full_test_20260719`。
 
-LaserScan 二维切片参数位于 `config/mapping_projection.yaml`。实验室默认值为高度
+LaserScan 二维切片参数维护于根 `config/localization/mapping/projection.yaml`，安装到本包
+`config/mapping_projection.yaml`。实验室默认值为高度
 `0.05–0.65m`（使用 terrain 的 intensity 离地高度）、角分辨率 `1°`、距离 `0.4–6.0m`。
 整车高度接近且不超过 0.60 m，0.65 m 包含 0.05 m 保守余量。`config/mapping_terrain.yaml`
-是独立的普通参数文件，但取值由 `sisyphus_nav/config_sources/terrain.yaml` 生成，与导航 terrain
+是独立的普通参数产物，但取值由根 `config/perception/terrain.yaml` 生成，与导航 terrain
 一致；近远场都保留高度 <0.65 m，不能只调整末级窗口。
 SLAM 允许静止扫描按最高 5 Hz 入图，不再要求平移后才增加覆盖。
 转换到 `fake_yaw_base` 后的 z 原点不等于地面，不能把它直接用于地面切片。
-`mapping_projection.yaml` 可直接修改；NUC 用 `--symlink-install` 时无需重编译，本机复制安装需重新
-构建本包，二者都必须停止并重新启动建图才能生效。`mapping_terrain.yaml` 不要手改：改共同来源后执行
-`scripts/config_contracts.py --write-mapping`，构建期 `--mapping-check` 会拒绝漂移（因此本包只能在
-整仓目录结构中构建）。调参对照表见本地文档 guide/02-真车建图.md 第 9 节。
+投影与 SLAM 只改根 `config/localization/mapping/` 的对应源文件；操作见根 config README。
+工厂发布须生成、重建并核安装；正常计划式入口改已声明 YAML 后自动准备本次 bundle，再冷启动。
+首次升级代码仍须构建，不直接改 install。`mapping_terrain.yaml` 不要手改：
+`nav.sh params generate` 统一处理建图 terrain 与 Point-LIO 仿真产物，构建检查拒绝漂移
+（本包只能在整仓目录结构中构建）。操作和许可边界见本地文档 guide/13、guide/23。
 
 倒置静止初始化已采用稳定的半周旋转参考，避免微小横向 IMU 噪声使重启后的初始 yaw
 改变约 180°；重力仍不提供绝对航向。现场仍须复现起点和朝向，并使用修复后重建的地图。

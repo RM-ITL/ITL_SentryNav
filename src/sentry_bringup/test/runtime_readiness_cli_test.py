@@ -6,17 +6,22 @@ import subprocess
 import sys
 import time
 
+from readiness_fixtures import make_bundle
+
 
 def test_empty_graph_produces_a_readable_failed_report(tmp_path):
     script = Path(__file__).parents[1] / 'scripts/check_runtime_readiness.py'
     output = tmp_path / 'empty_graph.json'
     env = dict(os.environ, ROS_DOMAIN_ID='210', ROS_LOCALHOST_ONLY='1', ROS_LOG_DIR=str(tmp_path/'ros'))
-    result = subprocess.run([sys.executable, str(script), '--mode', 'mapping', '--duration', '3',
+    bundle = make_bundle(tmp_path)
+    result = subprocess.run([sys.executable, str(script), '--bundle', str(bundle),
                              '--output', str(output)], env=env, text=True, capture_output=True, timeout=15)
     assert output.exists(), result.stderr
     assert result.returncode == 1, result.stdout + result.stderr
     report = json.loads(output.read_text())
     assert report['软件预检通过'] is False
+    assert report['预算']['sample_window_s'] == 3.0
+    assert report['模式'] == 'mapping' and report['仿真时钟'] is False
     assert report['证据']['话题'] == {}
     assert any(not check['通过'] and check['项目'] == '/odom' for check in report['检查'])
 

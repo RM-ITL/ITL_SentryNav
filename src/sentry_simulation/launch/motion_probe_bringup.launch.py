@@ -19,10 +19,12 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
+from sentry_config.layout import simulation_runtime
 
 
 def generate_launch_description() -> LaunchDescription:
     pkg_share = get_package_share_directory("sentry_simulation")
+    settings = simulation_runtime(os.path.join(pkg_share, 'config', 'runtime.yaml'))
 
     gazebo = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(pkg_share, "launch", "gazebo.launch.py")),
@@ -90,6 +92,7 @@ def generate_launch_description() -> LaunchDescription:
         name="sim_chassis_executor",
         output="screen",
         parameters=[
+            PathJoinSubstitution([FindPackageShare('sentry_simulation'), 'config', 'executor.yaml']),
             {
                 "use_sim_time": True,
                 "input_topic": "/cmd_vel_sim",
@@ -111,7 +114,7 @@ def generate_launch_description() -> LaunchDescription:
                 choices=["legacy", "inverted_520"],
                 description="雷达安装 preset，同时传给 gazebo 与 RSP（见 gazebo.launch.py）。",
             ),
-            DeclareLaunchArgument("sim_point_time_span_s", default_value="0.000001"),
+            DeclareLaunchArgument("sim_point_time_span_s", default_value=settings['point_time_span_s']),
             gazebo,
             TimerAction(period=4.0, actions=[robot_state_publisher]),
             TimerAction(period=6.0, actions=[sensor_pipeline]),

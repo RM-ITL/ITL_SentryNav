@@ -1,5 +1,7 @@
 #include "sentry_sensor_pipeline/mid360_pipeline_node.hpp"
 
+#include <rcl_interfaces/msg/parameter_descriptor.hpp>
+
 #include <chrono>
 #include <cmath>
 #include <stdexcept>
@@ -20,26 +22,37 @@ Mid360PipelineNode::Mid360PipelineNode(const rclcpp::NodeOptions & options)
   contract_.cloud_frame = declare_parameter<std::string>("input_cloud_frame", "mid360_frame");
   contract_.imu_frame = declare_parameter<std::string>("input_imu_frame", "livox_frame");
   require_custom_msg_ = declare_parameter<bool>("require_custom_msg", true);
-  contract_.max_age_s = declare_parameter<double>("max_measurement_age_s", 0.5);
-  contract_.max_future_s = declare_parameter<double>("max_future_s", 0.05);
-  contract_.max_scan_span_s = declare_parameter<double>("max_scan_span_s", 0.2);
-  const double expected_cloud_hz = declare_parameter<double>("expected_cloud_hz", 10.0);
-  const double expected_imu_hz = declare_parameter<double>("expected_imu_hz", 200.0);
-  min_cloud_hz_ = declare_parameter<double>("min_cloud_hz", 5.0);
-  min_imu_hz_ = declare_parameter<double>("min_imu_hz", 100.0);
-  window_s_ = declare_parameter<double>("window_s", 1.0);
-  const double health_publish_hz = declare_parameter<double>("health_publish_hz", 10.0);
+  // 测量年龄/频率/窗口为构造期只读：冷启动（launch / 参数文件覆盖）照常生效，
+  // 运行 set 明确拒绝，避免"服务表改成功但缓存没变"的假接口。
+  rcl_interfaces::msg::ParameterDescriptor read_only_descriptor;
+  read_only_descriptor.read_only = true;
+  read_only_descriptor.description = "Read once at construction; restart the node to change it.";
+  contract_.max_age_s = declare_parameter<double>("max_measurement_age_s", 0.5, read_only_descriptor);
+  contract_.max_future_s = declare_parameter<double>("max_future_s", 0.05, read_only_descriptor);
+  contract_.max_scan_span_s = declare_parameter<double>("max_scan_span_s", 0.2, read_only_descriptor);
+  const double expected_cloud_hz = declare_parameter<double>("expected_cloud_hz", 10.0, read_only_descriptor);
+  const double expected_imu_hz = declare_parameter<double>("expected_imu_hz", 200.0, read_only_descriptor);
+  min_cloud_hz_ = declare_parameter<double>("min_cloud_hz", 5.0, read_only_descriptor);
+  min_imu_hz_ = declare_parameter<double>("min_imu_hz", 100.0, read_only_descriptor);
+  window_s_ = declare_parameter<double>("window_s", 1.0, read_only_descriptor);
+  const double health_publish_hz = declare_parameter<double>("health_publish_hz", 10.0, read_only_descriptor);
   for (const double value : {expected_cloud_hz, expected_imu_hz, min_cloud_hz_, min_imu_hz_,
-    window_s_, health_publish_hz, contract_.max_age_s, contract_.max_future_s, contract_.max_scan_span_s})
+    window_s_, health_publish_hz, contract_.max_scan_span_s})
   {
     if (!std::isfinite(value) || value <= 0.0) {
       throw std::invalid_argument("频率、窗口与测量时间预算必须为有限正数");
     }
   }
+  for (const double value : {contract_.max_age_s, contract_.max_future_s}) {
+    if (!std::isfinite(value) || value < 0.0) {
+      throw std::invalid_argument("测量年龄与未来容差必须有限且非负");
+    }
+  }
+  const double period_ns = 1e9 / health_publish_hz;
   if (min_cloud_hz_ > expected_cloud_hz || min_imu_hz_ > expected_imu_hz ||
-    health_publish_hz > 1e6 || health_publish_hz < 1e-6)
+    !std::isfinite(period_ns) || period_ns < 1.0 || period_ns >= std::ldexp(1.0, 63))
   {
-    throw std::invalid_argument("最低频率不能超过预期频率，健康发布周期必须可表示");
+    throw std::invalid_argument("最低频率不能超过预期频率，健康发布周期必须可表示为正 int64 纳秒");
   }
   for (const auto & text : {input_custom, input_cloud, input_imu, output_custom, output_cloud,
     output_imu, output_health, output_imu_frame_, contract_.cloud_frame, contract_.imu_frame})

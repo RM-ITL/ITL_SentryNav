@@ -27,6 +27,32 @@ bridge 不跨进程拼字段。业务输入超时只让对应帧改发禁用值�
 10 Hz B3 可能漏过已恢复的短故障，历史记录不是完整 MCU 事件日志。
 实车 `gate_require_bridge` 默认 true，所以 offline 或 degraded 都会让安全门拒绝速度。
 
+## 执行隔离与时间边界
+
+- 串口读泵、A1/A2/A3 定时发送和重连属于同一互斥 callback group，显式交给独立的
+  `SingleThreadedExecutor` 线程；物理端口仍只有一个 owner。
+- ROS executor 使用两个线程：输入/参数/恢复服务在默认组，所有状态、反馈和延迟日志在另一个
+  互斥组。发布阻塞不占用串口 executor，也不会同时占满两个 ROS worker。
+- 共享命令、解析/链路状态与待发布样本由短临界区保护。**持锁时不调用 publish 或日志输出**；
+  `/rosout` 也是 DDS 发布，串口错误日志必须先放入有界槽位，再由发布组输出；消息保留
+  `event_ros_ns/event_steady_ns`，不能把延迟打印的时间当成故障发生时间。
+- B1/B4 各只保留一个最新待发布样本，不积攒历史 FIFO。诊断中的 `ros_overwrite_b1/b4` 是
+  被新样本替换的待发布计数，不是串口丢帧；`log_overwrite` 是每类日志槽位被覆盖的次数。
+  B3 不经过这个合并缓存：每条合法 B3 都更新当前/历史/待确认位。
+- 命令及 B2/B3 的接收年龄使用 **steady clock**，原来的 0.2/0.5 s 默认预算不变；
+  `/clock` 暂停或墙钟调整不能让旧命令一直有效。ROS header 仍使用该帧的主机接收处理戳，
+  不在实际发布时重新打戳。BridgeStatus 与伴随 HealthState 使用同一份完整快照。
+- 重连清理命令/B2/待发布 B1/B4，保留 pending/history；已经进入 DDS 的发布不能撤回，
+  延迟到达的消息仍带旧戳。Twist 诊断话题无 header，不能据此建立实时反馈闭环。
+
+这项隔离不承诺硬实时：系统调度、共享锁的短暂争用、串口设备路径仍可能产生延迟。
+读泵的字节/次数上限、单次写入 2 ms 预算、电控 watchdog 与正式安全门都保留。
+它不证明 DDS 内部等待原因已经确定，也不等同实车修复验收或自瞄时序接入完成。
+
+- 进程生命周期：bridge 忽略 SIGPIPE。`ros2 launch` 下子节点 stdout/stderr 是管道，launcher
+  被强杀后下一次日志写入不得连带终止 bridge——孤儿 bridge 存活是会话清理按身份识别与回收的前提
+  （P5 实测：修复前最坏情形约 2/3 概率随 launcher 静默消失）。
+
 ## 话题
 
 ### 下行输入（三个独立 owner）
@@ -102,7 +128,16 @@ colcon test --packages-select sentry_bridge
 | `serial_port` | **真 pty 上的写路径**：合并、时间预算、"对端不取数"（stall）与"端口坏了"（硬错）的区分 |
 | `serial_loopback` | **socat 伪 pty 端到端**：真实 fd 上的收发、速度闭环、坐标符号一致性、零丢帧、`0xA3` 持续发送 |
 | `link_status` | 独立 DDS 域内真 PTY：11 B B3、旧帧拒绝、当前故障恢复、历史保留、复位拒绝条件、重连不能绕过确认 |
+| `publish_isolation` | 自动 PTY + 测试专用发布阻塞库：关节/桥状态/自瞄/rosout 各阻塞 1 s，验证三路发送、命令超时、B3 锁存、最新值替换、接收戳及健康快照一致；暂停 ROS 时钟时命令/B2/B3 仍过期 |
 | `protocol_doc_drift` | 包内交付协议必须存在，帧长/版本/CRC 黄金向量与实现一致；本地架构文档可选 |
+
+`publish_isolation` 的注入库只在 BUILD_TESTING 下构建、不安装，CTest 将其路径传给测试；
+`LD_PRELOAD` 仅设置在本次创建的 bridge 子进程。测试默认隔离域 89（可用
+`SENTRY_PUBLISH_TEST_DOMAIN_ID` 覆盖），另加唯一命名空间和自动 PTY，绝不接受物理串口。
+它占住真实发布调用的执行线程来检验隔离，不能代替现场 DDS 锁/网络根因的重现。
+
+`combined_fault_test.py` 为显式运行的跨包安装态测试：first-trial adapter/gate/bridge 中阻塞桥状态发布，叠加命令断流、B3 断流、gate 退出和故障锁存，并验证迟到健康快照不会在持续故障下重新放行。
+`thread_stress_test.py` 显式执行单核 CPU 争用、高频上行、RSS 采样与六次 PTY 重连，检查三路发送间隔、旧命令/许可清理和锁存保留。两者不加入默认包级 CTest：前者需要完整执行链安装，后者主动施加 CPU 负载；复验步骤见本地 guide/22。
 
 `serial_loopback` 用 `test/fake_lower_computer.py` 作对端——一个说同一套协议的假下位机
 （含 LEN/CRC8/滑窗重同步、§7.1 三条独立超时、`rx_count_*` 回报）。它也可以单独跑，把仿真链

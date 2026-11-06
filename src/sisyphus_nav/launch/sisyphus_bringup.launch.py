@@ -9,7 +9,6 @@ sentinel robot:
     ros2 launch sisyphus_nav sisyphus_bringup.launch.py map:=/path/to/map.yaml
 """
 
-import math
 import os
 
 import yaml
@@ -27,6 +26,7 @@ from launch_ros.actions import Node
 from launch_ros.descriptions import ParameterFile
 from launch_ros.substitutions import FindPackageShare
 from nav2_common.launch import RewrittenYaml
+from sentry_config.navigation import radius_rewrites, validated_radius, select_nav_profile
 
 
 def _is_enabled(value: str) -> bool:
@@ -77,44 +77,18 @@ def _select_params_file(
         return params_file_raw
     # 请求静态地图时，仿真时钟也不能把它退化成无地图的滚动 profile。
     # 所有节点的 use_sim_time 由 launch 单独覆盖，地图策略与时钟选择相互独立。
-    if _is_enabled(start_map_server_raw):
-        profile = "nav2_params_terrain_static.yaml"
-    elif _is_enabled(use_sim_time_raw):
-        profile = "nav2_params_simulation.yaml"
-    elif _is_enabled(start_terrain_obstacles_raw):
-        profile = "nav2_params_terrain.yaml"
-    else:
-        profile = "nav2_params.yaml"
+    profile = select_nav_profile(_is_enabled(start_map_server_raw), _is_enabled(use_sim_time_raw),
+                                 _is_enabled(start_terrain_obstacles_raw))
     return os.path.join(sisyphus_nav_dir, "config", profile)
 
 
 def _override_robot_radius(params_file, raw_radius):
     if not raw_radius:
         return params_file
-    try:
-        radius = float(raw_radius)
-        if not math.isfinite(radius) or radius <= 0.0:
-            raise ValueError()
-    except (TypeError, ValueError) as error:
-        raise RuntimeError("robot_radius 必须为空或有限正数，单位为米") from error
+    validated_radius(raw_radius)  # Reject invalid input before touching the profile file.
     with open(params_file, encoding="utf-8") as stream:
         config = yaml.safe_load(stream)
-    rewrites = {}
-    for costmap in ("local_costmap", "global_costmap"):
-        try:
-            parameters = config[costmap][costmap]["ros__parameters"]
-            footprint = parameters.get("footprint", "")
-            if footprint not in ("", "[]", []):
-                raise ValueError("存在多边形 footprint，robot_radius 不会决定实际轮廓")
-            inflation = float(parameters["inflation_layer"]["inflation_radius"])
-            if not math.isfinite(inflation) or inflation < 0.0:
-                raise ValueError("inflation_radius 非法")
-        except (KeyError, TypeError, ValueError) as error:
-            raise RuntimeError(f"{costmap} 无法应用圆形包络覆盖：{error}") from error
-        prefix = f"{costmap}.{costmap}.ros__parameters."
-        rewrites[prefix + "robot_radius"] = str(radius)
-        # 原配置的 0.25/0.45 m 相差 0.20 m；扩大包络时保留这段软代价区，不缩小更大配置。
-        rewrites[prefix + "inflation_layer.inflation_radius"] = str(max(inflation, radius + 0.20))
+    rewrites, _ = radius_rewrites(config, raw_radius)
     return RewrittenYaml(source_file=params_file, root_key="", param_rewrites=rewrites, convert_types=True)
 
 

@@ -65,6 +65,8 @@ def parser():
     result.add_argument('--dry-run', action='store_true', help='显示清单，不开始录制')
     result.add_argument('--use-sim-time', action='store_true',
                         help='仅用于已有 bag 的 /clock 回放验证；实车采集保持默认系统时间')
+    result.add_argument('--plan',type=Path,help='Use one bounded native plan capture instead of legacy dumps')
+    result.add_argument('--plan-receipt',type=Path,help='Receipt associated with --plan')
     result.add_argument('--force', action='store_true', help='旧选项兼容；不会绕过就绪和完整性检查')
     return result
 
@@ -120,7 +122,7 @@ def save_context(directory):
 def run(args, probe_factory=None):
     """只在正常停止、真实输入已就绪、数据库及 bag info 均成功时返回零。"""
     topics = COMMON_TOPICS + (NAV_ONLY_TOPICS if args.mode == 'navigation' else ())
-    qos = REPO/'src/sentry_sensor_pipeline/config/real_navigation_bag_qos.yaml'
+    qos = REPO/'config/sensors/recording/real_navigation_bag_qos.yaml'
     if not qos.is_file():
         raise RuntimeError('找不到 real_navigation_bag_qos.yaml，请检查仓库完整性')
     args.root.mkdir(parents=True, exist_ok=True)
@@ -181,7 +183,12 @@ def run(args, probe_factory=None):
         print(f'录制器运行中，尚未取得必要数据：{directory}', flush=True)
         print('输入一行文本并回车记录事件；Ctrl-C 停止并校验。', flush=True)
         write_json(directory/'manifest.json', report)
-        snapshots = SnapshotTasks(directory, args.param_timeout, args.mode)
+        if getattr(args,'plan',None):
+            if not args.plan_receipt:raise ValueError('--plan requires --plan-receipt')
+            from sentry_bringup.record_capture import PlanSnapshotTask
+            snapshots=PlanSnapshotTask(directory,args.plan,args.plan_receipt,args.param_timeout)
+        else:
+            snapshots = SnapshotTasks(directory, args.param_timeout, args.mode)
         probe = probe_factory() if probe_factory else RawInputProbe(args.use_sim_time)
         save_context(directory)
         start, next_check, next_notice = time.monotonic(), 0.0, 0.0

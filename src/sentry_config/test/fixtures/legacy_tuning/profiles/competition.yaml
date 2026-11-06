@@ -1,0 +1,3 @@
+schema_version: 1
+description: Numeric defaults for competition; no vehicle/serial/safety-mode selection is changed.
+values: {}

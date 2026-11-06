@@ -9,7 +9,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[1] / 'scripts'))
 import health_state_contract as contract
-from runtime_readiness_test import readiness, valid_snapshot
+from runtime_readiness_test import FROZEN_SETTINGS, readiness, valid_snapshot
 
 
 def state(component, flags=0, **changes):
@@ -63,7 +63,7 @@ def test_old_producers_keep_existing_readiness_contract():
     assert all(row['通过'] for row in readiness.evaluate(valid_snapshot(), required_radius=.41))
     legacy = valid_snapshot()['话题']['/sentry_frame_adapter/status']
     legacy['诊断'] = 'unknown legacy string'
-    assert readiness.adapter_readiness(legacy) is None
+    assert readiness.adapter_readiness(legacy, FROZEN_SETTINGS) is None
 
 
 @pytest.mark.parametrize('changed', [
@@ -78,7 +78,7 @@ def test_observed_invalid_companion_never_falls_back_to_fresh_legacy(changed):
     legacy['结构状态'] = state(contract.COMPONENT_ADAPTER)
     legacy['结构状态'].update(changed)
     assert legacy['诊断'] == 'fresh'
-    assert readiness.adapter_readiness(legacy) is None
+    assert readiness.adapter_readiness(legacy, FROZEN_SETTINGS) is None
 
 
 def test_waiting_command_is_distinct_from_gate_input_stale_and_mixed_faults():
@@ -90,13 +90,13 @@ def test_waiting_command_is_distinct_from_gate_input_stale_and_mixed_faults():
     gate.update(健康=False, 降级=True, 诊断='localized gate')
     gate['结构状态'] = state(contract.COMPONENT_GATE, contract.SOURCE_UNHEALTHY,
                             unhealthy_sources=contract.SOURCE_ADAPTER)
-    assert readiness.adapter_readiness(adapter) == '等待导航命令'
-    assert readiness.gate_readiness(gate, adapter) == '等待导航命令'
+    assert readiness.adapter_readiness(adapter, FROZEN_SETTINGS) == '等待导航命令'
+    assert readiness.gate_readiness(gate, adapter, settings=FROZEN_SETTINGS) == '等待导航命令'
     gate['结构状态']['flags'] |= contract.COMMAND_STALE
-    assert readiness.gate_readiness(gate, adapter) is None
+    assert readiness.gate_readiness(gate, adapter, settings=FROZEN_SETTINGS) is None
     gate['结构状态']['flags'] &= ~contract.COMMAND_STALE
     gate['结构状态']['unhealthy_sources'] |= contract.SOURCE_LOCALIZATION
-    assert readiness.gate_readiness(gate, adapter) is None
+    assert readiness.gate_readiness(gate, adapter, settings=FROZEN_SETTINGS) is None
 
 
 def test_startup_hold_does_not_hide_recovery_or_bypass():
@@ -104,13 +104,13 @@ def test_startup_hold_does_not_hide_recovery_or_bypass():
     adapter, gate = (snapshot['话题'][topic] for topic in ('/sentry_frame_adapter/status', '/safety_gate/status'))
     gate.update(健康=False, 降级=True)
     gate['结构状态'] = state(contract.COMPONENT_GATE, contract.STARTUP_INHIBIT)
-    assert readiness.gate_readiness(gate, adapter, True) == '健康'
-    assert readiness.gate_readiness(gate, adapter, False) is None
+    assert readiness.gate_readiness(gate, adapter, True, FROZEN_SETTINGS) == '健康'
+    assert readiness.gate_readiness(gate, adapter, False, FROZEN_SETTINGS) is None
     for extra in (contract.RECOVERY_HOLD, contract.BYPASS, contract.SOURCE_STALE):
         gate['结构状态']['flags'] = contract.STARTUP_INHIBIT | extra
         if extra == contract.SOURCE_STALE:
             gate['结构状态']['stale_sources'] = contract.SOURCE_LOCALIZATION
-        assert readiness.gate_readiness(gate, adapter, True) is None
+        assert readiness.gate_readiness(gate, adapter, True, FROZEN_SETTINGS) is None
 
 
 def test_gate_missing_or_conflicting_source_masks_are_rejected():
@@ -155,12 +155,13 @@ def test_contradictory_legacy_booleans_cannot_override_new_health():
     snapshot = attach(valid_snapshot())
     for topic, component in contract.COMPANIONS.items():
         row = copy.deepcopy(snapshot['话题'][topic])
-        assert contract.compatible_state(row, component)
+        limits = FROZEN_SETTINGS['topics'][topic]
+        assert contract.compatible_state(row, component, limits)
         if component == contract.COMPONENT_BRIDGE:
             row['在线'] = False
         else:
             row['健康'] = False
-        assert contract.compatible_state(row, component) is None
+        assert contract.compatible_state(row, component, limits) is None
 
 
 @pytest.mark.parametrize('payload', [None, [], 'invalid', {}, True])

@@ -25,7 +25,8 @@ LIFECYCLE_NODES = frozenset((
     'map_server', 'local_costmap/local_costmap', 'global_costmap/global_costmap',
 ))
 IDENTITY_PACKAGES = ('nav2_mppi_controller', 'nav2_controller', 'nav2_costmap_2d',
-                     'sentry_bringup', 'sisyphus_nav', 'point_lio', 'sentry_localization', 'sentry_interfaces')
+                     'sentry_bringup', 'sisyphus_nav', 'point_lio', 'sentry_localization', 'sentry_interfaces',
+                     'sentry_config','sentry_frame_adapter','sentry_bridge','sentry_sensor_pipeline')
 
 
 def stop_group(process):
@@ -115,6 +116,21 @@ class SnapshotTasks:
         self.poll()
 
     def poll(self, close=False):
+        from sentry_config.query_lease import acquire, release
+        if not hasattr(self, '_lease'):self._lease=None
+        if not close and self._lease is None:
+            self._lease=acquire()
+            if self._lease is None:
+                for name in self.commands:
+                    self.results.setdefault(name,{'完成':False,'有效':False,'尝试次数':0,
+                        '错误':'同域参数取证被占用，本项尚未发起查询'})
+                return
+        try:return self._poll(close)
+        finally:
+            if close or not self.tasks:
+                release(self._lease);self._lease=None
+
+    def _poll(self, close=False):
         if close:
             self.closed = True
         now = time.monotonic()
@@ -175,6 +191,9 @@ class SnapshotTasks:
             raise OSError('Snapshot processing failed: '+'; '.join(errors))
         if self.closed:
             return
+        # Yield domain ownership between batches so readiness/capture can run.
+        if finished and not self.tasks:
+            return
         # New/less-tried nodes go first: absent early nodes must not starve later ones.
         for name in sorted(self.commands, key=lambda n: (self.attempts.get(n, 0), self.next_try.get(n, 0))):
             command = self.commands[name]
@@ -222,7 +241,11 @@ def save_runtime_identity(repo, directory):
     sources += [repo/'src/sentry_interfaces/msg/HealthState.msg',
                 repo/'src/sentry_bringup/scripts/health_state_contract.py']
     sources += sorted((repo/'src/sisyphus_nav/config').glob('*.yaml'))
+    sources += sorted((repo/'config').rglob('*.yaml'))
+    sources += sorted((repo/'config').rglob('*.json'))
     sources += sorted((repo/'src/sentry_localization/config').glob('*.yaml'))
+    sources += sorted((repo/'src/sentry_config/sentry_config').glob('*.py'))
+    sources += sorted((repo/'src/sentry_bringup/sentry_bringup').glob('*.py'))
     def fingerprint(path):
         return {'path': str(path), 'resolved_path': str(path.resolve()),
                 'size_bytes': path.stat().st_size,
@@ -258,6 +281,8 @@ def save_runtime_identity(repo, directory):
                 else:
                     candidates = list((prefix/'lib'/package).glob('*'))
                     candidates += list((prefix/'share'/package/'config').glob('*.yaml'))
+                    candidates += list(prefix.glob('local/lib/python*/dist-packages/'+package+'/*.py'))
+                    if package=='sentry_config':candidates += list((prefix/'share'/package/'config').rglob('*.yaml'))
                 for path in sorted(candidates):
                     if path.is_file():
                         row['files'].append(fingerprint(path))

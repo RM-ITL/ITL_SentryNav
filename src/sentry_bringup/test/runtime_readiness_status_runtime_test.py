@@ -10,6 +10,7 @@ import sys
 import time
 
 import pytest
+from readiness_fixtures import make_bundle
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -40,6 +41,7 @@ from sentry_interfaces.msg import SensorHealth, BridgeStatus, HealthState
 def test_actual_status_collection_distinguishes_idle_from_faults(tmp_path, case, ready, adapter_ready):
     os.environ['ROS_DOMAIN_ID'] = '218'
     os.environ['ROS_LOCALHOST_ONLY'] = '1'
+    bundle = make_bundle(tmp_path, entry='first_trial/navigation', duration=3.5)
     support.OUT = tmp_path
     rt = support.Runtime(case)
     health_pubs = [rt.publisher(SensorHealth, topic)
@@ -102,7 +104,7 @@ def test_actual_status_collection_distinguishes_idle_from_faults(tmp_path, case,
         with (tmp_path / 'collector.log').open('w') as log:
             checker = subprocess.Popen([
                 sys.executable, str(ROOT / 'src/sentry_bringup/scripts/check_runtime_readiness.py'),
-                '--duration', '3.5', '--required-radius', '.41', '--output', str(evidence)],
+                '--bundle', str(bundle), '--output', str(evidence)],
                 stdout=log, stderr=log, start_new_session=True)
             checker_started[0] = time.monotonic()
             end = time.monotonic() + 15

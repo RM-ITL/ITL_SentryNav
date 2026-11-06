@@ -9,6 +9,8 @@ find_package(ament_cmake REQUIRED)
 find_package(autoaim_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(rclcpp REQUIRED)
+find_package(rcl_interfaces REQUIRED)
+find_package(Threads REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(sentry_interfaces REQUIRED)
 find_package(std_msgs REQUIRED)
@@ -18,6 +20,7 @@ set(dependencies
   autoaim_msgs
   geometry_msgs
   rclcpp
+  rcl_interfaces
   sensor_msgs
   sentry_interfaces
   std_msgs
@@ -33,7 +36,7 @@ target_compile_features(${PROJECT_NAME}_protocol PUBLIC cxx_std_17)
 
 add_executable(sentry_bridge_node src/sentry_bridge_node.cpp)
 target_compile_features(sentry_bridge_node PUBLIC cxx_std_17)
-target_link_libraries(sentry_bridge_node ${PROJECT_NAME}_protocol)
+target_link_libraries(sentry_bridge_node ${PROJECT_NAME}_protocol Threads::Threads)
 ament_target_dependencies(sentry_bridge_node ${dependencies})
 
 install(TARGETS ${PROJECT_NAME}_protocol
@@ -81,6 +84,16 @@ if(BUILD_TESTING)
 
   # 独立 DDS 域与真 PTY：v3 当前超时、历史、人工恢复、重连和旧帧拒绝。
   ament_add_pytest_test(link_status test/link_status_test.py TIMEOUT 120)
+
+  # Deterministic publish/log blocking on a real PTY; the shim is never installed.
+  find_package(rmw REQUIRED)
+  add_library(bridge_test_publish_blocker SHARED test/publish_blocker.cpp)
+  target_compile_features(bridge_test_publish_blocker PRIVATE cxx_std_17)
+  ament_target_dependencies(bridge_test_publish_blocker rmw)
+  target_link_libraries(bridge_test_publish_blocker ${CMAKE_DL_LIBS} Threads::Threads)
+  ament_add_pytest_test(publish_isolation test/publish_isolation_test.py TIMEOUT 120
+    ENV "SENTRY_BRIDGE_PUBLISH_BLOCKER=$<TARGET_FILE:bridge_test_publish_blocker>"
+        "SENTRY_BRIDGE_TEST_EXECUTABLE=$<TARGET_FILE:sentry_bridge_node>")
 
   # socat 伪 pty 回环：真串口路径的端到端判据。
   # 需要 socat 与已安装的 sentry_bridge_node；缺 socat 时用例自行 skip。

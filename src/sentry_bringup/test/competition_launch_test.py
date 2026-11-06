@@ -419,10 +419,7 @@ def test_mapping_to_navigation_map_transaction_contract_is_explicit():
 def test_mapping_slam_toolbox_does_not_own_localization_tf():
     config = yaml.safe_load(
         (
-            Path(__file__).parents[2]
-            / "sentry_localization"
-            / "config"
-            / "slam_toolbox_lio_mapping.yaml"
+            Path(__file__).parents[3] / 'config/localization/mapping/slam_toolbox.yaml'
         ).read_text(encoding="utf-8")
     )["slam_toolbox"]["ros__parameters"]
 
@@ -435,10 +432,7 @@ def test_mapping_slam_toolbox_does_not_own_localization_tf():
 def test_mapping_projection_profile_is_lab_tunable_and_finite_range():
     config = yaml.safe_load(
         (
-            Path(__file__).parents[2]
-            / "sentry_localization"
-            / "config"
-            / "mapping_projection.yaml"
+            Path(__file__).parents[3] / 'config/localization/mapping/projection.yaml'
         ).read_text(encoding="utf-8")
     )["mapping_pointcloud_to_laserscan"]["ros__parameters"]
 

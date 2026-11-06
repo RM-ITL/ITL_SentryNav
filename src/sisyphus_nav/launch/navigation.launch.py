@@ -17,6 +17,7 @@ from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
 from launch_ros.descriptions import ParameterFile
 from launch_ros.substitutions import FindPackageShare
+from sentry_config.launch import CheckedValidationFile
 
 LIFECYCLE_NODES = [
     "controller_server",
@@ -32,11 +33,11 @@ def generate_launch_description() -> LaunchDescription:
     use_sim_time = LaunchConfiguration("use_sim_time")
     params_file = LaunchConfiguration("params_file")
     legacy_nav_validation = LaunchConfiguration("legacy_nav_validation")
-    validation_override_file = PathJoinSubstitution([
+    validation_override_file = CheckedValidationFile(PathJoinSubstitution([
         FindPackageShare("sisyphus_nav"),
         "config",
         "nav2_legacy_validation_overrides.yaml",
-    ])
+    ]))
     controller_kwargs = {
         "package": "nav2_controller",
         "executable": "controller_server",

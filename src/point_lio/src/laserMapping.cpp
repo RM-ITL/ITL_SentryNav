@@ -11,6 +11,7 @@
 #include <nav_msgs/msg/odometry.hpp>
 #include <nav_msgs/msg/path.hpp>
 
+#include "bounded_path.hpp"
 #include "li_initialization.h"
 
 using namespace std;
@@ -40,7 +41,6 @@ pcl::VoxelGrid<PointType> downSizeFilterMap;
 
 V3D euler_cur;
 
-nav_msgs::msg::Path path;
 nav_msgs::msg::Odometry odomAftMapped;
 geometry_msgs::msg::PoseStamped msg_body_pose;
 
@@ -298,16 +298,13 @@ void publish_odometry(
 
 void publish_path(const rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr pubPath)
 {
+  static point_lio::BoundedPath history;
   set_posestamp(msg_body_pose.pose);
-  // msg_body_pose.header.stamp = ros::Time::now();
   msg_body_pose.header.stamp = get_ros_time(lidar_end_time);
   msg_body_pose.header.frame_id = "camera_init";
-  static int jjj = 0;
-  jjj++;
-  // if (jjj % 2 == 0) // if path is too large, the rvis will crash
-  {
-    path.poses.emplace_back(msg_body_pose);
-    pubPath->publish(path);
+  nav_msgs::msg::Path output;
+  if (history.update(msg_body_pose, point_lio::BoundedPath::Clock::now(), output)) {
+    pubPath->publish(output);
   }
 }
 
@@ -329,9 +326,6 @@ int main(int argc, char ** argv)
   }
   std::cout << "lidar_type: " << lidar_type << '\n';
   ivox_ = std::make_shared<IVoxType>(ivox_options_);
-
-  path.header.stamp = get_ros_time(lidar_end_time);
-  path.header.frame_id = "camera_init";
 
   /*** variables definition for counting ***/
   int frame_num = 0;

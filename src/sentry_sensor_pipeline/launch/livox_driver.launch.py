@@ -15,6 +15,9 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from sentry_config.components import DEFAULTS
+from sentry_config.core import value_text
+from sentry_config.launch import component_launch_parameters
 
 
 def generate_launch_description() -> LaunchDescription:
@@ -32,15 +35,15 @@ def generate_launch_description() -> LaunchDescription:
         ),
         DeclareLaunchArgument(
             "frame_id",
-            default_value="mid360_frame",
+            default_value=value_text(DEFAULTS["livox"]["frame_id"]),
             description="frame_id stamped on PointCloud2/CustomMsg lidar output; it does not control raw IMU labels.",
         ),
-        DeclareLaunchArgument("publish_freq", default_value="10.0"),
-        DeclareLaunchArgument("xfer_format", default_value="4"),
-        DeclareLaunchArgument("multi_topic", default_value="0"),
-        DeclareLaunchArgument("data_src", default_value="0"),
-        DeclareLaunchArgument("output_data_type", default_value="0"),
-        DeclareLaunchArgument("cmdline_input_bd_code", default_value="livox0000000001"),
+        DeclareLaunchArgument("publish_freq", default_value=value_text(DEFAULTS["livox"]["publish_freq"])),
+        DeclareLaunchArgument("xfer_format", default_value=value_text(DEFAULTS["livox"]["xfer_format"])),
+        DeclareLaunchArgument("multi_topic", default_value=value_text(DEFAULTS["livox"]["multi_topic"])),
+        DeclareLaunchArgument("data_src", default_value=value_text(DEFAULTS["livox"]["data_src"])),
+        DeclareLaunchArgument("output_data_type", default_value=value_text(DEFAULTS["livox"]["output_data_type"])),
+        DeclareLaunchArgument("cmdline_input_bd_code", default_value=value_text(DEFAULTS["livox"]["cmdline_input_bd_code"])),
     ]
 
     livox_driver = Node(
@@ -48,19 +51,7 @@ def generate_launch_description() -> LaunchDescription:
         executable="livox_ros_driver2_node",
         name="livox_lidar_publisher",
         output="screen",
-        parameters=[
-            {
-                "xfer_format": LaunchConfiguration("xfer_format"),
-                "multi_topic": LaunchConfiguration("multi_topic"),
-                "data_src": LaunchConfiguration("data_src"),
-                "publish_freq": LaunchConfiguration("publish_freq"),
-                "output_data_type": LaunchConfiguration("output_data_type"),
-                "frame_id": LaunchConfiguration("frame_id"),
-                "lvx_file_path": "/home/livox/livox_test.lvx",
-                "user_config_path": LaunchConfiguration("user_config_path"),
-                "cmdline_input_bd_code": LaunchConfiguration("cmdline_input_bd_code"),
-            }
-        ],
+        parameters=[component_launch_parameters("livox")],
     )
 
     return LaunchDescription([*args, livox_driver])

@@ -1,0 +1,6 @@
+# Nav2 algorithms remain in src/sisyphus_nav/config_sources/ (common -> terrain -> scene).
+schema_version: 1
+parameters:
+  # Applied only when robot_radius is explicitly provided; never shrinks a larger inflation.
+  # inflation_radius = max(profile inflation_radius, robot_radius + this padding).
+  inflation_padding_m: 0.20

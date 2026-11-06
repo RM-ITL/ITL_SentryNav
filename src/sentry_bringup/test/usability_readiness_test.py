@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 import pytest
+import yaml
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO/'scripts'))
@@ -41,8 +42,9 @@ else:
     monkeypatch.setenv('PATH', str(binary)+os.pathsep+os.environ['PATH'])
     monkeypatch.setenv('READINESS_TEST_PAYLOAD', payload)
     guards = []
-    monkeypatch.setattr(trial, 'ros_guard_and_release', lambda release=False: guards.append(release))
-    plan = {'配置': {}, '启动': ['ros2', 'launch'], '预检': ['ros2', 'run']}
+    monkeypatch.setattr(trial, 'ros_guard_and_release', lambda release=False, **_: guards.append(release))
+    application = yaml.safe_load((Path(__file__).parent / 'fixtures/application_test.yaml').read_text())
+    plan = {'配置': {}, '启动': ['ros2', 'launch'], '预检': ['ros2', 'run'], 'application': application}
     assert trial.run_plan(plan, 'navigation', tmp_path, .35) == 1
     assert guards == [False]
     report = json.loads((tmp_path/'trial.json').read_text())
@@ -71,7 +73,16 @@ def test_doctor_runtime_only_forwards_to_existing_readonly_checker(tmp_path, mon
     executable.chmod(0o755)
     monkeypatch.setenv('PATH', str(binary)+os.pathsep+os.environ['PATH'])
     result = subprocess.run([sys.executable, str(REPO/'scripts/nav_doctor.py'), '--runtime',
-        '--mode', 'mapping', '--duration', '5'], text=True, capture_output=True)
+        '--bundle', str(tmp_path/'bundle'), '--mode', 'mapping', '--duration', '5'], text=True, capture_output=True)
     assert result.returncode == 23
     assert result.stdout.splitlines() == ['run', 'sentry_bringup', 'check_runtime_readiness',
+                                         '--bundle', str(tmp_path/'bundle'),
                                          '--mode', 'mapping', '--duration', '5.0']
+
+
+def test_doctor_runtime_without_frozen_bundle_refuses_before_ros(tmp_path, monkeypatch):
+    monkeypatch.setenv('PATH', str(tmp_path))
+    result = subprocess.run([sys.executable, str(REPO/'scripts/nav_doctor.py'), '--runtime'],
+                            text=True, capture_output=True)
+    assert result.returncode == 2
+    assert '--runtime requires --bundle' in result.stderr

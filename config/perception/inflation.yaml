@@ -1,0 +1,4 @@
+navigation:
+  # 显式包络的膨胀附加距离，m：max(原 inflation_radius, robot_radius + padding)。
+  # 不改变自车过滤圆柱或 MPPI critic 自身尺度。
+  inflation_padding_m: 0.20

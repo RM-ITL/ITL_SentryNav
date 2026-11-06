@@ -9,11 +9,11 @@ add_custom_target(check_description_geometry ALL
   COMMENT "Checking shared nominal geometry outputs"
 )
 
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../scripts/install_config.cmake")
 install(DIRECTORY
   launch
   urdf
   resource
-  config
   DESTINATION share/${PROJECT_NAME}
 )
 

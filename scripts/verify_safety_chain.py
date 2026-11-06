@@ -31,6 +31,8 @@ def main():
     parser.add_argument('--output', type=Path, required=True, help='New directory for parameters, timelines and logs')
     parser.add_argument('--domain', type=int, default=216, help='Dedicated localhost ROS domain (1..232)')
     parser.add_argument('--scenario', choices=SCENARIOS, action='append', help='Repeatable; default runs every scenario')
+    parser.add_argument('--profile', choices=('diagnostic', 'first_trial'), default='diagnostic',
+                        help='first_trial uses 0.2 s command timeouts and zero permitted spin')
     args = parser.parse_args()
     if not 1 <= args.domain <= 232:
         parser.error('--domain must be 1..232')
@@ -44,10 +46,13 @@ def main():
                           'zero-output checks; no physical sensors, motor, vehicle stopping distance or obstacle acceptance.'}
     harness = None
     try:
-        harness = Harness(workspace, output, args.domain)
+        harness = Harness(workspace, output, args.domain, args.profile)
         report['namespace'] = harness.namespace
+        report['profile'] = args.profile
+        if harness.tuning is not None:
+            report['tuning'] = harness.tuning.report()
         report['parameters'] = {role: harness.parameters(role, names) for role, names in {
-            'gate': ['health_timeout_s', 'cmd_vel_timeout_s', 'recovery_hold_s', 'terrain_timeout_s',
+            'gate': ['enabled', 'health_timeout_s', 'cmd_vel_timeout_s', 'recovery_hold_s', 'terrain_timeout_s',
                      'publish_rate_hz', 'max_planar_speed_mps', 'max_angular_speed_radps', 'startup_inhibit'],
             'adapter': ['cmd_vel_timeout_s', 'tf_timeout_s', 'spin_timeout_s', 'publish_rate_hz'],
             'bridge': ['cmd_vel_timeout_s', 'uplink_timeout_s', 'use_serial', 'mock_serial', 'device_name'],

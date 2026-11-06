@@ -135,7 +135,19 @@ python3 src/small_gicp_relocalization/cmake/check_small_gicp.py --path ${remote_
 colcon build --base-paths src --symlink-install"
     for argument in "${NAV_BUILD_SELECTION[@]}"; do command+=" $(shell_quote "$argument")"; done
     command+=" --cmake-args -DCMAKE_BUILD_TYPE=Release -DFETCHCONTENT_SOURCE_DIR_SMALL_GICP=${remote_dependency}"
-    printf '%s\n' "$command"
+    local operation=partial-build
+    if (( ${#NAV_BUILD_SELECTION[@]} == 0 )); then
+        operation=build
+        command+=$'\npython3 -B scripts/config_contracts.py --check --installed'
+    fi
+    if [[ "${1:-}" == preview ]]; then
+        printf '# 远端独占维护租约 + 遗留进程检查；失败保持。模式: %s\n%s\n' "$operation" "$command"
+        printf '# 仅完整默认构建及配置检查成功清除未完成标记；部分包构建保持 first-trial 禁止。\n'
+    else
+        local prefix
+        prefix="$(maintenance_prefix "$operation")" || return $?
+        printf '%s bash -c %s\n' "$prefix" "$(shell_quote "$command")"
+    fi
 }
 
 show_nav_dry_run() {
@@ -144,8 +156,8 @@ show_nav_dry_run() {
     case "$NAV_COMMAND" in
         build|migrate)
             [[ "$NAV_COMMAND" != migrate ]] || printf '步骤: 检查连接 → 核验来源并同步代码 → 核验依赖并编译\n'
-            build_remote_command ;;
-        sync-code) printf '步骤: 核验来源锁 → 同步 src/scripts/config 与交付元数据；保留实车地图\n' ;;
+            build_remote_command preview ;;
+        sync-code) printf '步骤: 核验来源锁 → 远端独占维护租约/遗留进程检查 → 同步源码；保留地图与未完成标记，完整 build 后再启动\n' ;;
         maps) printf '步骤: 列出 NUC 保存原件、导航地图和安装文件；不选择或启动地图\n' ;;
         *) printf '地图: %s\n模式: %s\n步骤: 检查地图 → %s（保留现有事务与回滚）\n' \
                "${NAV_ARGS[0]}" "${NAV_ARGS[1]:-reality}" "$NAV_COMMAND" ;;
@@ -169,6 +181,7 @@ nav_main() {
         first-trial) python3 -B "${NAV_SCRIPT_DIR}/scripts/new_sentry_trial.py" "$@"; return $? ;;
         record) bash "${NAV_SCRIPT_DIR}/scripts/record_real_evidence.sh" "$@"; return $? ;;
         evidence) python3 -B "${NAV_SCRIPT_DIR}/scripts/evidence_tool.py" "$@"; return $? ;;
+        params) python3 -B "${NAV_SCRIPT_DIR}/scripts/params.py" "$@"; return $? ;;
         config-check) python3 -B "${NAV_SCRIPT_DIR}/scripts/config_contracts.py" "$@"; return $? ;;
         analyze-nav) python3 -B "${NAV_SCRIPT_DIR}/scripts/analyze_navigation.py" "$@"; return $? ;;
         doctor) python3 -B "${NAV_SCRIPT_DIR}/scripts/nav_doctor.py" "$@"; return $? ;;

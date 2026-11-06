@@ -1,0 +1,79 @@
+"/robot_state_publisher":
+  "ros__parameters":
+    "robot_description": "<?xml version=\"1.0\" ?><robot name=\"sentry\"><link name=\"\
+      fake_yaw_base\"/><!-- \u5730\u9762\u6295\u5F71 frame\uFF1A\u4E0E fake_yaw_base\
+      \ \u540C\u59FF\u6001\u3001\u539F\u70B9\u843D\u5728\u5730\u9762\u3002\n     \
+      \  \u7528\u9014\u662F\u7ED9 loam_interface \u63D0\u4F9B\u4E00\u4E2A\"\u7EAF\u7AD6\
+      \u76F4\u5E73\u79FB\"\u7684\u5750\u6807\u524D\u7F00\uFF0C\u628A odom \u539F\u70B9\
+      \u4ECE\n       IMU \u5904\u964D\u5230\u5730\u9762\uFF08\u8BE6\u89C1 mid360_imu_ground_frame\
+      \ \u6CE8\u91CA\uFF09\u3002\u5E95\u76D8\u51E0\u4F55\uFF1A\n       fake_yaw_base\
+      \ -> chassis_link \u4E3A -0.10\uFF0Cchassis_link \u534A\u9AD8 0.06\uFF0C\u6545\
+      \u5730\u9762\u5728 -0.16\u3002 --><link name=\"base_footprint\"/><!-- odom \u843D\
+      \u5730\u4E13\u7528\u7684\u4E00\u5BF9 frame\uFF0C\u53EA\u4E3A\u7ED9 loam_interface\
+      \ \u63D0\u4F9B\u7EAF\u7AD6\u76F4\u5E73\u79FB\u524D\u7F00\u800C\u5B58\u5728\uFF0C\
+      \n       \u4E0D\u4EE3\u8868\u4EFB\u4F55\u673A\u68B0\u7ED3\u6784\uFF0C\u6545\u4E0D\
+      \u7ED9 visual/collision\u3002\n       \u4E24\u8005\u59FF\u6001\u90FD\u4E0E fake_yaw_base\
+      \ \u76F8\u540C\uFF08\u6C34\u5E73\u3001\u4E0D\u542B\u96F7\u8FBE\u5B89\u88C5\u503E\
+      \u89D2\uFF09\uFF1A\n         mid360_imu_level_frame  = IMU \u7684\u4F4D\u7F6E\
+      \ + \u6C34\u5E73\u59FF\u6001\n         mid360_imu_ground_frame = \u540C\u4E00\
+      \u6C34\u5E73\u4F4D\u7F6E\u7AD6\u76F4\u6295\u5F71\u5230\u5730\u9762\n       \u4E8E\
+      \u662F TF(ground <- level) \u662F\u7EAF\u7AD6\u76F4\u5E73\u79FB\uFF08legacy\
+      \ \u4E3A [0, 0, 0.49690]\uFF0C\n       inverted_520 \u4E3A [0, 0, 0.56412]\uFF0C\
+      \u89C1\u4E0B\u65B9 preset \u8868\uFF09\u3002\n       \u6CE8\u610F\u4E0D\u80FD\
+      \u76F4\u63A5\u7528 mid360_imu_frame \u5F53 lidar_frame\uFF1A\u5B83\u5E26\u5B89\
+      \u88C5\u59FF\u6001\n       \uFF08legacy \u4E3A roll -58.0645\xB0\uFF0Cinverted_520\
+      \ \u4E3A\u6574\u5E45\u7FFB\u8F6C\uFF09\uFF0C\n       \u4F1A\u628A\u6574\u5E45\
+      \u70B9\u4E91\u503E\u659C\uFF0C\u6B63\u662F D1 \u4FEE\u6389\u7684\u90A3\u4E2A\
+      \u95EE\u9898\u3002 --><link name=\"mid360_imu_level_frame\"/><link name=\"mid360_imu_ground_frame\"\
+      /><link name=\"big_yaw_link\"><visual><geometry><box size=\"0.18 0.18 0.08\"\
+      /></geometry><material name=\"big_yaw_link_material\"><color rgba=\"0.75 0.25\
+      \ 0.25 1.0\"/></material></visual><collision><geometry><box size=\"0.18 0.18\
+      \ 0.08\"/></geometry></collision></link><link name=\"small_yaw_link\"><visual><geometry><box\
+      \ size=\"0.12 0.12 0.06\"/></geometry><material name=\"small_yaw_link_material\"\
+      ><color rgba=\"0.25 0.55 0.8 1.0\"/></material></visual><collision><geometry><box\
+      \ size=\"0.12 0.12 0.06\"/></geometry></collision></link><link name=\"mid360_frame\"\
+      ><visual><geometry><box size=\"0.08 0.08 0.05\"/></geometry><material name=\"\
+      mid360_frame_material\"><color rgba=\"0.2 0.7 0.35 1.0\"/></material></visual><collision><geometry><box\
+      \ size=\"0.08 0.08 0.05\"/></geometry></collision></link><link name=\"mid360_imu_frame\"\
+      /><link name=\"chassis_link\"><visual><geometry><box size=\"0.42 0.3 0.12\"\
+      /></geometry><material name=\"chassis_link_material\"><color rgba=\"0.35 0.35\
+      \ 0.35 1.0\"/></material></visual><collision><geometry><box size=\"0.42 0.3\
+      \ 0.12\"/></geometry></collision></link><link name=\"base_link\"><visual><geometry><box\
+      \ size=\"0.2 0.16 0.08\"/></geometry><material name=\"base_link_material\"><color\
+      \ rgba=\"0.6 0.6 0.6 1.0\"/></material></visual><collision><geometry><box size=\"\
+      0.2 0.16 0.08\"/></geometry></collision></link><!-- Model structure only: S2.5\
+      \ V1 runtime ownership of fake_yaw_base -> big_yaw_link\n       belongs to sentry_localization/pose_adapter_node,\
+      \ not sentry_description. --><joint name=\"big_yaw_joint\" type=\"continuous\"\
+      ><parent link=\"fake_yaw_base\"/><child link=\"big_yaw_link\"/><origin rpy=\"\
+      0 0 0\" xyz=\"0.0 0.0 0.2\"/><axis xyz=\"0 0 1\"/></joint><joint name=\"big_yaw_link_to_small_yaw_link\"\
+      \ type=\"fixed\"><parent link=\"big_yaw_link\"/><child link=\"small_yaw_link\"\
+      /><origin rpy=\"0 0 0\" xyz=\"0 0 0.05\"/></joint><joint name=\"big_yaw_link_to_mid360_frame\"\
+      \ type=\"fixed\"><parent link=\"big_yaw_link\"/><child link=\"mid360_frame\"\
+      /><origin rpy=\"3.141592653589793 0.0 -1.5707963267948966\" xyz=\"0.0 0.0 0.16\"\
+      /></joint><joint name=\"mid360_frame_to_mid360_imu_frame\" type=\"fixed\"><parent\
+      \ link=\"mid360_frame\"/><child link=\"mid360_imu_frame\"/><origin rpy=\"0.0\
+      \ 0.0 0.0\" xyz=\"0.011 0.02329 -0.04412\"/></joint><joint name=\"fake_yaw_base_to_chassis_link\"\
+      \ type=\"fixed\"><parent link=\"fake_yaw_base\"/><child link=\"chassis_link\"\
+      /><origin rpy=\"0 0 0\" xyz=\"0 0 -0.10\"/></joint><joint name=\"fake_yaw_base_to_base_footprint\"\
+      \ type=\"fixed\"><parent link=\"fake_yaw_base\"/><child link=\"base_footprint\"\
+      /><origin rpy=\"0 0 0\" xyz=\"0.0 0.0 -0.16\"/></joint><!-- mid360_imu_frame\
+      \ \u5728 fake_yaw_base \u4E0B\u7684\u4F4D\u7F6E\u7531\u5B89\u88C5\u94FE\u7D2F\
+      \u4E58\u5F97\u51FA\uFF1A\n       legacy       = big_yaw 0.20 + \u5B89\u88C5\
+      \ [0, 0.18, 0.18] roll -58.0645\xB0 + IMU \u5916\u53C2\n                   \
+      \  [0.011, 0.02329, -0.04412] => [0.011, 0.15488, 0.33690]\uFF0C\n         \
+      \            \u5730\u9762\u5728 -0.16\uFF0CIMU \u79BB\u5730 0.49690\u3002\n\
+      \       inverted_520 = big_yaw 0.20 + \u5B89\u88C5 [0, 0, 0.16] rpy (\u03C0\
+      , 0, -\u03C0/2) + IMU \u5916\u53C2\n                     => [-0.02329, -0.011,\
+      \ 0.40412]\uFF0CIMU \u79BB\u5730 0.56412\u3002\n       \u4E0B\u9762\u4E24\u4E2A\
+      \ joint \u53EA\u6539\u4F4D\u7F6E\u4E0D\u6539\u59FF\u6001\uFF08\u5747\u4E0E fake_yaw_base\
+      \ \u540C\u6C34\u5E73\u59FF\u6001\uFF09\uFF0C\n       \u4E8E\u662F TF(ground\
+      \ <- level) \u662F\u7EAF\u7AD6\u76F4\u5E73\u79FB\uFF08\u6570\u503C\u89C1\u4E0A\
+      \u8868\uFF09\u3002 --><joint name=\"fake_yaw_base_to_mid360_imu_level_frame\"\
+      \ type=\"fixed\"><parent link=\"fake_yaw_base\"/><child link=\"mid360_imu_level_frame\"\
+      /><origin rpy=\"0 0 0\" xyz=\"-0.02329 -0.011 0.40412\"/></joint><joint name=\"\
+      fake_yaw_base_to_mid360_imu_ground_frame\" type=\"fixed\"><parent link=\"fake_yaw_base\"\
+      /><child link=\"mid360_imu_ground_frame\"/><origin rpy=\"0 0 0\" xyz=\"-0.02329\
+      \ -0.011 -0.16\"/></joint><joint name=\"chassis_link_to_base_link\" type=\"\
+      fixed\"><parent link=\"chassis_link\"/><child link=\"base_link\"/><origin rpy=\"\
+      0 0 0\" xyz=\"0 0 0\"/></joint></robot>"
+    "use_sim_time": false

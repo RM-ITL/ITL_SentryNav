@@ -12,35 +12,37 @@
 """
 
 import ast
+import importlib.util
 import re
 from pathlib import Path
+
+from launch import LaunchContext
+from launch.actions import DeclareLaunchArgument
+from launch.utilities import perform_substitutions
+from sentry_config import ConfigRepository
 
 PKG_ROOT = Path(__file__).parents[1]
 LAUNCH_FILE = PKG_ROOT / "launch" / "competition.launch.py"
 DOC_FILE = PKG_ROOT / "LAUNCH_ARGS.md"
 
-# DeclareLaunchArgument("name", ... default_value="value" ...)，允许跨行书写。
-_DECLARE_RE = re.compile(
-    r'DeclareLaunchArgument\(\s*"([a-z_0-9]+)"\s*,\s*default_value="((?:[^"\\]|\\.)*)"',
-    re.S,
-)
 # 参数总表的行：| `name` | `default` | 说明 |
 _ROW_RE = re.compile(r"^\|\s*`([a-z_0-9]+)`\s*\|\s*`(.*?)`\s*\|")
 
 
 def _launch_args() -> dict:
-    """从 launch 源码提取 {参数名: 默认值}。"""
-    text = LAUNCH_FILE.read_text(encoding="utf-8")
-    args = dict(_DECLARE_RE.findall(text))
-
-    # 防御：若有 DeclareLaunchArgument 没被上面的模式捕获（例如默认值不是字面量
-    # 字符串），说明本测试的解析已经跟不上代码，必须显式失败而不是静默漏检。
-    declared = set(re.findall(r'DeclareLaunchArgument\(\s*"([a-z_0-9]+)"', text))
-    missed = declared - set(args)
-    assert not missed, (
-        f"这些参数的 default_value 不是字面量字符串，本测试的正则解析不了：{sorted(missed)}。"
-        " 请扩展 _DECLARE_RE，不要通过删掉断言来绕过。"
-    )
+    """求值真实声明（含项目配置默认），不启动任何 action 或 ROS 节点。"""
+    spec = importlib.util.spec_from_file_location("documented_competition", LAUNCH_FILE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    # Contract documentation follows current source, not a potentially stale installed copy.
+    module.ConfigRepository = lambda: ConfigRepository(PKG_ROOT.parents[1] / "config")
+    context = LaunchContext()
+    declarations = [action for action in module.generate_launch_description().entities
+                    if isinstance(action, DeclareLaunchArgument)]
+    args = {action.name: perform_substitutions(context, action.default_value) for action in declarations}
+    assert len(args) == len(declarations), "launch 参数不能重复声明"
+    declared = set(re.findall(r'DeclareLaunchArgument\(\s*"([a-z_0-9]+)"', LAUNCH_FILE.read_text()))
+    assert declared <= args.keys(), "必须覆盖所有顶层声明，不能静默跳过非字面量默认"
     return args
 
 

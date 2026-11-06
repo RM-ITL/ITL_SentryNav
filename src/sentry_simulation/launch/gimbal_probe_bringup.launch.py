@@ -2,6 +2,9 @@
 
 """启动真实仿真运动链并接入 cmd_vel_adapter，用于非零云台端到端判据。"""
 
+from pathlib import Path
+from ament_index_python.packages import get_package_share_directory
+from sentry_config.layout import simulation_runtime
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, TimerAction
 from launch.launch_description_sources import PythonLaunchDescriptionSource
@@ -10,6 +13,7 @@ from launch_ros.substitutions import FindPackageShare
 
 
 def generate_launch_description() -> LaunchDescription:
+    settings = simulation_runtime(Path(get_package_share_directory('sentry_simulation')) / 'config/runtime.yaml')
     motion_chain = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             PathJoinSubstitution(
@@ -48,7 +52,7 @@ def generate_launch_description() -> LaunchDescription:
                 choices=["legacy", "inverted_520"],
                 description="雷达安装 preset（legacy/inverted_520），透传给 motion_probe 链。",
             ),
-            DeclareLaunchArgument("sim_point_time_span_s", default_value="0.000001"),
+            DeclareLaunchArgument("sim_point_time_span_s", default_value=settings['point_time_span_s']),
             motion_chain,
             # motion probe 内定位 t=8 s、executor t=12 s；adapter 再晚两秒，避免启动瞬态。
             TimerAction(period=14.0, actions=[cmd_vel_adapter]),

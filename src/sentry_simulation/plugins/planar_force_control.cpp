@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include <cmath>
+#include <chrono>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -49,6 +50,7 @@ public:
   void OnCommand(const ignition::msgs::Twist & message)
   {
     std::lock_guard<std::mutex> lock(command_mutex);
+    last_command = std::chrono::steady_clock::now();
     if (
       !std::isfinite(message.linear().x()) ||
       !std::isfinite(message.linear().y()) ||
@@ -82,6 +84,8 @@ public:
   double max_torque_yaw{100.0};
   bool configured{false};
 
+  double command_timeout_s{0.2};
+  std::chrono::steady_clock::time_point last_command{};
   double target_vx{0.0};
   double target_vy{0.0};
   double target_wz{0.0};
@@ -155,7 +159,12 @@ public:
       data_->max_torque_yaw = sdf->Get<double>("max_torque_yaw");
     }
 
+    if (sdf->HasElement("command_timeout_s")) {
+      data_->command_timeout_s = sdf->Get<double>("command_timeout_s");
+    }
+
     const bool valid =
+      std::isfinite(data_->command_timeout_s) && data_->command_timeout_s > 0.0 &&
       std::isfinite(data_->kp_x) && data_->kp_x > 0.0 &&
       std::isfinite(data_->kp_y) && data_->kp_y > 0.0 &&
       std::isfinite(data_->kp_yaw) && data_->kp_yaw > 0.0 &&
@@ -200,6 +209,11 @@ public:
     double target_wz;
     {
       std::lock_guard<std::mutex> lock(data_->command_mutex);
+      const double age = std::chrono::duration<double>(
+        std::chrono::steady_clock::now() - data_->last_command).count();
+      if (age > data_->command_timeout_s || age < 0.0) {
+        data_->target_vx = data_->target_vy = data_->target_wz = 0.0;
+      }
       target_vx = data_->target_vx;
       target_vy = data_->target_vy;
       target_wz = data_->target_wz;

@@ -1,0 +1,50 @@
+# 唯一维护源 → 既有 ROS 包内安装位置。路径相对根 config/。
+# 这是安装/来源清单，不复制参数值；未登记文件不隐式扫描加载。
+schema_version: 1
+assets:
+  sentry_sensor_pipeline/config/mid360_livox.json: sensors/mid360_livox.json
+  sentry_sensor_pipeline/config/mapping_scan_gate.yaml: localization/mapping/scan_gate.yaml
+  sentry_sensor_pipeline/config/real_sensor_bag_qos.yaml: sensors/recording/real_sensor_bag_qos.yaml
+  sentry_sensor_pipeline/config/real_navigation_bag_qos.yaml: sensors/recording/real_navigation_bag_qos.yaml
+  sentry_localization/config/point_lio_mid360.yaml: localization/point_lio_mid360.yaml
+  sentry_localization/config_sources/point_lio_simulation.yaml: profiles/localization/point_lio_simulation.yaml
+  sentry_localization/config/self_filter_chassis_520.yaml: perception/self_filter_chassis_520.yaml
+  sentry_localization/config/self_filter_chassis_520_near.yaml: perception/self_filter_chassis_520_near.yaml
+  sentry_localization/config/mapping_projection.yaml: localization/mapping/projection.yaml
+  sentry_localization/config/slam_toolbox_lio_mapping.yaml: localization/mapping/slam_toolbox.yaml
+  sentry_description/config/geometry.yaml: robot/geometry.yaml
+  sentry_description/model_sources/sentry.urdf.xacro.in: robot/description/sentry.urdf.xacro.in
+  sentry_bringup/config/fastdds_unicast.xml: communication/dds/fastdds_unicast.xml
+  sentry_simulation/config/runtime.yaml: profiles/simulation_runtime.yaml
+  sentry_simulation/config/body_profiles.yaml: robot/simulation/body_profiles.yaml
+  sentry_simulation/config/executor.yaml: control/simulation/executor.yaml
+  sentry_simulation/config/fastdds_udp_loopback.xml: communication/dds/fastdds_udp_loopback.xml
+  sentry_simulation/config/ros_gz_bridge.yaml: communication/simulation/ros_gz_bridge.yaml
+  sentry_simulation/config/force_control_plugin.sdf: control/simulation/force_control_plugin.sdf
+  sentry_simulation/model_sources/sentry.sdf.in: robot/simulation/sentry.sdf.in
+  sisyphus_nav/rviz/remote_navigation.rviz: profiles/visualization/remote_navigation.rviz
+  sisyphus_nav/rviz/mid360_raw.rviz: profiles/visualization/mid360_raw.rviz
+  sisyphus_nav/behavior_trees/navigate_w_recovery.xml: planning/behavior_trees/navigate_w_recovery.xml
+  sisyphus_nav/behavior_trees/navigate_through_poses_w_recovery.xml: planning/behavior_trees/navigate_through_poses_w_recovery.xml
+  sentry_odin_overlay/config/odin1_adapter.yaml: sensors/odin1/adapter.yaml
+  sentry_odin_overlay/config/odin1_tf_monitor.yaml: localization/odin1/tf_monitor.yaml
+# 保留原6个逻辑片段及覆盖顺序，common 由互不重叠的功能文件组成。
+# 原生 --config 的 common 兼容接口继续有效；不增加另一套数值维护源。
+nav2_fragments:
+  common:
+    - localization/amcl.yaml
+    - planning/navigation.yaml
+    - control/controller.yaml
+    - perception/costmap.yaml
+    - planning/planner.yaml
+    - control/recovery.yaml
+  terrain:
+    - perception/terrain.yaml
+  terrain_static:
+    - profiles/nav2/terrain_static.yaml
+  terrain_rolling:
+    - profiles/nav2/terrain_rolling.yaml
+  simulation:
+    - profiles/nav2/simulation.yaml
+  scan_legacy:
+    - profiles/nav2/scan_legacy.yaml

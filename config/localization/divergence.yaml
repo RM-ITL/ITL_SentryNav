@@ -1,0 +1,13 @@
+# 位姿有效性检查；阈值不是底盘车速真值或物理制动保证。
+localization:
+  pose_adapter:
+    # 相邻有效位姿推算速度上限，m/s；0 关闭此检查。
+    divergence_max_speed_mps: 5.0
+    # 连续速度超限命中数，帧；至少 1。
+    divergence_speed_hits: 2
+    # 相对首帧高度变化上限，m；0 关闭，不是离地高度。
+    divergence_max_abs_z_m: 3.0
+    # 相对 LIO 原点的位置距离上限，m；0 关闭，不是累计里程。
+    divergence_max_range_m: 100.0
+    # 发散是否锁存；复位不恢复地图可信度。
+    divergence_latch: true

@@ -233,7 +233,11 @@ def test_subprocess_timeout_reaps_child_group(tmp_path):
     pid = int(pidfile.read_text())
     for _ in range(50):
         path = Path('/proc') / str(pid) / 'stat'
-        if not path.exists() or path.read_text().split(') ')[1].startswith('Z'):
+        try:
+            state = path.read_text().split(') ')[1]
+        except FileNotFoundError:
+            break  # A successfully reaped child can disappear during observation.
+        if state.startswith('Z'):
             break
         time.sleep(.02)
     else:

@@ -1,0 +1,19 @@
+# 项目配置入口（tuning@5）：明确选择完整数据与启动配置，不重复维护数值。
+# 路径相对本文件；defaults 的逻辑键禁止重复，profiles 只存场景差异。
+# 旧 tuning@2/@3 完整文件仍支持显式读取；本文件必须连同引用文件一起保存/部署。
+schema_version: 5
+resources: resources.yaml
+application: profiles/application.yaml
+defaults:
+  - control/execution.yaml
+  - control/frame_adapter.yaml
+  - control/safety_gate.yaml
+  - communication/bridge.yaml
+  - localization/divergence.yaml
+  - localization/relocalization.yaml
+  - perception/inflation.yaml
+profiles:
+  competition: profiles/competition.yaml
+  first_trial: profiles/first_trial.yaml
+  standalone_frame: profiles/standalone_frame.yaml
+  production_sim: profiles/production_sim.yaml

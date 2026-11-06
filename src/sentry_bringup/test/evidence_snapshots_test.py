@@ -15,6 +15,11 @@ from evidence_snapshots import SnapshotTasks, save_runtime_identity
 import evidence_snapshots as snapshots
 
 
+@pytest.fixture(autouse=True)
+def isolated_query_domain(monkeypatch):
+    monkeypatch.setenv('ROS_DOMAIN_ID','228')
+
+
 def poll_until(tasks, condition, seconds=8):
     deadline = time.monotonic() + seconds
     while not condition():
@@ -122,7 +127,11 @@ else:
         # A killed grandchild may briefly remain a zombie until init reaps it.
         for pid in pids.read_text().splitlines():
             stat = Path('/proc')/pid/'stat'
-            assert not stat.exists() or stat.read_text().split()[2] == 'Z'
+            try:
+                state = stat.read_text().rpartition(') ')[2].split()[0]
+            except (FileNotFoundError, ProcessLookupError):
+                continue  # Reaped between opening/reading procfs, also a successful cleanup.
+            assert state == 'Z'
         attempts = dict(tasks.attempts)
         tasks.poll()
         assert tasks.attempts == attempts  # close is final, including after errors.

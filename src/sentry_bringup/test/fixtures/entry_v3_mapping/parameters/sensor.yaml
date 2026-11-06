@@ -1,0 +1,23 @@
+"/mid360_pipeline_node":
+  "ros__parameters":
+    "expected_cloud_hz": 10.0
+    "expected_imu_hz": 200.0
+    "health_publish_hz": 10.0
+    "input_cloud_frame": "mid360_frame"
+    "input_cloud_topic": "/livox/lidar/pointcloud"
+    "input_custom_topic": "/livox/lidar"
+    "input_imu_frame": "livox_frame"
+    "input_imu_topic": "/livox/imu"
+    "max_future_s": 0.05
+    "max_measurement_age_s": 0.5
+    "max_scan_span_s": 0.2
+    "min_cloud_hz": 5.0
+    "min_imu_hz": 100.0
+    "output_cloud_topic": "/sensor/mid360/cloud"
+    "output_custom_topic": "/sensor/mid360/lidar"
+    "output_health_topic": "/sensor/mid360/health"
+    "output_imu_frame": "mid360_imu_frame"
+    "output_imu_topic": "/sensor/mid360/imu"
+    "require_custom_msg": true
+    "use_sim_time": false
+    "window_s": 1.0

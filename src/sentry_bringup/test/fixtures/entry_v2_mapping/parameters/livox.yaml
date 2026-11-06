@@ -1,0 +1,11 @@
+"/livox_lidar_publisher":
+  "ros__parameters":
+    "cmdline_input_bd_code": "livox0000000001"
+    "data_src": 0
+    "frame_id": "mid360_frame"
+    "lvx_file_path": "/home/livox/livox_test.lvx"
+    "multi_topic": 0
+    "output_data_type": 0
+    "publish_freq": 10.0
+    "user_config_path": "/home/wzoun/E_Drive/Linux_Data/Workspace/ros2/ITL_SentryNav/tmp/config_pipeline_20261018_001909/baseline/bundle_first_trial_mapping/resources/livox_json"
+    "xfer_format": 4

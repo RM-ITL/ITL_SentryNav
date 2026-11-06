@@ -1,0 +1,6 @@
+# 独立 adapter/gate 与普通仿真的兼容值；不覆盖独立 bridge。
+extends: competition
+values:
+  execution:
+    # 命令超时，秒；主入口三段仍共用 0.2 s。
+    command_timeout_s: 0.5

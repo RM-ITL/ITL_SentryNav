@@ -9,7 +9,8 @@ install(PROGRAMS
   DESTINATION lib/${PROJECT_NAME}
 )
 
-install(DIRECTORY launch config
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../scripts/install_config.cmake")
+install(DIRECTORY launch
   DESTINATION share/${PROJECT_NAME}
   PATTERN "__pycache__" EXCLUDE
   PATTERN "*.pyc" EXCLUDE

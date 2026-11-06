@@ -36,9 +36,14 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
+from sentry_config import ConfigRepository
+from sentry_config.launch import ValidationLimit
 
 
 def generate_launch_description() -> LaunchDescription:
+    tuning = ConfigRepository()
+    bridge_defaults = {name: str(value) for name, value in
+                       tuning.resolve("competition").node_parameters("bridge").items()}
     args = [
         # 默认必须指向 sentry_localization/maps/<mode>/ 下真实存在的地图 stem。
         # 旧默认 "corridor" 在仓内没有对应 yaml/pgm，use_static_map 默认 true 时
@@ -56,19 +61,19 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("startup_inhibit", default_value="false",
                               description="新车入口预检期间保持末级零速；解除后仍执行全部安全条件。"),
         DeclareLaunchArgument("device_name", default_value="/dev/gimbal"),
-        DeclareLaunchArgument("baudrate", default_value="115200"),
-        DeclareLaunchArgument("status_rate_hz", default_value="20.0"),
-        DeclareLaunchArgument("gimbal_rate_hz", default_value="100.0"),
-        DeclareLaunchArgument("chassis_tx_rate_hz", default_value="50.0"),
-        DeclareLaunchArgument("gimbal_tx_rate_hz", default_value="100.0"),
-        DeclareLaunchArgument("decision_tx_rate_hz", default_value="20.0"),
-        DeclareLaunchArgument("cmd_vel_timeout_s", default_value="0.2"),
-        DeclareLaunchArgument("gimbal_cmd_timeout_s", default_value="0.2"),
-        DeclareLaunchArgument("decision_timeout_s", default_value="0.5"),
-        DeclareLaunchArgument("uplink_timeout_s", default_value="0.5"),
+        DeclareLaunchArgument("baudrate", default_value=bridge_defaults["baudrate"]),
+        DeclareLaunchArgument("status_rate_hz", default_value=bridge_defaults["status_rate_hz"]),
+        DeclareLaunchArgument("gimbal_rate_hz", default_value=bridge_defaults["gimbal_rate_hz"]),
+        DeclareLaunchArgument("chassis_tx_rate_hz", default_value=bridge_defaults["chassis_tx_rate_hz"]),
+        DeclareLaunchArgument("gimbal_tx_rate_hz", default_value=bridge_defaults["gimbal_tx_rate_hz"]),
+        DeclareLaunchArgument("decision_tx_rate_hz", default_value=bridge_defaults["decision_tx_rate_hz"]),
+        DeclareLaunchArgument("cmd_vel_timeout_s", default_value=bridge_defaults["cmd_vel_timeout_s"]),
+        DeclareLaunchArgument("gimbal_cmd_timeout_s", default_value=bridge_defaults["gimbal_cmd_timeout_s"]),
+        DeclareLaunchArgument("decision_timeout_s", default_value=bridge_defaults["decision_timeout_s"]),
+        DeclareLaunchArgument("uplink_timeout_s", default_value=bridge_defaults["uplink_timeout_s"]),
         DeclareLaunchArgument(
             "shoot_state_timeout_s",
-            default_value="0.5",
+            default_value=bridge_defaults["shoot_state_timeout_s"],
             description="B2 弹速/发射状态缓存的新鲜度预算；过期只影响自瞄诊断，不影响导航链",
         ),
         DeclareLaunchArgument("decision_default_permit", default_value="false"),
@@ -225,17 +230,16 @@ def generate_launch_description() -> LaunchDescription:
             # 关闭 terrain 启动不能让正式入口继续无感知行驶。
             "require_terrain": "true",
             # 首轮舵轮低速检查：所有上游平移按模长限制，独立自旋也受末级门约束。
-            "max_planar_speed_mps": PythonExpression([
-                "0.35 if '", LaunchConfiguration("legacy_nav_validation"),
-                "'.lower() in ('true', '1') else -1.0",
-            ]),
-            "max_angular_speed_radps": PythonExpression([
-                "0.0 if '", LaunchConfiguration("legacy_nav_validation"),
-                "'.lower() in ('true', '1') else -1.0",
-            ]),
+            "max_planar_speed_mps": ValidationLimit("execution.gate.max_planar_speed_mps", tuning),
+            "max_angular_speed_radps": ValidationLimit("execution.gate.max_angular_speed_radps", tuning),
         }.items(),
         condition=UnlessCondition(slam),
     )
+
+    # Child defaults (notably publish_rate_hz) must not leak from adapter into gate.
+    # Shared command timeout and all wiring above are passed explicitly.
+    cmd_vel_adapter = GroupAction(scoped=True, actions=[cmd_vel_adapter])
+    safety_gate = GroupAction(scoped=True, actions=[safety_gate])
 
     sensor_pipeline = GroupAction(
         scoped=True,

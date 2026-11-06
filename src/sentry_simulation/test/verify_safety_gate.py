@@ -40,6 +40,7 @@ import sys
 import time
 
 import rclpy
+from sentry_simulation.command_rate import CommandRate
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 from rclpy.qos import qos_profile_sensor_data
@@ -105,10 +106,12 @@ class GateVerifier:
             self.gate_out.append(msg)
 
     def spin_for(self, duration_s: float, cmd: tuple[float, float] | None) -> None:
+        if not hasattr(self, "command_rate"):
+            self.command_rate = CommandRate(COMMAND_RATE_HZ)
         period = 1.0 / COMMAND_RATE_HZ
         deadline = time.monotonic() + duration_s
         while time.monotonic() < deadline:
-            if cmd is not None:
+            if cmd is not None and self.command_rate.due(time.monotonic()):
                 twist = Twist()
                 twist.linear.x, twist.linear.y = cmd
                 self.cmd_pub.publish(twist)
@@ -163,6 +166,7 @@ def main() -> int:
 
         verifier.spin_for(GATE_REACT_S, (0.0, 0.0))
         moved, peak_in, peak_out = verifier.drive_and_measure((0.4, 0.0))
+        print(f"  command rate = {verifier.command_rate.describe()}")
         try:
             status = stable_gate_status(verifier.drive_statuses, verifier.drive_end)
         except ValueError as error:
